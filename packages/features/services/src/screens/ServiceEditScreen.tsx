@@ -22,6 +22,9 @@ import {
   validateServiceSchedule,
   type ServiceScheduleDraft,
 } from "../service-validation";
+import { buildServiceBannerUpdatePayload } from "../service-media";
+import { serviceMediaCopy } from "../service-media-copy.en";
+import { ServiceBannerImageField } from "./ServiceBannerImageField";
 import type { AvailabilityScheduleItem, ServiceDto } from "../types/service.types";
 import type {
   ServiceEditScreenProps,
@@ -224,6 +227,9 @@ export default function ServiceEditScreen({
   const [isLoadingProviders, setIsLoadingProviders] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
+  const [originalBannerImage, setOriginalBannerImage] = useState<string | null>(null);
+  const [bannerImage, setBannerImage] = useState<string | null>(null);
+  const [isBannerUploading, setIsBannerUploading] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -295,6 +301,8 @@ export default function ServiceEditScreen({
       setWeekdays(buildWeekdayState(data.availability_schedule));
       setServiceStatus(data.service_status !== false);
       setLocationId(data.location_id ?? "");
+      setOriginalBannerImage(data.banner_image ?? null);
+      setBannerImage(data.banner_image ?? null);
       setLocationError(null);
       void fetchLocations(data.enterprise_id, data.location_id ?? "");
 
@@ -392,6 +400,11 @@ export default function ServiceEditScreen({
       return;
     }
 
+    if (isBannerUploading) {
+      setError(serviceMediaCopy.editPending);
+      return;
+    }
+
     try {
       setIsSubmitting(true);
       setError(null);
@@ -413,6 +426,7 @@ export default function ServiceEditScreen({
         ...(parsedPackagePrice !== undefined ? { package_price: parsedPackagePrice } : {}),
         ...(trimmedCurrency ? { currency: trimmedCurrency } : {}),
         ...(trimmedCancellationPolicy ? { cancellation_policy: trimmedCancellationPolicy } : {}),
+        ...buildServiceBannerUpdatePayload(originalBannerImage, bannerImage),
         availability_schedule: availabilitySchedule,
       });
 
@@ -544,7 +558,7 @@ export default function ServiceEditScreen({
           <button
             type="button"
             onClick={() => void handleSave()}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isBannerUploading}
             className="inline-flex h-12 items-center rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm disabled:opacity-60"
           >
             {isSubmitting ? "Saving..." : "Save Changes"}
@@ -766,6 +780,14 @@ export default function ServiceEditScreen({
               ))}
             </select>
           </label>
+        </div>
+
+        <div className="mt-5">
+          <ServiceBannerImageField
+            value={bannerImage}
+            onChange={setBannerImage}
+            onUploadingChange={setIsBannerUploading}
+          />
         </div>
 
         <div className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm">

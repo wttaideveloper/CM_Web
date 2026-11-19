@@ -9,9 +9,11 @@ import { formatCurrency } from "@ihp/shared";
 
 import { SERVICE_CATEGORY_OPTIONS } from "../constants/service-category-options";
 import { serviceBookingCopy } from "../service-booking-copy.en";
+import { getServiceNameInitials } from "../service-media";
 import { getServicesPage } from "../services/service.service";
 import type { ServiceDto, ServiceListItem, ServiceStatus } from "../types/service.types";
 import type { ServicesListScreenProps } from "../types/service-screen-config.types";
+import { ServiceBannerImage } from "./ServiceBannerImage";
 
 const SERVICE_PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -95,7 +97,8 @@ function toEnterpriseList(data: EnterpriseDto[] | { items?: EnterpriseDto[] } | 
   return [];
 }
 
-function mapServiceToListItem(
+/** Maps a Service DTO to the stable row shape used by the paginated list. */
+export function mapServiceToListItem(
   service: ServiceDto,
   enterpriseNameMap: Record<string, string>,
 ): ServiceListItem {
@@ -117,6 +120,7 @@ function mapServiceToListItem(
     bookings: "—",
     rating: typeof service.rating === "number" && Number.isFinite(service.rating) ? service.rating : null,
     reviewsCount: typeof service.reviews_count === "number" ? service.reviews_count : undefined,
+    bannerImage: service.banner_image ?? null,
   };
 }
 
@@ -333,21 +337,28 @@ export default function ServicesListScreen({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#edf3f0]">
-                {services.map((service, index) => (
+                {services.map((service) => (
                   <tr
                     key={service.id}
                     className="h-16 text-xs transition-colors duration-150 hover:bg-emerald-50/60"
                   >
                     <td className="px-3">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e8f6ee] text-xs font-bold text-[#1f6a58]">
-                          S{index + 1}
-                        </span>
+                        <ServiceBannerImage
+                          url={service.bannerImage}
+                          alt={`${service.name} banner`}
+                          className="h-16 w-16 shrink-0 rounded-2xl object-cover"
+                          fallback={
+                            <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#e8f6ee] text-xs font-bold text-[#1f6a58]">
+                              {getServiceNameInitials(service.name)}
+                            </span>
+                          }
+                        />
                         <span className="truncate font-semibold text-[#06201c]" title={service.name}>
                           {service.name}
                         </span>
                       </div>
-                      {service.reviewsCount !== undefined ? <p className="ml-[46px] text-[11px] font-semibold text-[#805900]">{service.reviewsCount > 0 ? `${service.rating?.toFixed(1) ?? "No rating"} ★ (${service.reviewsCount})` : "No ratings yet"}</p> : null}
+                      {service.reviewsCount !== undefined ? <p className="ml-[76px] text-[11px] font-semibold text-[#805900]">{service.reviewsCount > 0 ? `${service.rating?.toFixed(1) ?? "No rating"} ★ (${service.reviewsCount})` : "No ratings yet"}</p> : null}
                     </td>
                     <td className="truncate px-3 text-[#52736a]" title={service.enterprise}>{service.enterprise}</td>
                     <td className="truncate px-3 text-[#52736a]" title={service.category}>{service.category}</td>

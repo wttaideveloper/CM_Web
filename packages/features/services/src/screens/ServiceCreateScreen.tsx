@@ -17,6 +17,9 @@ import {
   validateServiceSchedule,
   type ServiceScheduleDraft,
 } from "../service-validation";
+import { ServiceBannerImageField } from "./ServiceBannerImageField";
+import { ServiceBannerImage } from "./ServiceBannerImage";
+import { serviceMediaCopy } from "../service-media-copy.en";
 import type {
   ServiceCreateScreenProps,
   ServiceProviderOption,
@@ -208,6 +211,8 @@ export default function ServiceCreateScreen({
   const [error, setError] = useState<string | null>(null);
   const [locationId, setLocationId] = useState("");
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [bannerImage, setBannerImage] = useState<string | null>(null);
+  const [isBannerUploading, setIsBannerUploading] = useState(false);
 
   const selectedEnterprise = enterpriseOptions.find((enterprise) => enterprise.id === enterpriseId);
   const availabilityStatus = weekdays.some((day) => day.enabled);
@@ -409,6 +414,11 @@ export default function ServiceCreateScreen({
       return;
     }
 
+    if (isBannerUploading) {
+      setError(serviceMediaCopy.createPending);
+      return;
+    }
+
     try {
       setIsSubmitting(true);
       setError(null);
@@ -431,6 +441,7 @@ export default function ServiceCreateScreen({
         ...(parsedPackagePrice !== undefined ? { package_price: parsedPackagePrice } : {}),
         ...(trimmedCurrency ? { currency: trimmedCurrency } : {}),
         ...(trimmedCancellationPolicy ? { cancellation_policy: trimmedCancellationPolicy } : {}),
+        banner_image: bannerImage,
         availability_schedule: availabilitySchedule,
       });
 
@@ -703,6 +714,11 @@ export default function ServiceCreateScreen({
                   className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58]"
                 />
               </label>
+              <ServiceBannerImageField
+                value={bannerImage}
+                onChange={setBannerImage}
+                onUploadingChange={setIsBannerUploading}
+              />
             </div>
           </>
         ) : null}
@@ -996,6 +1012,20 @@ export default function ServiceCreateScreen({
               </p>
             </div>
             <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-5">
+                {bannerImage ? (
+                  <div className="mb-5 w-[200px] max-w-full overflow-hidden rounded-xl border border-[#e1ebe6] bg-white">
+                    <ServiceBannerImage
+                      url={bannerImage}
+                      alt={`${serviceName || "Service"} banner preview`}
+                      fallback={
+                        <div className="flex h-[130px] w-[200px] max-w-full items-center justify-center px-3 text-center text-xs text-[#52736a]">
+                          {serviceMediaCopy.noImageAvailable}
+                        </div>
+                      }
+                      className="block h-[130px] w-[200px] max-w-full object-cover"
+                    />
+                  </div>
+                ) : null}
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Service</p>
@@ -1025,6 +1055,12 @@ export default function ServiceCreateScreen({
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Duration</p>
                   <p className="mt-1 text-sm font-semibold text-[#06201c]">
                     {isServiceDurationValid ? `${parsedDuration} min` : "Not provided"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">{serviceMediaCopy.bannerLabel}</p>
+                  <p className="mt-1 text-sm font-semibold text-[#06201c]">
+                    {bannerImage ? serviceMediaCopy.uploaded : serviceMediaCopy.notProvided}
                   </p>
                 </div>
                 <div>
@@ -1148,7 +1184,7 @@ export default function ServiceCreateScreen({
           <button
             type="button"
             onClick={handleContinue}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isBannerUploading}
             className="h-[46px] rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm disabled:opacity-60"
           >
             {activeTab === "Review"

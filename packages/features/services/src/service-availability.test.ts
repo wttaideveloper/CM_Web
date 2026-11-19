@@ -52,6 +52,27 @@ test("normalizes generated availability while preserving configured weekly sched
   assert.deepEqual(normalized.availability, [{ day: "Monday", date: "2026-06-22", slots: ["09:00-10:00"] }]);
 });
 
+test("preserves a valid persisted Service banner path during detail normalization", () => {
+  const normalized = normalizeServiceDetailResponse({
+    service_name: "Yoga class",
+    banner_image: "/api/v1/uploads/services/79920555b3ee4756a4bd55258cf214e3.jpg",
+  });
+
+  assert.equal(
+    normalized.banner_image,
+    "/api/v1/uploads/services/79920555b3ee4756a4bd55258cf214e3.jpg",
+  );
+});
+
+test("removes unsafe detail banner paths instead of inventing a media URL", () => {
+  const normalized = normalizeServiceDetailResponse({
+    service_name: "Yoga class",
+    banner_image: "/api/v1/uploads/services/../private.jpg",
+  });
+
+  assert.equal(normalized.banner_image, null);
+});
+
 test("formats date-only availability without a timezone shift", () => {
   assert.equal(formatServiceAvailabilityDate("2026-06-22", "en-US"), "Jun 22, 2026");
   assert.equal(formatServiceAvailabilityDate("2026-02-30", "en-US"), null);

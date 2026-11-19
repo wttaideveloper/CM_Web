@@ -12,7 +12,9 @@ import { activateService, deactivateService, getServiceById } from "../services/
 import type { ServiceDto } from "../types/service.types";
 import type { ServiceDetailsScreenProps } from "../types/service-screen-config.types";
 import { ServiceAvailabilitySchedule } from "./ServiceAvailabilitySchedule";
+import { ServiceBannerImage } from "./ServiceBannerImage";
 import { ServiceReviewsSummary } from "./ServiceReviewsSummary";
+import { serviceMediaCopy } from "../service-media-copy.en";
 
 function resolveEnterpriseName(enterprise: EnterpriseDto) {
   return (
@@ -344,14 +346,29 @@ export default function ServiceDetailsScreen({
           </span>
         </div>
 
-        <div className="mt-6 grid gap-4 md:grid-cols-2">
-          <DetailRow label="Service Name" value={service.service_name || "N/A"} />
-          <DetailRow label="Category" value={service.service_category || "N/A"} />
-          <DetailRow label="Price" value={formatCurrency(service.service_price, service.currency)} />
-          <DetailRow label="Duration" value={`${service.duration || 0} min`} />
-          <DetailRow label="Enterprise" value={enterpriseName} />
-          <DetailRow label="Location" value={locationValue} />
-          <DetailRow label="Status" value={serviceStatus} />
+        <div className="mt-5 flex flex-col gap-5 lg:flex-row lg:items-start">
+          <div className="w-full max-w-[420px] shrink-0 overflow-hidden rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] lg:w-[420px] lg:max-w-[42%]">
+            <ServiceBannerImage
+              url={service.banner_image}
+              alt={`${service.service_name || "Service"} banner`}
+              fallback={
+                <div className="flex aspect-[7/4] max-h-[240px] items-center justify-center px-4 text-center text-sm text-[#52736a]">
+                  {serviceMediaCopy.noImageAvailable}
+                </div>
+              }
+              className="block aspect-[7/4] max-h-[240px] w-full object-cover"
+            />
+          </div>
+
+          <div className="grid min-w-0 flex-1 gap-4 sm:grid-cols-2">
+            <DetailRow label="Service Name" value={service.service_name || "N/A"} />
+            <DetailRow label="Category" value={service.service_category || "N/A"} />
+            <DetailRow label="Price" value={formatCurrency(service.service_price, service.currency)} />
+            <DetailRow label="Duration" value={`${service.duration || 0} min`} />
+            <DetailRow label="Enterprise" value={enterpriseName} />
+            <DetailRow label="Location" value={locationValue} />
+            <DetailRow label="Status" value={serviceStatus} />
+          </div>
         </div>
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">

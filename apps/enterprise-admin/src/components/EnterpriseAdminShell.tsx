@@ -7,11 +7,15 @@ import { EnterpriseAdminLayout } from "@ihp/enterprise-layout";
 import { updatePresenceStatus } from "@ihp/messaging";
 
 import EnterpriseRealtimeRouteProviders from "@/providers/EnterpriseRealtimeRouteProviders";
-import { useEnterpriseWorkflowNotifications } from "@/realtime/enterprise-workflow-notifications";
+import {
+  useEnterpriseWorkflowNotificationRealtimeBridge,
+  useEnterpriseWorkflowNotifications,
+} from "@/realtime/enterprise-workflow-notifications";
 
 function EnterpriseAdminShellContent({ children }: { children: ReactNode }) {
   const { logout, user } = useAuth();
   const workflow = useEnterpriseWorkflowNotifications();
+  useEnterpriseWorkflowNotificationRealtimeBridge();
 
   const handleLogout = useCallback(async () => {
     try {

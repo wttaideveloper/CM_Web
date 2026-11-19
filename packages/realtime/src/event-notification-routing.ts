@@ -1,4 +1,8 @@
-import type { RealtimeNotification } from "./types";
+import type { RealtimeNotification } from "./types.ts";
+import {
+  buildServiceBookingNotificationTarget,
+  isServiceBookingNotification,
+} from "./service-booking-notification-formatting.ts";
 
 const enterpriseEventTypes = new Set(["event_approved", "event_rejected", "event_changes_requested"]);
 const platformEventTypes = new Set(["event_submitted"]);
@@ -191,6 +195,9 @@ type NotificationRouteInput = Pick<RealtimeNotification, "notification_type" | "
   metadata?: Record<string, unknown>;
   title?: string;
   body?: string;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  booking_id?: string | null;
 };
 
 function eventIdForRoute(notification: NotificationRouteInput): string | null {
@@ -389,6 +396,9 @@ export function resolveNotificationTarget(
   scope: "enterprise" | "platform",
 ): string | null {
   const eventName = resolveNotificationEventName(notification);
+  if (scope === "enterprise" && isServiceBookingNotification(notification)) {
+    return buildServiceBookingNotificationTarget(notification);
+  }
   if (orderNotificationTypes.has(eventName)) {
     const data = notificationData(notification);
     const orderId = data.order_id || data.orderId || data.item_id;

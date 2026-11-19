@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import {
   formatServiceBookingEnum,
@@ -10,6 +11,7 @@ import {
   getServiceBookingStatusLabel,
   serviceBookingColumnKeys,
   serviceBookingStatusFilters,
+  readServiceBookingIdQueryParam,
   type ServiceBookingStatusFilter,
 } from "../service-booking-management";
 import {
@@ -42,6 +44,15 @@ export default function ServiceBookingManagementScreen({
   const [statusFilter, setStatusFilter] = useState<ServiceBookingStatusFilter>("all");
   const [page, setPage] = useState(1);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedBookingId = readServiceBookingIdQueryParam(searchParams.get("booking_id"));
+  const hasInvalidBookingLink = searchParams.get("booking_id") !== null && requestedBookingId === null;
+
+  useEffect(() => {
+    setSelectedBookingId(requestedBookingId);
+  }, [requestedBookingId]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => setDebouncedSearch(search), SEARCH_DEBOUNCE_MS);
@@ -86,6 +97,16 @@ export default function ServiceBookingManagementScreen({
     setSelectedBookingId(null);
   };
 
+  const clearBookingSelection = () => {
+    setSelectedBookingId(null);
+    if (searchParams.get("booking_id") === null) return;
+
+    const nextSearchParams = new URLSearchParams(searchParams.toString());
+    nextSearchParams.delete("booking_id");
+    const nextUrl = nextSearchParams.toString() ? `${pathname}?${nextSearchParams.toString()}` : pathname;
+    router.replace(nextUrl, { scroll: false });
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -96,6 +117,12 @@ export default function ServiceBookingManagementScreen({
         </div>
         {enterpriseName ? <p className="text-sm font-semibold text-[#52736a]">{enterpriseName}</p> : null}
       </div>
+
+      {hasInvalidBookingLink ? (
+        <p role="alert" className="rounded-xl border border-[#f3d5d1] bg-[#fff7f6] px-4 py-3 text-sm text-[#8f3b2f]">
+          {serviceBookingCopy.invalidNotificationBookingLink}
+        </p>
+      ) : null}
 
       <section className="rounded-2xl border border-[#e8d9a8] bg-[#fffaf0] p-4" role="status">
         <p className="text-sm font-bold text-[#805900]">{serviceBookingCopy.integrationPending}</p>
@@ -224,7 +251,7 @@ export default function ServiceBookingManagementScreen({
         </div>
         <ServiceBookingDetailsPanel
           bookingId={selectedBookingId}
-          onClearSelection={() => setSelectedBookingId(null)}
+          onClearSelection={clearBookingSelection}
         />
         <ServiceBookingActionControls key={selectedBookingId ?? "no-booking"} bookingId={selectedBookingId} />
       </div>

@@ -33,6 +33,7 @@ export type ServiceDto = {
   package_price?: number;
   currency?: string;
   cancellation_policy?: string;
+  banner_image?: string | null;
   availability_schedule?: AvailabilityScheduleItem[];
   availability?: ServiceGeneratedAvailabilityDay[];
   /** Backend list aliases retained for compatibility with the OpenAPI list response. */
@@ -99,6 +100,7 @@ export type CreateServicePayload = {
   package_price?: number;
   currency?: string;
   cancellation_policy?: string;
+  banner_image?: string | null;
   availability_schedule?: AvailabilityScheduleItem[];
 };
 
@@ -120,6 +122,7 @@ export type UpdateServicePayload = Partial<{
   package_price: number;
   currency: string;
   cancellation_policy: string;
+  banner_image: string | null;
   availability_schedule: AvailabilityScheduleItem[];
 }>;
 
@@ -137,4 +140,5 @@ export type ServiceListItem = {
   bookings: string;
   rating?: number | null;
   reviewsCount?: number;
+  bannerImage?: string | null;
 };

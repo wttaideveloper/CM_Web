@@ -1,3 +1,5 @@
+import { authenticatedFetch } from "@ihp/auth";
+
 import type {
   CreateServicePayload,
   PaginatedServiceList,
@@ -6,9 +8,17 @@ import type {
   UpdateServicePayload,
 } from "../types/service.types";
 import { normalizeServiceDetailResponse } from "../service.models.ts";
+import {
+  parseServiceBannerUploadResponse,
+  ServiceBannerUploadError,
+  serviceBannerUploadErrorMessage,
+  type ServiceBannerUploadResponse,
+} from "../service-media";
 
 type ServiceListResponse = ServiceDto[] | { items?: ServiceDto[] };
 const SERVICES_API_BASE = "/api/v1/services";
+const SERVICE_UPLOADS_API_PATH = "/api/v1/uploads/";
+const serviceApiFetch = authenticatedFetch;
 
 function appendQueryValue(query: URLSearchParams, name: string, value: string | number | undefined) {
   if (value === undefined || value === "") {
@@ -83,7 +93,7 @@ export async function getServicesPage(
   params: ServiceListQuery = {},
   signal?: AbortSignal,
 ): Promise<PaginatedServiceList> {
-  const response = await fetch(buildServiceListUrl(params), {
+  const response = await serviceApiFetch(buildServiceListUrl(params), {
     method: "GET",
     cache: "no-store",
     credentials: "include",
@@ -98,7 +108,7 @@ export async function getServicesPage(
 }
 
 export async function getServices(): Promise<ServiceDto[]> {
-  const response = await fetch(`${SERVICES_API_BASE}/`, {
+  const response = await serviceApiFetch(`${SERVICES_API_BASE}/`, {
     method: "GET",
     cache: "no-store",
     credentials: "include",
@@ -122,7 +132,7 @@ export async function getServices(): Promise<ServiceDto[]> {
 }
 
 export async function getServiceById(id: string): Promise<ServiceDto> {
-  const response = await fetch(`${SERVICES_API_BASE}/${id}`, {
+  const response = await serviceApiFetch(`${SERVICES_API_BASE}/${id}`, {
     method: "GET",
     cache: "no-store",
     credentials: "include",
@@ -136,7 +146,7 @@ export async function getServiceById(id: string): Promise<ServiceDto> {
 }
 
 export async function createService(payload: CreateServicePayload): Promise<ServiceDto> {
-  const response = await fetch(`${SERVICES_API_BASE}/`, {
+  const response = await serviceApiFetch(`${SERVICES_API_BASE}/`, {
     method: "POST",
     credentials: "include",
     headers: {
@@ -156,7 +166,7 @@ export async function updateService(
   id: string,
   payload: UpdateServicePayload,
 ): Promise<ServiceDto> {
-  const response = await fetch(`${SERVICES_API_BASE}/${id}`, {
+  const response = await serviceApiFetch(`${SERVICES_API_BASE}/${id}`, {
     method: "PUT",
     credentials: "include",
     headers: {
@@ -170,6 +180,33 @@ export async function updateService(
   }
 
   return response.json();
+}
+
+/** Uploads one Service banner through the authenticated Marketplace API gateway. */
+export async function uploadServiceBannerImage(file: File): Promise<ServiceBannerUploadResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("folder", "services");
+
+  let response: Response;
+  try {
+    response = await serviceApiFetch(SERVICE_UPLOADS_API_PATH, {
+      method: "POST",
+      cache: "no-store",
+      body: formData,
+    });
+  } catch {
+    throw new ServiceBannerUploadError(0, serviceBannerUploadErrorMessage(0));
+  }
+
+  if (!response.ok) {
+    throw new ServiceBannerUploadError(
+      response.status,
+      serviceBannerUploadErrorMessage(response.status),
+    );
+  }
+
+  return parseServiceBannerUploadResponse(await response.json());
 }
 
 export async function deactivateService(id: string): Promise<ServiceDto> {

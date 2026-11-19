@@ -16,6 +16,7 @@ import {
   formatReviewModerationNotificationTitle,
   formatReviewNotificationDetails,
   formatReviewSubmissionNotification,
+  formatServiceBookingNotificationDetails,
   formatTrainingNotificationDetails,
   notificationReason,
   resolveNotificationTarget,
@@ -190,7 +191,8 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
               const reviewSubmission = formatReviewSubmissionNotification({ notification_type: notification.notification_type, category: notification.category, metadata: notification.metadata, data: notification.metadata, title: notification.title, body: notification.message });
               const feedbackDetails = formatEventFeedbackNotificationDetails({ notification_type: notification.notification_type, category: notification.category, metadata: notification.metadata, data: notification.metadata, title: notification.title, body: notification.message });
               const groupMessage = formatGroupChatNotificationDetails({ notification_type: notification.notification_type, category: notification.category, metadata: notification.metadata, data: notification.metadata, title: notification.title, body: notification.message });
-              const reason = notificationReason({ data: notification.metadata, metadata: notification.metadata, body: notification.message });
+              const serviceBooking = formatServiceBookingNotificationDetails({ notification_type: notification.notification_type, category: notification.category, metadata: notification.metadata, data: notification.metadata, title: notification.title, body: notification.message });
+              const reason = serviceBooking ? null : notificationReason({ data: notification.metadata, metadata: notification.metadata, body: notification.message });
               const training = formatTrainingNotificationDetails({
                 notification_type: notification.notification_type,
                 title: notification.title,
@@ -215,8 +217,8 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-start justify-between gap-3">
                     <span className="min-w-0">
-                      <span className="block text-sm font-bold text-[#06201c]">{groupMessage?.title ?? reviewSubmission?.title ?? notificationTitle}</span>
-                      <span className="mt-1 block text-sm leading-6 text-[#52736a]">{groupMessage?.message ?? reviewSubmission?.message ?? notification.message}</span>
+                      <span className="block text-sm font-bold text-[#06201c]">{groupMessage?.title ?? reviewSubmission?.title ?? serviceBooking?.title ?? notificationTitle}</span>
+                      <span className="mt-1 block text-sm leading-6 text-[#52736a]">{groupMessage?.message ?? reviewSubmission?.message ?? serviceBooking?.message ?? notification.message}</span>
                     </span>
                     <span className="shrink-0 text-right text-xs font-semibold text-[#7f9d94]">
                       <span>{formatRelativeBackendTimestamp(notification.created_at)}</span>
@@ -244,6 +246,10 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
                   {audience === "enterprise" && !groupMessage && training.learnerName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Learner: {training.learnerName}</span> : null}
                   {audience === "enterprise" && !groupMessage && !review.itemName && training.trainingTitle ? <span className="mt-1 block text-xs font-semibold text-[#1f6a58]">Training: {training.trainingTitle}</span> : null}
                   {audience === "enterprise" && !groupMessage && training.enrollmentStatus ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Enrollment status: {training.enrollmentStatus.replace(/[_-]+/g, " ")}</span> : null}
+                  {audience === "enterprise" && serviceBooking?.serviceName ? <span className="mt-1 block text-xs font-semibold text-[#1f6a58]">Service: {serviceBooking.serviceName}</span> : null}
+                  {audience === "enterprise" && serviceBooking?.status ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Booking status: {serviceBooking.status}</span> : null}
+                  {audience === "enterprise" && serviceBooking?.appointment ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Appointment: {serviceBooking.appointment}</span> : null}
+                  {audience === "enterprise" && serviceBooking?.deliveryMode ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Delivery: {serviceBooking.deliveryMode}</span> : null}
                 </span>
               </button>
             })}

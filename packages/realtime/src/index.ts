@@ -7,6 +7,18 @@ export { browserWorkflowRequest, createWorkflowNotificationClient } from "./work
 export type { WorkflowNotification, WorkflowNotificationClient, WorkflowNotificationHistoryResponse, WorkflowRequest } from "./workflow-notifications";
 export { formatGroupChatNotificationDetails, getGroupChatNotificationTarget } from "./group-chat-notification-formatting";
 export type { GroupChatNotificationDetails, GroupChatNotificationInput } from "./group-chat-notification-formatting";
+export {
+  buildServiceBookingNotificationTarget,
+  formatServiceBookingNotificationDetails,
+  formatServiceBookingValue,
+  getServiceBookingNotificationBookingId,
+  isServiceBookingNotification,
+  isSafeServiceBookingId,
+} from "./service-booking-notification-formatting";
+export type {
+  ServiceBookingNotificationDetails,
+  ServiceBookingNotificationInput,
+} from "./service-booking-notification-formatting";
 export { RealtimeContext, useRealtime } from "./useRealtime";
 export type {
   NotificationClient,

@@ -45,6 +45,7 @@ export const serviceBookingCopy = {
   detailLoading: "Loading booking details...",
   detailError: "Booking details could not be loaded.",
   detailAccessDenied: "This booking cannot be viewed with the current session.",
+  invalidNotificationBookingLink: "This booking link is invalid. Open the Bookings page to continue.",
   historyLoading: "Loading status history...",
   historyError: "Status history could not be loaded.",
   bookingNotFound: "This booking is no longer available.",

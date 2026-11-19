@@ -6,5 +6,7 @@ export { default as ServiceBookingManagementScreen } from "./screens/ServiceBook
 export * from "./service-booking.service";
 export * from "./service-booking-operations.service";
 export * from "./services/service.service";
+export * from "./service-media";
+export * from "./service-media-copy.en";
 export * from "./types/service.types";
 export * from "./types/service-screen-config.types";

@@ -23,6 +23,18 @@ export const serviceBookingColumnKeys: readonly ServiceBookingColumnKey[] = [
   "details",
 ];
 
+const SAFE_SERVICE_BOOKING_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/;
+
+/** Accepts only route-safe booking identifiers from a notification deep link. */
+export function isSafeServiceBookingId(value: string | null | undefined): value is string {
+  return typeof value === "string" && SAFE_SERVICE_BOOKING_ID_PATTERN.test(value.trim());
+}
+
+/** Reads a validated booking identifier from the frontend-only booking query parameter. */
+export function readServiceBookingIdQueryParam(value: string | null): string | null {
+  return isSafeServiceBookingId(value) ? value.trim() : null;
+}
+
 /** Returns the stable label for a supported booking status filter. */
 export function getServiceBookingStatusLabel(filter: ServiceBookingStatusFilter): string {
   return serviceBookingCopy.statusFilters[filter];

@@ -13,6 +13,8 @@ import {
   formatServiceBookingAppointment,
   serviceBookingColumnKeys,
   serviceBookingStatusFilters,
+  isSafeServiceBookingId,
+  readServiceBookingIdQueryParam,
 } from "./service-booking-management.ts";
 
 test("exposes the supported booking filters and table columns without data", () => {
@@ -71,4 +73,11 @@ test("formats appointment date, time range and backend timezone", () => {
   assert.match(formatted, /9:00 AM/);
   assert.match(formatted, /10:00 AM/);
   assert.match(formatted, /Asia\/Kolkata/);
+});
+
+test("accepts only safe booking identifiers from the frontend deep-link query", () => {
+  assert.equal(isSafeServiceBookingId("booking-1"), true);
+  assert.equal(readServiceBookingIdQueryParam("booking-1"), "booking-1");
+  assert.equal(readServiceBookingIdQueryParam("../../users/me"), null);
+  assert.equal(readServiceBookingIdQueryParam(""), null);
 });

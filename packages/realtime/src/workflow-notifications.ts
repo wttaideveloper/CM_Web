@@ -38,12 +38,33 @@ function firstString(record: Record<string, unknown>, ...keys: string[]): string
   return "";
 }
 
+function readServiceBookingEnvelopeMetadata(candidate: Record<string, unknown>): Record<string, unknown> {
+  const entityType = firstString(candidate, "entity_type").toLocaleLowerCase();
+  if (entityType !== "service_booking") return {};
+
+  const fields = [
+    "entity_type",
+    "entity_id",
+    "booking_id",
+    "service_id",
+    "service_name",
+    "starts_at",
+    "delivery_mode",
+    "status",
+  ];
+  return Object.fromEntries(
+    fields
+      .map((field) => [field, candidate[field]] as const)
+      .filter(([, value]) => typeof value === "string" && value.trim().length > 0),
+  );
+}
+
 function normalizeWorkflowNotification(candidate: unknown): WorkflowNotification | null {
   if (!isRecord(candidate)) return null;
   const id = firstString(candidate, "id", "notification_id");
   if (!id) return null;
   const metadata = {
-    ...candidate,
+    ...readServiceBookingEnvelopeMetadata(candidate),
     ...(isRecord(candidate.data) ? candidate.data : {}),
     ...(isRecord(candidate.metadata) ? candidate.metadata : {}),
   };

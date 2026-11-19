@@ -15,6 +15,7 @@ import {
   formatReviewModerationNotificationTitle,
   formatReviewNotificationDetails,
   formatReviewSubmissionNotification,
+  formatServiceBookingNotificationDetails,
   formatTrainingNotificationDetails,
   notificationReason,
   resolveNotificationTarget,
@@ -271,12 +272,13 @@ export function EnterpriseAdminLayout({
                   const blogWorkflow = formatBlogWorkflowNotification(item);
                   const feedbackDetails = formatEventFeedbackNotificationDetails(item);
                   const groupMessage = formatGroupChatNotificationDetails(item);
-                  const notificationTitle = groupMessage?.title ?? blogWorkflow?.title ?? reviewSubmission?.title ?? formatReviewModerationNotificationTitle(item) ?? item.title;
-                  const notificationBody = groupMessage?.message ?? blogWorkflow?.message ?? reviewSubmission?.message ?? item.body;
+                  const serviceBooking = formatServiceBookingNotificationDetails(item);
+                  const notificationTitle = groupMessage?.title ?? blogWorkflow?.title ?? reviewSubmission?.title ?? formatReviewModerationNotificationTitle(item) ?? serviceBooking?.title ?? item.title;
+                  const notificationBody = groupMessage?.message ?? blogWorkflow?.message ?? reviewSubmission?.message ?? serviceBooking?.message ?? item.body;
                   const { trainingTitle, senderName, learnerName, enrollmentStatus } = formatTrainingNotificationDetails(item);
                   const discussion = formatEventDiscussionNotificationDetails(item);
                   const review = formatReviewNotificationDetails(item);
-                  const reason = notificationReason(item);
+                  const reason = serviceBooking ? null : notificationReason(item);
                   return (
                     <button key={item.id} type="button" onClick={() => { void handleNotificationClick(item); }} className={`flex w-full gap-3 border-b border-[#edf3f0] px-3 py-2 text-left hover:bg-[#f4faf7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1f6a58] ${item.is_read ? "bg-[#fbfdfc]" : "bg-white"}`}>
                       <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${item.is_read ? "bg-[#d0dbd7]" : "bg-[#1f6a58]"}`} />
@@ -296,6 +298,10 @@ export function EnterpriseAdminLayout({
                         {review.learnerName ? <span className="mt-1 block text-[11px] font-semibold text-[#52736a]">Learner: {review.learnerName}</span> : null}
                         {review.rating !== null ? <span className="mt-1 block text-[11px] font-semibold text-[#52736a]">Rating: {review.rating} ★</span> : null}
                         {review.itemName ? <span className="mt-1 block truncate text-[11px] font-semibold text-[#1f6a58]">{review.itemType ?? "Item"}: {review.itemName}</span> : !groupMessage && trainingTitle ? <span className="mt-1 block truncate text-[11px] font-semibold text-[#1f6a58]">Training: {trainingTitle}</span> : null}
+                        {serviceBooking?.serviceName ? <span className="mt-1 block truncate text-[11px] font-semibold text-[#1f6a58]">Service: {serviceBooking.serviceName}</span> : null}
+                        {serviceBooking?.status ? <span className="mt-1 block text-[11px] font-semibold text-[#52736a]">Booking status: {serviceBooking.status}</span> : null}
+                        {serviceBooking?.appointment ? <span className="mt-1 block text-[11px] font-semibold text-[#52736a]">Appointment: {serviceBooking.appointment}</span> : null}
+                        {serviceBooking?.deliveryMode ? <span className="mt-1 block text-[11px] font-semibold text-[#52736a]">Delivery: {serviceBooking.deliveryMode}</span> : null}
                         {reason ? <span className="mt-0.5 block text-[11px] text-[#8a5a00]">Reason: {reason}</span> : null}
                         <span className="mt-1 block text-[11px] font-semibold text-[#7f9d94]">{item.created_at ? formatNotificationTimestamp(item.created_at) : ""}</span>
                       </span>
