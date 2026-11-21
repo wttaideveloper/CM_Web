@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { getEnterprises, type EnterpriseDto } from "@ihp/enterprises";
@@ -323,7 +323,7 @@ export default function ServicesListScreen({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] table-fixed text-left">
+            <table className="w-full min-w-[900px] table-fixed text-left align-middle">
               <thead className="bg-[#f8fbf9] text-[11px] uppercase tracking-[0.1em] text-[#7f9d94]">
                 <tr>
                   <th scope="col" className="w-[22%] px-3 py-3 font-bold">Service</th>
@@ -340,9 +340,9 @@ export default function ServicesListScreen({
                 {services.map((service) => (
                   <tr
                     key={service.id}
-                    className="h-16 text-xs transition-colors duration-150 hover:bg-emerald-50/60"
+                    className="align-middle text-xs transition-colors duration-150 hover:bg-emerald-50/60"
                   >
-                    <td className="px-3">
+                    <td className="px-3 py-3 align-middle">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <ServiceBannerImage
                           url={service.bannerImage}
@@ -354,18 +354,24 @@ export default function ServicesListScreen({
                             </span>
                           }
                         />
-                        <span className="truncate font-semibold text-[#06201c]" title={service.name}>
-                          {service.name}
-                        </span>
+                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
+                          <span className="line-clamp-2 break-words font-semibold leading-5 text-[#06201c]" title={service.name}>
+                            {service.name}
+                          </span>
+                          {service.reviewsCount !== undefined ? (
+                            <p className="text-[11px] font-semibold leading-4 text-[#805900]">
+                              {service.reviewsCount > 0 ? `${service.rating?.toFixed(1) ?? "No rating"} ★ (${service.reviewsCount})` : "No ratings yet"}
+                            </p>
+                          ) : null}
+                        </div>
                       </div>
-                      {service.reviewsCount !== undefined ? <p className="ml-[76px] text-[11px] font-semibold text-[#805900]">{service.reviewsCount > 0 ? `${service.rating?.toFixed(1) ?? "No rating"} ★ (${service.reviewsCount})` : "No ratings yet"}</p> : null}
                     </td>
-                    <td className="truncate px-3 text-[#52736a]" title={service.enterprise}>{service.enterprise}</td>
-                    <td className="truncate px-3 text-[#52736a]" title={service.category}>{service.category}</td>
-                    <td className="px-3 font-semibold text-[#06201c]">{service.price}</td>
-                    <td className="px-3 text-[#52736a]">{service.duration}</td>
-                    <td className="px-3 text-[#52736a]">{service.bookings}</td>
-                    <td className="px-3">
+                    <td className="truncate px-3 py-3 align-middle text-[#52736a]" title={service.enterprise}>{service.enterprise}</td>
+                    <td className="truncate px-3 py-3 align-middle text-[#52736a]" title={service.category}>{service.category}</td>
+                    <td className="px-3 py-3 align-middle font-semibold text-[#06201c]">{service.price}</td>
+                    <td className="px-3 py-3 align-middle text-[#52736a]">{service.duration}</td>
+                    <td className="px-3 py-3 align-middle text-[#52736a]">{service.bookings}</td>
+                    <td className="px-3 py-3 align-middle">
                       <span
                         className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${statusClass(
                           service.status,
@@ -374,8 +380,8 @@ export default function ServicesListScreen({
                         {service.status}
                       </span>
                     </td>
-                    <td className="px-3">
-                      <div className="flex gap-1.5 text-[#52736a]">
+                    <td className="px-3 py-3 align-middle">
+                      <div className="flex items-center gap-1.5 text-[#52736a]">
                         <Link
                           href={`${detailHrefBase}/${service.id}`}
                           className="flex h-8 w-8 items-center justify-center rounded-full border border-[#d7e5df] hover:bg-[#f4faf7]"

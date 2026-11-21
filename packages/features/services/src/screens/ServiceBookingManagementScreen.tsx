@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
@@ -44,6 +44,7 @@ export default function ServiceBookingManagementScreen({
   const [statusFilter, setStatusFilter] = useState<ServiceBookingStatusFilter>("all");
   const [page, setPage] = useState(1);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const detailsSectionRef = useRef<HTMLElement | null>(null);
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -58,6 +59,16 @@ export default function ServiceBookingManagementScreen({
     const timeoutId = window.setTimeout(() => setDebouncedSearch(search), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timeoutId);
   }, [search]);
+
+  useEffect(() => {
+    if (!selectedBookingId) return;
+
+    const frameId = window.requestAnimationFrame(() => {
+      detailsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [selectedBookingId]);
 
   const request = useMemo(
     () => ({
@@ -243,18 +254,17 @@ export default function ServiceBookingManagementScreen({
       </section>
 
       <div className="grid gap-5 xl:grid-cols-[1.25fr_0.75fr]">
-        <div className="xl:col-span-2">
-          <ServiceBookingOperationsPanel
-            enterpriseId={enterpriseId}
-            onBookingCreated={(bookingId) => setSelectedBookingId(bookingId)}
-          />
-        </div>
         <ServiceBookingDetailsPanel
           bookingId={selectedBookingId}
           onClearSelection={clearBookingSelection}
+          sectionRef={detailsSectionRef}
         />
         <ServiceBookingActionControls key={selectedBookingId ?? "no-booking"} bookingId={selectedBookingId} />
       </div>
+      <ServiceBookingOperationsPanel
+        enterpriseId={enterpriseId}
+        onBookingCreated={(bookingId) => setSelectedBookingId(bookingId)}
+      />
       <ServiceBookingCancellationRequestsPanel enterpriseId={enterpriseId} onOpenBooking={setSelectedBookingId} />
     </div>
   );

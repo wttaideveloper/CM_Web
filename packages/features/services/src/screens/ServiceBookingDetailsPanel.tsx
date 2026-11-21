@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { formatServiceBookingAppointment, formatServiceBookingEnum } from "../service-booking-management";
 import {
@@ -16,13 +16,14 @@ import { serviceBookingCopy } from "../service-booking-copy.en";
 type ServiceBookingDetailsPanelProps = {
   bookingId: string | null;
   onClearSelection: () => void;
+  sectionRef?: Ref<HTMLElement>;
 };
 
 const VENUE_FIELDS = ["name", "line1", "line2", "city", "state", "postal_code", "country", "lat", "lng", "phone", "instructions"] as const;
 const MEETING_FIELDS = ["provider", "joins_at", "available", "url", "passcode", "instructions"] as const;
 
 /** Loads and renders one read-only Enterprise Service Booking detail and its history. */
-export function ServiceBookingDetailsPanel({ bookingId, onClearSelection }: ServiceBookingDetailsPanelProps) {
+export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, sectionRef }: ServiceBookingDetailsPanelProps) {
   const detailQuery = useQuery({
     queryKey: ["enterprise-service-booking-detail", bookingId],
     queryFn: ({ signal }) => getServiceBookingDetail(bookingId ?? "", signal),
@@ -31,7 +32,8 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection }: Serv
     retry: retryRead,
   });
 
-  const historyEndpointEnabled = Boolean(bookingId && detailQuery.data && detailQuery.data.history === undefined);
+  const isCurrentDetail = Boolean(bookingId && detailQuery.data?.id === bookingId);
+  const historyEndpointEnabled = Boolean(isCurrentDetail && detailQuery.data?.history === undefined);
   const historyQuery = useQuery({
     queryKey: ["enterprise-service-booking-history", bookingId],
     queryFn: ({ signal }) => getServiceBookingHistory(bookingId ?? "", signal),
@@ -41,7 +43,7 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection }: Serv
   });
 
   return (
-    <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="service-booking-details-title">
+    <section ref={sectionRef} id="service-booking-details" className="scroll-mt-24 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="service-booking-details-title">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 id="service-booking-details-title" className="text-base font-bold text-[#06201c]">{serviceBookingCopy.detailsTitle}</h3>
@@ -53,7 +55,7 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection }: Serv
       {!bookingId ? <p className="mt-2 text-sm text-[#52736a]">{serviceBookingCopy.selectDetails}</p> : null}
       {bookingId && detailQuery.isPending ? <p role="status" className="mt-4 text-sm text-[#52736a]">{serviceBookingCopy.detailLoading}</p> : null}
       {bookingId && detailQuery.isError ? <ReadError error={detailQuery.error} fallback={serviceBookingCopy.detailError} onRetry={() => void detailQuery.refetch()} /> : null}
-      {detailQuery.data ? (
+      {detailQuery.data && isCurrentDetail ? (
         <BookingDetailsContent
           booking={detailQuery.data}
           history={detailQuery.data.history ?? historyQuery.data ?? []}
