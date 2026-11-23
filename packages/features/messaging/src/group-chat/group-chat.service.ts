@@ -395,6 +395,7 @@ export function normalizeGroupChatSummary(value: unknown): GroupChatSummary | nu
     context_id: readString(value.context_id),
     context_name: readString(value.context_name ?? value.training_title ?? context.name ?? context.title),
     status: readString(value.status),
+    created_at: readString(value.created_at),
     member_count: readNumber(value.member_count ?? value.members_count),
     max_members: readNumber(value.max_members ?? value.capacity),
     pending_invitation_count: readNumber(value.pending_invitation_count ?? value.pending_count),

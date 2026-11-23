@@ -7,12 +7,12 @@ import EventGroupAttendeePicker from "./EventGroupAttendeePicker";
 import EventGroupEventPicker from "./EventGroupEventPicker";
 import EventGroupProviderPicker from "./EventGroupProviderPicker";
 import { GroupAvatarDisplay, GroupAvatarPicker, useGroupAvatarPreview } from "./GroupChatAvatar";
-import { createEventGroup } from "./group-chat/event-group.service";
+import { createEventGroup, listEventGroupGroups } from "./group-chat/event-group.service";
 import { eventGroupQueryKeys } from "./group-chat/event-group.queries";
 import { buildEventGroupCreatePayload, validateEventGroupCreatePayload } from "./group-chat/event-group.models";
 import type { EventGroupAttendee, EventGroupEvent, EventGroupProvider } from "./group-chat/event-group.types";
 import { uploadGroupAvatar } from "./group-chat/group-chat.service";
-import { countGroupChatCharacters, GROUP_CHAT_DESCRIPTION_MAX_LENGTH, GROUP_CHAT_NAME_MAX_LENGTH, isSupportedEventGroupAvatarFile, validateGroupChatDetails } from "./group-chat-models";
+import { countGroupChatCharacters, GROUP_CHAT_DESCRIPTION_MAX_LENGTH, GROUP_CHAT_NAME_MAX_LENGTH, hasDuplicateGroupChatName, isSupportedEventGroupAvatarFile, validateGroupChatDetails } from "./group-chat-models";
 import { canNavigateEventGroupStep, eventGroupReviewLabel, EVENT_GROUP_CREATION_STEPS, formatEventGroupAvatarFileSize, type EventGroupCreationStep, summarizeEventGroupCapacity, toggleEventAttendeeSelection, toggleEventGroupProviderSelection, validateEventGroupReview } from "./event-group-wizard-models";
 
 interface EventGroupWizardProps {
@@ -36,8 +36,10 @@ export default function EventGroupWizard({ onClose, onBackToGroupTypes, onCreate
   const [adminsOnlyPosting, setAdminsOnlyPosting] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [nameValidationError, setNameValidationError] = useState<string | null>(null);
+  const [nameValidationPending, setNameValidationPending] = useState(false);
   const avatarPreviewUrl = useGroupAvatarPreview(avatarFile);
-  const selectEvent = (selectedEvent: EventGroupEvent) => { setEvent(selectedEvent); setSelectedAttendees({}); setSelectedProviders({}); setInviteAllRegistered(false); setMaxMembers(null); setStep("attendees"); };
+  const selectEvent = (selectedEvent: EventGroupEvent) => { setEvent(selectedEvent); setSelectedAttendees({}); setSelectedProviders({}); setInviteAllRegistered(false); setMaxMembers(null); setNameValidationError(null); setStep("attendees"); };
   const toggleAttendee = (attendee: EventGroupAttendee) => setSelectedAttendees((current) => toggleEventAttendeeSelection(current, attendee));
   const toggleProvider = (provider: EventGroupProvider) => setSelectedProviders((current) => toggleEventGroupProviderSelection(current, provider));
   const handleAvatarChange = (file: File | null) => {
@@ -48,6 +50,31 @@ export default function EventGroupWizard({ onClose, onBackToGroupTypes, onCreate
     }
     setAvatarError(null);
     setAvatarFile(file);
+  };
+  const validateSelectedEventGroupName = async (fresh: boolean): Promise<boolean> => {
+    if (!event) return false;
+    const candidateName = groupName;
+    setNameValidationPending(true);
+    setNameValidationError(null);
+    try {
+      const response = await queryClient.fetchQuery({
+        queryKey: eventGroupQueryKeys.groups(event.id),
+        queryFn: ({ signal }) => listEventGroupGroups(event.id, signal),
+        staleTime: fresh ? 0 : 15000,
+        retry: false,
+      });
+      if (response.items.length !== response.total) throw new Error("The authorized Event Group list was incomplete.");
+      if (hasDuplicateGroupChatName(response.items, candidateName)) {
+        setNameValidationError(t("eventGroup.groupNameDuplicate"));
+        return false;
+      }
+      return true;
+    } catch {
+      setNameValidationError(t("eventGroup.groupNameValidationUnavailable"));
+      return false;
+    } finally {
+      setNameValidationPending(false);
+    }
   };
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -67,15 +94,16 @@ export default function EventGroupWizard({ onClose, onBackToGroupTypes, onCreate
       onCreated?.(created.id);
     },
   });
-  const handleCreate = () => { if (!event?.can_create_group || createMutation.isPending) return; createMutation.mutate(); };
+  const handleCreate = async () => { if (!event?.can_create_group || createMutation.isPending || nameValidationPending) return; if (!await validateSelectedEventGroupName(true)) return; createMutation.mutate(); };
+  const handleDetailsContinue = async () => { if (nameValidationPending) return; if (!await validateSelectedEventGroupName(false)) return; setStep("review"); };
   const updateCapacity = useCallback((value: number | null) => setMaxMembers(value), []);
   const stepContent = !event || step === "event"
     ? <EventGroupEventPicker onBackToGroupTypes={onBackToGroupTypes} onBackToGroups={onClose} onSelect={selectEvent} />
     : step === "attendees"
       ? <EventGroupAttendeePicker event={event} selectedAttendees={selectedAttendees} inviteAllRegistered={inviteAllRegistered} onBack={() => setStep("event")} onContinue={() => setStep("details")} onCapacityChange={updateCapacity} onInviteAllRegisteredChange={setInviteAllRegistered} onToggle={toggleAttendee} />
       : step === "details"
-        ? <DetailsStep event={event} groupName={groupName} description={description} adminsOnlyPosting={adminsOnlyPosting} avatarPreviewUrl={avatarPreviewUrl} avatarFileName={avatarFile?.name ?? null} avatarFileSize={avatarFile?.size ?? null} avatarError={avatarError} selectedProviders={selectedProviders} onBack={() => setStep("attendees")} onContinue={() => setStep("review")} onGroupNameChange={setGroupName} onDescriptionChange={setDescription} onAdminsOnlyPostingChange={setAdminsOnlyPosting} onAvatarChange={handleAvatarChange} onAvatarClear={() => { setAvatarFile(null); setAvatarError(null); }} onToggleProvider={toggleProvider} />
-        : <ReviewStep event={event} attendees={Object.values(selectedAttendees)} providers={Object.values(selectedProviders)} groupName={groupName} description={description} adminsOnlyPosting={adminsOnlyPosting} avatarPreviewUrl={avatarPreviewUrl} avatarFileName={avatarFile?.name ?? null} avatarFileSize={avatarFile?.size ?? null} inviteAllRegistered={inviteAllRegistered} maxMembers={maxMembers} isCreating={createMutation.isPending} error={createMutation.error?.message ?? null} onBack={() => setStep("details")} onClose={onClose} onCreate={handleCreate} />;
+        ? <DetailsStep event={event} groupName={groupName} description={description} adminsOnlyPosting={adminsOnlyPosting} avatarPreviewUrl={avatarPreviewUrl} avatarFileName={avatarFile?.name ?? null} avatarFileSize={avatarFile?.size ?? null} avatarError={avatarError} nameValidationError={nameValidationError} nameValidationPending={nameValidationPending} selectedProviders={selectedProviders} onBack={() => setStep("attendees")} onContinue={handleDetailsContinue} onGroupNameChange={(value) => { setGroupName(value); setNameValidationError(null); }} onDescriptionChange={setDescription} onAdminsOnlyPostingChange={setAdminsOnlyPosting} onAvatarChange={handleAvatarChange} onAvatarClear={() => { setAvatarFile(null); setAvatarError(null); }} onToggleProvider={toggleProvider} />
+        : <ReviewStep event={event} attendees={Object.values(selectedAttendees)} providers={Object.values(selectedProviders)} groupName={groupName} description={description} adminsOnlyPosting={adminsOnlyPosting} avatarPreviewUrl={avatarPreviewUrl} avatarFileName={avatarFile?.name ?? null} avatarFileSize={avatarFile?.size ?? null} inviteAllRegistered={inviteAllRegistered} maxMembers={maxMembers} isCreating={createMutation.isPending} error={createMutation.error?.message ?? nameValidationError} onBack={() => setStep("details")} onClose={onClose} onCreate={() => void handleCreate()} />;
   return <div className="mx-auto w-full max-w-5xl space-y-5"><EventGroupProgress step={step} onStep={(target) => { if (canNavigateEventGroupStep(step, target)) setStep(target); }} />{stepContent}</div>;
 }
 
@@ -86,14 +114,15 @@ function EventGroupProgress({ step, onStep }: { step: EventGroupCreationStep; on
   return <ol aria-label={t("eventGroup.progressLabel")} className="flex items-center overflow-x-auto rounded-xl border border-[#d7e5df] bg-white p-2 shadow-sm">{EVENT_GROUP_CREATION_STEPS.map((stepKey, index) => { const active = index === currentIndex; const completed = index < currentIndex; return <li key={stepKey} className="flex min-w-max items-center"><button type="button" disabled={index > currentIndex} aria-current={active ? "step" : undefined} onClick={() => onStep(stepKey)} className={active ? "rounded-lg bg-[#1f6a58] px-3 py-2 text-xs font-semibold text-white" : completed ? "rounded-lg bg-[#e8f6ee] px-3 py-2 text-xs font-semibold text-[#1f6a58]" : "px-3 py-2 text-xs font-semibold text-[#52736a] disabled:cursor-not-allowed disabled:opacity-50"}>{index + 1}. {labels[stepKey]}</button>{index < EVENT_GROUP_CREATION_STEPS.length - 1 ? <span className="h-px w-4 bg-[#d7e5df]" aria-hidden="true" /> : null}</li>; })}</ol>;
 }
 
-interface DetailsStepProps { event: EventGroupEvent; groupName: string; description: string; adminsOnlyPosting: boolean; avatarPreviewUrl: string | null; avatarFileName: string | null; avatarFileSize: number | null; avatarError: string | null; selectedProviders: Readonly<Record<string, EventGroupProvider>>; onBack: () => void; onContinue: () => void; onGroupNameChange: (value: string) => void; onDescriptionChange: (value: string) => void; onAdminsOnlyPostingChange: (value: boolean) => void; onAvatarChange: (file: File | null) => void; onAvatarClear: () => void; onToggleProvider: (provider: EventGroupProvider) => void; }
+interface DetailsStepProps { event: EventGroupEvent; groupName: string; description: string; adminsOnlyPosting: boolean; avatarPreviewUrl: string | null; avatarFileName: string | null; avatarFileSize: number | null; avatarError: string | null; nameValidationError: string | null; nameValidationPending: boolean; selectedProviders: Readonly<Record<string, EventGroupProvider>>; onBack: () => void; onContinue: () => void; onGroupNameChange: (value: string) => void; onDescriptionChange: (value: string) => void; onAdminsOnlyPostingChange: (value: boolean) => void; onAvatarChange: (file: File | null) => void; onAvatarClear: () => void; onToggleProvider: (provider: EventGroupProvider) => void; }
 
-function DetailsStep({ event, groupName, description, adminsOnlyPosting, avatarPreviewUrl, avatarFileName, avatarFileSize, avatarError, selectedProviders, onBack, onContinue, onGroupNameChange, onDescriptionChange, onAdminsOnlyPostingChange, onAvatarChange, onAvatarClear, onToggleProvider }: DetailsStepProps) {
+function DetailsStep({ event, groupName, description, adminsOnlyPosting, avatarPreviewUrl, avatarFileName, avatarFileSize, avatarError, nameValidationError, nameValidationPending, selectedProviders, onBack, onContinue, onGroupNameChange, onDescriptionChange, onAdminsOnlyPostingChange, onAvatarChange, onAvatarClear, onToggleProvider }: DetailsStepProps) {
   const { t } = useTranslation("groupChatSpeech");
   const detailsError = validateGroupChatDetails(groupName, description);
   const canContinue = !detailsError && !avatarError;
-  const errorMessage = detailsError === "name_required" ? t("eventGroup.groupNameRequired") : detailsError === "name_too_long" ? t("eventGroup.groupNameTooLong") : detailsError === "description_too_long" ? t("eventGroup.groupDescriptionTooLong") : null;
-  return <div className="mx-auto w-full max-w-3xl space-y-5"><StepHeading label={t("eventGroup.stepDetails")} title={t("eventGroup.groupDetailsTitle")} description={t("eventGroup.groupDetailsDescription")} /><div className="rounded-2xl border border-[#d7e5df] bg-white p-5 shadow-sm"><div className="rounded-xl bg-[#f4faf7] p-3"><p className="text-xs font-bold uppercase tracking-[0.12em] text-[#52736a]">{t("eventGroup.selectedEvent")}</p><p className="mt-1 font-semibold text-[#16332b]">{eventGroupReviewLabel(event)}</p><p className="text-xs text-[#52736a]">{event.status?.replace(/[_-]+/g, " ") ?? t("eventGroup.statusUnavailable")}</p></div><label className="mt-4 block text-sm font-semibold text-[#16332b]">{t("eventGroup.groupName")}<input value={groupName} onChange={(change) => onGroupNameChange(change.target.value)} aria-invalid={detailsError === "name_required" || detailsError === "name_too_long"} className="mt-1 h-11 w-full rounded-xl border border-[#d7e5df] px-3 font-normal outline-none focus:border-[#1f6a58]" placeholder={t("eventGroup.groupNamePlaceholder")} /><span className="mt-1 block text-xs font-normal text-[#7f9d94]">{countGroupChatCharacters(groupName.trim())}/{GROUP_CHAT_NAME_MAX_LENGTH} {t("eventGroup.characters")}</span></label><label className="mt-4 block text-sm font-semibold text-[#16332b]">{t("eventGroup.description")}<textarea value={description} onChange={(change) => onDescriptionChange(change.target.value)} aria-invalid={detailsError === "description_too_long"} rows={4} className="mt-1 w-full rounded-xl border border-[#d7e5df] px-3 py-2 font-normal outline-none focus:border-[#1f6a58]" placeholder={t("eventGroup.descriptionPlaceholder")} /><span className="mt-1 block text-xs font-normal text-[#7f9d94]">{countGroupChatCharacters(description.trim())}/{GROUP_CHAT_DESCRIPTION_MAX_LENGTH} {t("eventGroup.characters")}</span></label>{errorMessage ? <p className="mt-3 text-xs font-semibold text-[#b42318]" role="alert">{errorMessage}</p> : null}<label className="mt-4 flex items-start gap-3 text-sm font-semibold text-[#16332b]"><input type="checkbox" checked={adminsOnlyPosting} onChange={(change) => onAdminsOnlyPostingChange(change.target.checked)} className="mt-1 h-4 w-4 accent-[#1f6a58]" /><span><span className="block">{t("eventGroup.adminsOnlyPosting")}</span><span className="mt-1 block text-xs font-normal text-[#52736a]">{t("eventGroup.adminsOnlyPostingDescription")}</span></span></label><GroupAvatarPicker name={groupName || "Event Group"} previewUrl={avatarPreviewUrl} fileName={avatarFileName} fileSize={avatarFileSize} error={avatarError} accept="image/png,image/jpeg,image/webp" onSelect={onAvatarChange} onClear={onAvatarClear} /></div><EventGroupProviderPicker eventId={event.id} selectedProviders={selectedProviders} onToggle={onToggleProvider} /><div className="flex justify-between gap-2"><button type="button" onClick={onBack} className="rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#52736a]">{t("eventGroup.back")}</button><button type="button" disabled={!canContinue} onClick={onContinue} className="rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">{t("eventGroup.review")}</button></div></div>;
+  const nameErrorMessage = detailsError === "name_required" ? t("eventGroup.groupNameRequired") : detailsError === "name_too_long" ? t("eventGroup.groupNameTooLong") : nameValidationError;
+  const descriptionErrorMessage = detailsError === "description_too_long" ? t("eventGroup.groupDescriptionTooLong") : null;
+  return <div className="mx-auto w-full max-w-3xl space-y-5"><StepHeading label={t("eventGroup.stepDetails")} title={t("eventGroup.groupDetailsTitle")} description={t("eventGroup.groupDetailsDescription")} /><div className="rounded-2xl border border-[#d7e5df] bg-white p-5 shadow-sm"><div className="rounded-xl bg-[#f4faf7] p-3"><p className="text-xs font-bold uppercase tracking-[0.12em] text-[#52736a]">{t("eventGroup.selectedEvent")}</p><p className="mt-1 font-semibold text-[#16332b]">{eventGroupReviewLabel(event)}</p><p className="text-xs text-[#52736a]">{event.status?.replace(/[_-]+/g, " ") ?? t("eventGroup.statusUnavailable")}</p></div><label className="mt-4 block text-sm font-semibold text-[#16332b]">{t("eventGroup.groupName")}<input value={groupName} onChange={(change) => onGroupNameChange(change.target.value)} disabled={nameValidationPending} aria-invalid={Boolean(nameErrorMessage)} className="mt-1 h-11 w-full rounded-xl border border-[#d7e5df] px-3 font-normal outline-none focus:border-[#1f6a58]" placeholder={t("eventGroup.groupNamePlaceholder")} /><span className="mt-1 block text-xs font-normal text-[#7f9d94]">{countGroupChatCharacters(groupName.trim())}/{GROUP_CHAT_NAME_MAX_LENGTH} {t("eventGroup.characters")}</span>{nameErrorMessage ? <span className="mt-1 block text-xs font-semibold text-[#b42318]" role="alert">{nameErrorMessage}</span> : null}</label><label className="mt-4 block text-sm font-semibold text-[#16332b]">{t("eventGroup.description")}<textarea value={description} onChange={(change) => onDescriptionChange(change.target.value)} aria-invalid={Boolean(descriptionErrorMessage)} rows={4} className="mt-1 w-full rounded-xl border border-[#d7e5df] px-3 py-2 font-normal outline-none focus:border-[#1f6a58]" placeholder={t("eventGroup.descriptionPlaceholder")} /><span className="mt-1 block text-xs font-normal text-[#7f9d94]">{countGroupChatCharacters(description.trim())}/{GROUP_CHAT_DESCRIPTION_MAX_LENGTH} {t("eventGroup.characters")}</span>{descriptionErrorMessage ? <span className="mt-1 block text-xs font-semibold text-[#b42318]" role="alert">{descriptionErrorMessage}</span> : null}</label><label className="mt-4 flex items-start gap-3 text-sm font-semibold text-[#16332b]"><input type="checkbox" checked={adminsOnlyPosting} onChange={(change) => onAdminsOnlyPostingChange(change.target.checked)} className="mt-1 h-4 w-4 accent-[#1f6a58]" /><span><span className="block">{t("eventGroup.adminsOnlyPosting")}</span><span className="mt-1 block text-xs font-normal text-[#52736a]">{t("eventGroup.adminsOnlyPostingDescription")}</span></span></label><GroupAvatarPicker name={groupName || "Event Group"} previewUrl={avatarPreviewUrl} fileName={avatarFileName} fileSize={avatarFileSize} error={avatarError} accept="image/png,image/jpeg,image/webp" onSelect={onAvatarChange} onClear={onAvatarClear} /></div><EventGroupProviderPicker eventId={event.id} selectedProviders={selectedProviders} onToggle={onToggleProvider} /><div className="flex justify-between gap-2"><button type="button" onClick={onBack} className="rounded-full border border-[#d7e5df] px-4 py-2 font-semibold text-sm text-[#52736a]">{t("eventGroup.back")}</button><button type="button" disabled={!canContinue || nameValidationPending} onClick={() => void onContinue()} className="rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">{nameValidationPending ? t("eventGroup.checkingGroupName") : t("eventGroup.review")}</button></div></div>;
 }
 
 interface ReviewStepProps { event: EventGroupEvent; attendees: readonly EventGroupAttendee[]; providers: readonly EventGroupProvider[]; groupName: string; description: string; adminsOnlyPosting: boolean; avatarPreviewUrl: string | null; avatarFileName: string | null; avatarFileSize: number | null; inviteAllRegistered: boolean; maxMembers: number | null; isCreating: boolean; error: string | null; onBack: () => void; onClose: () => void; onCreate: () => void; }

@@ -103,6 +103,7 @@ export interface GroupChatSummary {
   context_id: string | null;
   context_name: string | null;
   status: string | null;
+  created_at: string | null;
   member_count: number | null;
   max_members: number | null;
   pending_invitation_count: number | null;

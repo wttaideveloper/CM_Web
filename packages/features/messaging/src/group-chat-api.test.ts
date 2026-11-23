@@ -69,6 +69,7 @@ test("creation payload never invents an owner invitee", () => {
 });
 
 test("Group list normalization prefers last_message_preview and preserves legacy message shapes", () => {
+  assert.equal(normalizeGroupChatSummary({ id: "created-group", name: "Created", created_at: "2026-11-12T13:35:00Z" })?.created_at, "2026-11-12T13:35:00Z");
   assert.equal(normalizeGroupChatSummary({ id: "preview-group", name: "Preview", last_message_preview: "Latest text" })?.last_message_preview, "Latest text");
   assert.equal(normalizeGroupChatSummary({ id: "legacy-group", name: "Legacy", last_message: { text: "Legacy text", created_at: "2026-11-22T08:00:00Z" } })?.last_message, "Legacy text");
   assert.equal(normalizeGroupChatSummary({ id: "latest-group", name: "Latest", latest_message: { content: "Latest field" } })?.last_message, "Latest field");

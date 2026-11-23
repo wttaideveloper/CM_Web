@@ -4,7 +4,7 @@ import type { AuthRoles } from "@ihp/auth";
 import type { GroupChatDataRequest, GroupChatDataRequestStatus } from "./group-chat/group-chat.types";
 import type { CreateGroupChatDataRequestPayload } from "./group-chat/group-chat.types";
 import type { CreateGroupChatReportPayload, GroupChatAuditDetailsValue, GroupChatAuditEntry, GroupChatAuditListParams, GroupChatAuditListResponse, GroupChatComplianceReport, GroupChatComplianceReportListParams, GroupChatComplianceReportListResponse, GroupChatComplianceReportStatus, GroupChatComplianceReportUpdateStatus, GroupChatGrievanceOfficer, GroupChatOriginalMessage, GroupChatReport, GroupChatReportReason, UpdateGroupChatComplianceReportPayload } from "./group-chat/group-chat.types";
-import type { ChangeGroupMemberRolePayload, CreateGroupPayload, EditGroupChatMessagePayload, GroupAvatarUploadResponse, GroupChatAttachment, GroupChatAttachmentDisplayMetadata, GroupChatAttachmentType, GroupChatConsentListResponse, GroupChatConsentNotice, GroupChatConsentRecord, GroupChatConsentWithdrawalResponse, GroupChatLeaveResponse, GroupChatInvitation, GroupChatInvitationDetails, GroupChatInvitationResult, GroupChatInvitee, GroupChatLearner as ApiGroupChatLearner, GroupChatLearnerListResponse, GroupChatMember, GroupChatMemberPostingMutePayload, GroupChatMemberRole, GroupChatMessage, GroupChatMessageAttachment, GroupChatMessageHistoryResponse, GroupChatMessageReadStatus, GroupChatPermissions, GroupChatProvider as ApiGroupChatProvider, GroupChatProviderListResponse, GroupChatProviderVerificationCandidate, GroupChatReactionPayload, GroupChatReactionSettings, GroupChatReadSummary, GroupChatReplyReference, GroupChatSharedFile, GroupChatSharedFilesResponse, GroupChatSummary, GroupChatVerifiedProvider, GroupChatLegalHoldPayload, GroupChatLegalHoldRequest, HideGroupChatMessagePayload, InviteMembersPayload, RegisterGroupChatVerifiedProviderPayload, ReassignGroupOwnerPayload, ReassignGroupOwnerResponse, ReopenGroupPayload, SendGroupChatAttachmentMessagePayload, SendGroupChatMessagePayload, TransferGroupOwnershipPayload, UpdateGroupDetailsPayload, UpdateGroupPreferencesPayload, UpdateGroupSettingsPayload } from "./group-chat/group-chat.types";
+import type { ChangeGroupMemberRolePayload, CreateGroupPayload, EditGroupChatMessagePayload, GroupAvatarUploadResponse, GroupChatAttachment, GroupChatAttachmentDisplayMetadata, GroupChatAttachmentType, GroupChatConsentListResponse, GroupChatConsentNotice, GroupChatConsentRecord, GroupChatConsentWithdrawalResponse, GroupChatLeaveResponse, GroupChatInvitation, GroupChatInvitationDetails, GroupChatInvitationResult, GroupChatInvitee, GroupChatLearner as ApiGroupChatLearner, GroupChatLearnerListResponse, GroupChatMember, GroupChatMemberPostingMutePayload, GroupChatMemberRole, GroupChatMessage, GroupChatMessageAttachment, GroupChatMessageHistoryResponse, GroupChatMessageReadStatus, GroupChatPagination, GroupChatPermissions, GroupChatProvider as ApiGroupChatProvider, GroupChatProviderListResponse, GroupChatProviderVerificationCandidate, GroupChatReactionPayload, GroupChatReactionSettings, GroupChatReadSummary, GroupChatReplyReference, GroupChatSharedFile, GroupChatSharedFilesResponse, GroupChatSummary, GroupChatVerifiedProvider, GroupChatLegalHoldPayload, GroupChatLegalHoldRequest, HideGroupChatMessagePayload, InviteMembersPayload, RegisterGroupChatVerifiedProviderPayload, ReassignGroupOwnerPayload, ReassignGroupOwnerResponse, ReopenGroupPayload, SendGroupChatAttachmentMessagePayload, SendGroupChatMessagePayload, TransferGroupOwnershipPayload, UpdateGroupDetailsPayload, UpdateGroupPreferencesPayload, UpdateGroupSettingsPayload } from "./group-chat/group-chat.types";
 
 export type GroupChatView = "conversation" | "members" | "settings";
 
@@ -15,6 +15,20 @@ export const GROUP_CHAT_NAME_MAX_LENGTH = 120;
 export const GROUP_CHAT_DESCRIPTION_MAX_LENGTH = 500;
 
 export type GroupChatDetailsValidationError = "name_required" | "name_too_long" | "description_too_long";
+
+/** A page shape required before a Group name can be treated as fully checked. */
+export interface GroupChatNameValidationPage {
+  items: readonly Pick<GroupChatSummary, "id" | "name">[];
+  pagination: Pick<GroupChatPagination, "page" | "total" | "total_pages">;
+}
+
+/** Raised when an authorized Group listing cannot prove that every page was read. */
+export class GroupChatNameValidationIncompleteError extends Error {
+  constructor() {
+    super("The authorized Group list was incomplete, so the name could not be verified.");
+    this.name = "GroupChatNameValidationIncompleteError";
+  }
+}
 
 /** Counts Unicode code points so astral characters are not counted as two characters in the client. */
 export function countGroupChatCharacters(value: string): number {
@@ -29,6 +43,35 @@ export function validateGroupChatDetails(name: string, description: string): Gro
   if (countGroupChatCharacters(normalizedName) > GROUP_CHAT_NAME_MAX_LENGTH) return "name_too_long";
   if (countGroupChatCharacters(normalizedDescription) > GROUP_CHAT_DESCRIPTION_MAX_LENGTH) return "description_too_long";
   return null;
+}
+
+/** Normalizes a Group name for the best-effort, case-insensitive frontend comparison. */
+export function normalizeGroupChatNameForComparison(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/** Finds a matching Group name while optionally excluding the Group being renamed. */
+export function hasDuplicateGroupChatName(groups: readonly Pick<GroupChatSummary, "id" | "name">[], candidateName: string, excludedGroupId?: string | null): boolean {
+  const normalizedCandidate = normalizeGroupChatNameForComparison(candidateName);
+  if (!normalizedCandidate) return false;
+  const normalizedExcludedGroupId = excludedGroupId?.trim() || null;
+  return groups.some((group) => group.id !== normalizedExcludedGroupId && normalizeGroupChatNameForComparison(group.name) === normalizedCandidate);
+}
+
+/** Loads every page before checking a Group name, rejecting incomplete pagination instead of claiming uniqueness. */
+export async function hasDuplicateGroupChatNameAcrossPages(candidateName: string, loadPage: (page: number) => Promise<GroupChatNameValidationPage>, excludedGroupId?: string | null): Promise<boolean> {
+  const firstPage = await loadPage(1);
+  const total = firstPage.pagination.total;
+  const totalPages = firstPage.pagination.total_pages;
+  if (!Number.isInteger(total) || total < 0 || !Number.isInteger(totalPages) || totalPages < 1 || firstPage.pagination.page !== 1) throw new GroupChatNameValidationIncompleteError();
+  const allGroups = [...firstPage.items];
+  for (let page = 2; page <= totalPages; page += 1) {
+    const nextPage = await loadPage(page);
+    if (nextPage.pagination.page !== page || nextPage.pagination.total !== total || nextPage.pagination.total_pages !== totalPages) throw new GroupChatNameValidationIncompleteError();
+    allGroups.push(...nextPage.items);
+  }
+  if (allGroups.length !== total) throw new GroupChatNameValidationIncompleteError();
+  return hasDuplicateGroupChatName(allGroups, candidateName, excludedGroupId);
 }
 
 export const GROUP_CHAT_REPORT_REASONS: readonly { value: GroupChatReportReason; label: string }[] = [
@@ -925,6 +968,11 @@ export function getGroupChatReadSummaryTickState(readSummary: GroupChatReadSumma
 /** Uses the authoritative history summary instead of issuing a redundant per-message read-status request. */
 export function shouldFetchGroupChatMessageReadStatus(readSummary: GroupChatReadSummary | undefined): boolean {
   return readSummary === undefined;
+}
+
+/** Fetches detailed read status only for an opened, authorized message popup. */
+export function shouldFetchGroupChatMessageReadStatusOnDemand(messageId: string | null | undefined, allowed: boolean): boolean {
+  return allowed && Boolean(messageId?.trim());
 }
 
 /** Resolves seen-by IDs only through the authorized Group member directory. */
