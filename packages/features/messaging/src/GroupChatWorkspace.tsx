@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@ihp/auth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { changeGroupMemberRole, closeGroupChat, createGroupChatReport, downloadGroupChatAttachment, getGroupChat, getGroupChatGrievanceOfficer, inviteEnrolledLearners, inviteGroupMembers, leaveGroupChat, listGroupChatFiles, listGroupChatLearners, listGroupChatMembers, listGroupChatProviders, muteGroupMemberPosting, removeGroupMember, reopenGroupChat, searchGroupChatMessages, transferGroupOwnership, unmuteGroupMemberPosting, updateGroupDetails, updateGroupPreferences, updateGroupSettings, uploadGroupAvatar, withdrawGroupChatConsent } from "./group-chat/group-chat.service";
+import { GroupOwnershipTransferGuidance } from "./GroupOwnershipTransferGuidance";
 import { buildGroupChatReportPayload, buildGroupChatRemovalNotice, buildReopenGroupPayload, canCloseGroupChat, canEditGroupChat, canReopenGroupChat, canUpdateGroupChatSettings, formatGroupChatInvitationFeedback, formatGroupChatSharedFileSize, getGroupChatLeaveAction, getGroupChatMemberOwnershipAction, getGroupChatMemberPostingAction, getGroupChatMemberRemovalAction, getGroupChatMemberRoleActions, getGroupChatReopenReasonError, getGroupChatSafeMessagePreview, getGroupChatSearchViewState, GROUP_CHAT_REPORT_REASONS, isConfirmedGroupChatRemovalStatus, isGroupChatProviderUnavailableInCurrentGroup, isSupportedGroupAvatarFile, resolveGroupChatOwnerDisplay, shouldShowGroupChatLegalHoldNotice, splitGroupChatMembers, type GroupChatMemberAction, type GroupChatMemberRoleAction, type GroupChatOwnerResolution } from "./group-chat-models";
 import { GroupChatApiError } from "./group-chat/group-chat.service";
 import type { GroupChatDetails, GroupChatLearner, GroupChatListResponse, GroupChatMember, GroupChatPermissions, GroupChatProvider, GroupChatSharedFile } from "./group-chat/group-chat.types";
@@ -14,6 +15,7 @@ import GroupChatMessages from "./GroupChatMessages";
 import { useGroupChatRealtimeSubscription } from "./GroupChatRealtimeSubscription";
 import { groupChatReadStatusQueryKey } from "./group-chat/group-chat-read-state";
 import { groupChatMembershipRemovalRefreshQueryKey, groupChatPostingRefreshQueryKey } from "./group-chat/group-chat-notification";
+import { formatGroupChatManagementTimestamp } from "./group-chat-timestamps";
 import EventGroupInvitePanel from "./EventGroupInvitePanel";
 import { canManageEventGroupInvitations, getGroupWorkspaceContextLabel, isEventGroupWorkspaceContext } from "./event-group-wizard-models";
 
@@ -175,11 +177,6 @@ function sharedFileIcon(type: GroupChatSharedFile["attachment_type"]): string {
   return "▤";
 }
 
-function sharedFileDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
-}
-
 function sharedFileError(error: unknown): string {
   if (error instanceof GroupChatApiError && error.status === 403) return "This file is unavailable or access is denied.";
   if (error instanceof GroupChatApiError && error.status === 404) return "This file is no longer available.";
@@ -220,7 +217,7 @@ function SharedFileRow({ file }: { file: GroupChatSharedFile }) {
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e8f6ee] text-lg font-bold text-[#1f6a58]" aria-hidden="true">{sharedFileIcon(file.attachment_type)}</span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-[#16332b]" title={file.file_name}>{file.file_name}</p>
-        <p className="mt-1 text-xs text-[#52736a]">{category} · {formatGroupChatSharedFileSize(file.file_size)} · {sharedFileDate(file.created_at)}</p>
+        <p className="mt-1 text-xs text-[#52736a]">{category} · {formatGroupChatSharedFileSize(file.file_size)} · {formatGroupChatManagementTimestamp(file.created_at)}</p>
         {error ? <p className="mt-1 text-xs text-[#8f3b2f]" role="alert">{error}</p> : null}
       </div>
       <div className="flex shrink-0 gap-1.5">
@@ -297,7 +294,7 @@ function GroupDetailsPanel({ group, groupId, userScope, tenantScope, canViewMemb
       </div>
     </div>
     <div className="shrink-0 px-3 pt-3 sm:px-4">
-      <PersonalMembershipActions group={group} groupId={groupId} userScope={userScope} tenantScope={tenantScope} onLeave={onLeave} />
+      <PersonalMembershipActions key={groupId} group={group} groupId={groupId} userScope={userScope} tenantScope={tenantScope} onLeave={onLeave} />
     </div>
     <div className="flex shrink-0 flex-wrap gap-1.5 border-b border-[#e1ebe6] px-3 py-2 sm:px-4" role="tablist" aria-label="Group management">
       {tabs.map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)} className={tab === value ? "rounded-full bg-[#1f6a58] px-3 py-1.5 text-xs font-semibold text-white" : "rounded-full bg-[#f4faf7] px-3 py-1.5 text-xs font-semibold text-[#52736a]"}>{label}</button>)}
@@ -453,6 +450,7 @@ function PersonalMembershipActions({ group, groupId, userScope, tenantScope, onL
   const isProgramGroup = group.kind?.trim().toLowerCase() === "program";
   const isTrainingGroup = isProgramGroup && group.context_type?.trim().toLowerCase() === "training";
   const canLeave = group.permissions.can_leave === true;
+  const canWithdrawConsent = group.permissions.can_withdraw_consent === true;
   const leaveAction = getGroupChatLeaveAction({ myRole: group.my_role, ownerUserId: group.owner_user_id, currentUserId: userScope, canLeave });
   const leaveMutation = useMutation({
     mutationFn: () => leaveGroupChat(groupId),
@@ -504,11 +502,12 @@ function PersonalMembershipActions({ group, groupId, userScope, tenantScope, onL
   return <section className="rounded-xl border border-[#e1ebe6] bg-[#f9fcfa] p-4" aria-labelledby="personal-membership-heading">
     <h3 id="personal-membership-heading" className="text-base font-bold text-[#16332b]">Your membership</h3>
     <p className="mt-1 text-sm text-[#52736a]">These actions affect only your access to this Group Chat.</p>
+    <GroupOwnershipTransferGuidance groupId={groupId} role={group.my_role} canTransferOwnership={group.permissions.can_transfer_ownership} />
     {errorMessage ? <p className="mt-3 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#7a271a]" role="alert">{errorMessage}</p> : null}
     <div className="mt-3 flex flex-wrap gap-2">
       {leaveAction !== "hidden" ? <button type="button" disabled={pending || leaveAction !== "enabled"} onClick={() => setConfirmation("leave")} className="rounded-full border border-[#b54708] px-3 py-1.5 text-xs font-semibold text-[#b54708] disabled:cursor-not-allowed disabled:opacity-50">Leave Group</button> : null}
       {leaveAction === "disabled-owner" ? <p className="basis-full text-sm text-[#8b5e00]">Transfer group ownership to another eligible provider before you can leave this group.</p> : null}
-      {isTrainingGroup ? <button type="button" disabled={pending} onClick={() => setConfirmation("withdraw")} className="rounded-full border border-[#7a271a] px-3 py-1.5 text-xs font-semibold text-[#7a271a] disabled:opacity-50">Withdraw consent</button> : null}
+      {isTrainingGroup && canWithdrawConsent ? <button type="button" disabled={pending} onClick={() => setConfirmation("withdraw")} className="rounded-full border border-[#7a271a] px-3 py-1.5 text-xs font-semibold text-[#7a271a] disabled:opacity-50">Withdraw consent</button> : null}
     </div>
     {confirmation ? <div className="mt-3 rounded-lg border border-[#f1d8ad] bg-[#fffaf0] p-3 text-sm" role="alertdialog" aria-label={confirmation === "leave" ? "Confirm leaving group" : "Confirm withdrawing consent"}>
       <p className="font-semibold text-[#8b5e00]">{confirmation === "leave" ? "Leave this Group Chat?" : "Withdraw Group Chat consent?"}</p>

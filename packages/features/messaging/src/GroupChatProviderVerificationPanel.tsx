@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listGroupChatProviderVerificationCandidates, listVerifiedGroupChatProviders, registerVerifiedGroupChatProvider, revokeVerifiedGroupChatProvider } from "./group-chat/group-chat.service";
 import { isGroupChatProviderVerificationCandidate, resolveGroupChatVerifiedProviderName } from "./group-chat-models";
 import type { GroupChatProviderVerificationCandidate, GroupChatVerifiedProvider } from "./group-chat/group-chat.types";
+import { formatGroupChatManagementTimestamp } from "./group-chat-timestamps";
 
 const registryKey = ["group-chat", "verified-providers"];
 const candidateKey = ["group-chat", "provider-verification-candidates"];
@@ -34,14 +35,8 @@ function candidateLabel(candidate: GroupChatProviderVerificationCandidate): stri
   return `${name} · ${roles}`;
 }
 
-function formatVerifiedAt(value: string | null): string {
-  if (!value) return "Verification date unavailable";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Verification date unavailable" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
-}
-
 function ProviderRow({ provider, members, onRevoke, disabled }: { provider: GroupChatVerifiedProvider; members: readonly TenantMember[]; onRevoke: () => void; disabled: boolean }) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e1ebe6] p-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-[#16332b]">{providerLabel(provider, members)}</p>{provider.email ? <p className="mt-0.5 truncate text-xs text-[#52736a]">{provider.email}</p> : null}<p className="mt-1 text-xs text-[#7f9d94]">Verified for Group Chat · {formatVerifiedAt(provider.verified_at)}</p></div><button type="button" onClick={onRevoke} disabled={disabled} className="rounded-full border border-[#b42318] px-3 py-1.5 text-xs font-semibold text-[#b42318] disabled:opacity-50">Revoke</button></div>;
+  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e1ebe6] p-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-[#16332b]">{providerLabel(provider, members)}</p>{provider.email ? <p className="mt-0.5 truncate text-xs text-[#52736a]">{provider.email}</p> : null}<p className="mt-1 text-xs text-[#7f9d94]">Verified for Group Chat · {formatGroupChatManagementTimestamp(provider.verified_at, { missingLabel: "Verification date unavailable" })}</p></div><button type="button" onClick={onRevoke} disabled={disabled} className="rounded-full border border-[#b42318] px-3 py-1.5 text-xs font-semibold text-[#b42318] disabled:opacity-50">Revoke</button></div>;
 }
 
 function CandidatePagination({ page, totalPages, disabled, onChange }: { page: number; totalPages: number; disabled: boolean; onChange: (page: number) => void }) {

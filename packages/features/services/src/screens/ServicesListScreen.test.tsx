@@ -105,6 +105,24 @@ async function renderServicesList() {
   });
 }
 
+async function renderReadOnlyServicesList() {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+
+  await act(async () => {
+    root?.render(
+      <ServicesListScreen
+        readOnly
+        createHref="/admin/services/create"
+        detailHrefBase="/admin/services"
+        editHrefBase="/admin/services"
+        bookingManagementHref="/admin/services/bookings"
+      />,
+    );
+  });
+}
+
 describe("My Services row layout", () => {
   it("centers image and initials rows with consistent spacing and responsive overflow", async () => {
     await renderServicesList();
@@ -139,5 +157,14 @@ describe("My Services row layout", () => {
     const table = container?.querySelector("table");
     expect(table?.className).toContain("min-w-[900px]");
     expect(table?.parentElement?.className).toContain("overflow-x-auto");
+  });
+
+  it("keeps the provider listing read-only while preserving detail links", async () => {
+    await renderReadOnlyServicesList();
+
+    expect(container?.textContent).not.toContain("+ Add Service");
+    expect(container?.textContent).not.toContain("Booking management");
+    expect(container?.querySelector('a[href="/admin/services/service-image"]')).not.toBeNull();
+    expect(container?.querySelector('a[href="/admin/services/service-image/edit"]')).toBeNull();
   });
 });

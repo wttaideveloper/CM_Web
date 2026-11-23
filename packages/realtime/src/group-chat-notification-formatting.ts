@@ -91,6 +91,28 @@ function getGroupContextLabel(metadata: Record<string, unknown>, data: Record<st
   return "Group";
 }
 
+function getGroupInvitationTarget(notification: GroupChatNotificationInput, messagesRoute: string): string | null {
+  const metadata = notification.metadata ?? {};
+  const data = notification.data ?? {};
+  const isInvitation = [notification.notification_type, notification.category, metadata.type, metadata.category, data.type, data.category]
+    .map(readNonEmptyString)
+    .some((value) => value?.toLocaleLowerCase() === "group_invitation");
+  if (!isInvitation || !messagesRoute.startsWith("/")) return null;
+
+  const routeParts = messagesRoute.split("#");
+  const [pathname, existingQuery] = routeParts[0].split("?", 2);
+  const params = new URLSearchParams(existingQuery ?? "");
+  const groupId = readNotificationValue(metadata, data, "group_id", "groupId", "conversation_id", "conversationId");
+  const invitationId = readNotificationValue(metadata, data, "invitation_id", "invitationId");
+  params.set("tab", "groups");
+  params.set("mode", "invitations");
+  if (groupId) params.set("groupId", groupId);
+  else params.delete("groupId");
+  if (invitationId) params.set("invitationId", invitationId);
+  else params.delete("invitationId");
+  return `${pathname}?${params.toString()}${routeParts[1] ? `#${routeParts[1]}` : ""}`;
+}
+
 /**
  * Formats enriched and legacy Group Chat notifications without performing
  * additional Group or message requests.
@@ -127,6 +149,9 @@ export function getGroupChatNotificationTarget(
   notification: GroupChatNotificationInput,
   messagesRoute: string,
 ): string | null {
+  const invitationTarget = getGroupInvitationTarget(notification, messagesRoute);
+  if (invitationTarget) return invitationTarget;
+
   const metadata = notification.metadata ?? {};
   const data = notification.data ?? {};
   if (readGroupMessageCategory(notification, metadata, data) !== GROUP_MESSAGE_CATEGORY) return null;

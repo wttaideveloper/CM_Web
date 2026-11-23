@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { keepPreviousData, QueryClient, QueryObserver } from "@tanstack/react-query";
-import { canReuseGroupChatListPlaceholder, GROUP_CHAT_SEARCH_DEBOUNCE_MS, groupChatGroupListQueryKey, resolveGroupChatListEmptyState, scheduleGroupChatSearch } from "./group-chat-list-search.ts";
+import { canReuseGroupChatListPlaceholder, getGroupChatListContextLabel, getGroupChatMessageSendRefreshKeys, GROUP_CHAT_SEARCH_DEBOUNCE_MS, groupChatGroupListQueryKey, resolveGroupChatListEmptyState, scheduleGroupChatSearch } from "./group-chat-list-search.ts";
 import { groupChatSpeechEnglish } from "./group-chat-speech.en.ts";
 
 test("Group list distinguishes first load, available results, and completed empty searches", () => {
   assert.equal(resolveGroupChatListEmptyState({ search: "", isPending: true, isFetching: true, isPlaceholderData: false, hasError: false, hasItems: false }), "loading");
   assert.equal(resolveGroupChatListEmptyState({ search: "", isPending: false, isFetching: false, isPlaceholderData: false, hasError: false, hasItems: false }), "no-groups");
   assert.equal(resolveGroupChatListEmptyState({ search: "cohort", isPending: false, isFetching: false, isPlaceholderData: false, hasError: false, hasItems: false }), "no-matches");
+});
+
+test("My Groups uses confirmed Training/Event names and retains type fallbacks", () => {
+  assert.equal(getGroupChatListContextLabel({ context_type: "training", context_id: "training-1", context_name: "Mindful Movement" }), "Training: Mindful Movement");
+  assert.equal(getGroupChatListContextLabel({ context_type: "event", context_id: "event-1", context_name: "Wellness Summit" }), "Event: Wellness Summit");
+  assert.equal(getGroupChatListContextLabel({ context_type: "training", context_id: "training-1", context_name: null }), "Training Group");
+  assert.equal(getGroupChatListContextLabel({ context_type: "event", context_id: null, context_name: "Unverified title" }), "Event Group");
 });
 
 test("Group list keeps prior results during debounce, fetch, and placeholder states", () => {
@@ -76,6 +83,13 @@ test("Group list cache keys isolate account, tenant, search, and pagination", ()
   assert.notDeepEqual(key, groupChatGroupListQueryKey("account-a", "tenant-b", "wellness", 2));
   assert.notDeepEqual(key, groupChatGroupListQueryKey("account-a", "tenant-a", "wellness", 1));
   assert.notDeepEqual(key, groupChatGroupListQueryKey("account-a", "tenant-a", "wellness cohort", 1));
+});
+
+test("successful Group sends refresh both conversation history and the existing Groups list", () => {
+  assert.deepEqual(getGroupChatMessageSendRefreshKeys("group-1"), [
+    ["group-chat", "messages", "group-1"],
+    ["group-chat", "groups"],
+  ]);
 });
 
 test("Group list placeholders are never reused across account or tenant changes", () => {

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GroupChatApiError, listGroupChatComplianceReports, updateGroupChatComplianceReport } from "./group-chat/group-chat.service";
 import { canAccessGroupChatComplianceReports, GROUP_CHAT_REPORT_REASONS, isValidGroupChatUuid } from "./group-chat-models";
 import type { GroupChatComplianceReport, GroupChatComplianceReportListResponse, GroupChatComplianceReportStatus, GroupChatComplianceReportUpdateStatus } from "./group-chat/group-chat.types";
+import { formatGroupChatManagementTimestamp } from "./group-chat-timestamps";
 
 const PAGE_SIZE = 25;
 const PAGE_SIZE_OPTIONS: readonly { value: number; label: string }[] = [
@@ -23,15 +24,11 @@ const REPORT_STATUS_OPTIONS: readonly { value: "" | GroupChatComplianceReportSta
   { value: "dismissed", label: "Dismissed" },
 ];
 
-function formatReportDate(value: string | null): string {
-  if (!value) return "Date unavailable";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Date unavailable" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
-}
-
 function getReasonLabel(reason: string): string {
   return GROUP_CHAT_REPORT_REASONS.find((option) => option.value === reason)?.label ?? reason;
 }
+
+const formatReportDate = formatGroupChatManagementTimestamp;
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof GroupChatApiError && error.status === 403) return "You do not have access to Compliance reports.";
@@ -46,7 +43,7 @@ function StatusBadge({ status }: { status: GroupChatComplianceReportStatus }) {
 
 function ReportCard({ report, selected, onSelect }: { report: GroupChatComplianceReport; selected: boolean; onSelect: () => void }) {
   return <button type="button" aria-pressed={selected} onClick={onSelect} className={`w-full rounded-xl border p-4 text-left transition-colors ${selected ? "border-[#1f6a58] bg-[#e8f6ee]" : "border-[#e1ebe6] bg-white hover:bg-[#f4faf7]"}`}>
-    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-bold text-[#16332b]">{report.message_id ? "Message report" : "Group report"}</p><p className="mt-1 text-xs text-[#52736a]">{getReasonLabel(report.reason)} · {formatReportDate(report.created_at)}</p></div><StatusBadge status={report.status} /></div>
+    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-bold text-[#16332b]">{report.message_id ? "Message report" : "Group report"}</p><p className="mt-1 text-xs text-[#52736a]">{getReasonLabel(report.reason)} · {formatGroupChatManagementTimestamp(report.created_at)}</p></div><StatusBadge status={report.status} /></div>
   </button>;
 }
 

@@ -530,6 +530,21 @@ export function buildGroupChatReactionQuery(emoji: string): URLSearchParams | nu
   return query;
 }
 
+/** Describes one serialized current-user reaction operation for a message. */
+export type GroupChatReactionMutationOperation = { kind: "remove" | "add"; emoji: string };
+
+/** Builds a replacement plan without affecting reactions owned by other users. */
+export function buildGroupChatReactionMutationPlan(selectedEmoji: string, currentReactions: readonly string[]): GroupChatReactionMutationOperation[] {
+  const selected = buildGroupChatReactionPayload(selectedEmoji)?.emoji;
+  if (!selected) return [];
+  const existing = Array.from(new Set(currentReactions
+    .filter((emoji): emoji is string => typeof emoji === "string")
+    .map((emoji) => buildGroupChatReactionPayload(emoji)?.emoji)
+    .filter((emoji): emoji is string => Boolean(emoji))));
+  const removals = existing.map((emoji) => ({ kind: "remove" as const, emoji }));
+  return existing.includes(selected) ? removals : [...removals, { kind: "add" as const, emoji: selected }];
+}
+
 /** Reaction controls are available only for visible, non-system messages. */
 export function canReactToGroupChatMessage(message: Pick<GroupChatMessage, "message_type" | "status">): boolean {
   return message.status.trim().toLowerCase() === "visible" && message.message_type.trim().toLowerCase() !== "system";
@@ -944,7 +959,8 @@ export function normalizeGroupChatMessageMutationResponse(value: unknown): Group
 /** Returns the safe display text for visible, system, and removed messages. */
 export function getGroupChatMessageDisplayText(message: GroupChatMessage): string {
   const status = message.status.trim().toLowerCase();
-  if (status === "retracted" || status === "removed_by_admin") return message.placeholder?.trim() || "This message is no longer available.";
+  if (status === "removed_by_admin") return "This message was removed by group management.";
+  if (status === "retracted") return message.placeholder?.trim() || "This message was retracted by the author.";
   if (message.content !== null) return message.content;
   return message.placeholder?.trim() || "Message content unavailable.";
 }
@@ -1164,6 +1180,7 @@ export function normalizeGroupChatPermissions(value: unknown): GroupChatPermissi
     can_transfer_ownership: readPermission("can_transfer_ownership"),
     can_reassign_owner: readPermission("can_reassign_owner"),
     can_leave: readPermission("can_leave"),
+    can_withdraw_consent: readPermission("can_withdraw_consent"),
     can_view_audit: readPermission("can_view_audit"),
     can_set_legal_hold: readPermission("can_set_legal_hold"),
     can_report: readPermission("can_report"),
@@ -1292,7 +1309,10 @@ export function buildGroupChatLegalHoldRequest(groupId: string, method: "POST" |
 export const GROUP_CHAT_AUDIT_ACTION_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "group_created", label: "Group created" },
   { value: "group_updated", label: "Group updated" },
-  { value: "member_invited", label: "Member invited" },
+  { value: "member_joined", label: "Joined member" },
+  { value: "member_left", label: "Left member" },
+  { value: "member_removed", label: "Removed member" },
+  { value: "member_invited", label: "Invited member" },
   { value: "consent_granted", label: "Consent granted" },
   { value: "ownership_transferred", label: "Ownership transferred" },
   { value: "owner_reassigned", label: "Owner reassigned" },
@@ -1344,13 +1364,25 @@ export function getGroupChatAuditActionLabel(action: string): string {
   return normalized.replace(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-/** Resolves only an active member name from the authorized Group roster. */
+/** Resolves a named member from the already-authorized Group roster, including historical statuses when returned. */
 export function resolveGroupChatAuditMemberName(userId: string | null, members: readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[]): string | null {
   const normalizedUserId = userId?.trim() ?? "";
   if (!normalizedUserId) return null;
-  const member = members.find((candidate) => candidate.user_id === normalizedUserId && candidate.membership_status.trim().toLowerCase() === "active");
+  const member = members.find((candidate) => candidate.user_id?.trim().toLowerCase() === normalizedUserId.toLowerCase());
   const name = member?.name.trim();
-  return name || null;
+  return name && name !== "Group member" && !name.startsWith("Invited ") ? name : null;
+}
+
+/** Returns unique affected-member filter options only for named authorized roster records. */
+export function getGroupChatAuditMemberOptions(members: readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[]): readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[] {
+  const seen = new Set<string>();
+  return members.filter((member) => {
+    const userId = member.user_id?.trim() ?? "";
+    const normalizedUserId = userId.toLowerCase();
+    if (!isValidGroupChatUuid(userId) || seen.has(normalizedUserId) || !resolveGroupChatAuditMemberName(userId, [member])) return false;
+    seen.add(normalizedUserId);
+    return true;
+  });
 }
 
 export interface GroupChatAuditKnownDetail {
@@ -1570,7 +1602,7 @@ export function normalizeGroupChatOriginalMessage(value: unknown, expectedMessag
 
 function readNullableComplianceText(value: Record<string, unknown>, key: string): string | null {
   if (value[key] === null || value[key] === undefined) return null;
-  return typeof value[key] === "string" && value[key].trim() ? value[key].trim() : null;
+  return typeof value[key] === "string" ? value[key].trim() : null;
 }
 
 /** Normalizes one strict Compliance report while preserving documented nullable fields. */
