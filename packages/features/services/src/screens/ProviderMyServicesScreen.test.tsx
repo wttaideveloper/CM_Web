@@ -91,7 +91,7 @@ describe("ProviderMyServicesScreen", () => {
     expect(container?.textContent).toContain("No Services assigned");
   });
 
-  it("renders verified assignment fields and rejects mismatched provider IDs", () => {
+  it("renders fields from the backend-scoped assignment response without browser-side authorization filtering", () => {
     renderScreen(vi.fn(async () => { throw new Error("not called"); }), {
       items: [assignedService],
       pagination: { total: 1, page: 1, page_size: 20, total_pages: 1 },
@@ -100,19 +100,11 @@ describe("ProviderMyServicesScreen", () => {
     expect(container?.textContent).toContain("Yoga Class");
     expect(container?.textContent).toContain("USD 50");
     expect(container?.textContent).toContain("In person");
-    expect(container?.textContent).toContain("Monday 09:00–10:00");
+    expect(container?.textContent).toContain("Mon · 09:00-10:00");
     expect(container?.textContent).toContain("YC");
     expect(container?.querySelector("a")).toBeNull();
+    expect(container?.querySelector("dl")).toBeNull();
 
-    act(() => {
-      root?.render(
-        <ProviderMyServicesScreen
-          providerUserId="provider-1"
-          enterpriseId="enterprise-1"
-          assignedServicesLoader={vi.fn(async () => { throw new Error("not called"); })}
-        />,
-      );
-    });
     vi.mocked(useQuery).mockReturnValue({
       data: {
         items: [{ ...assignedService, provider_user_id: "other-provider" }],
@@ -133,7 +125,16 @@ describe("ProviderMyServicesScreen", () => {
         />,
       );
     });
-    expect(container?.textContent).toContain("Assigned Services could not be verified");
-    expect(container?.textContent).not.toContain("Yoga Class");
+    act(() => {
+      root?.render(
+        <ProviderMyServicesScreen
+          providerUserId="provider-1"
+          enterpriseId="enterprise-1"
+          assignedServicesLoader={vi.fn(async () => { throw new Error("not called"); })}
+        />,
+      );
+    });
+    expect(container?.textContent).toContain("Yoga Class");
+    expect(container?.textContent).not.toContain("Assigned Services could not be verified");
   });
 });

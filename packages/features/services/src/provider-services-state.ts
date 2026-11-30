@@ -1,3 +1,5 @@
+import { readServiceBookingIdQueryParam } from "./service-booking-management";
+
 export type ProviderScheduleView = "today" | "day" | "week";
 export type ProviderServicesTab = "services" | "schedule" | "bookings";
 
@@ -45,9 +47,10 @@ export function readProviderServicesUrlState(): {
   tab: ProviderServicesTab;
   view: ProviderScheduleView;
   date: string;
+  bookingId: string | null;
 } {
   if (typeof window === "undefined") {
-    return { tab: "services", view: "today", date: getProviderTodayDate() };
+    return { tab: "services", view: "today", date: getProviderTodayDate(), bookingId: null };
   }
 
   const params = new URLSearchParams(window.location.search);
@@ -57,6 +60,7 @@ export function readProviderServicesUrlState(): {
     tab: tab === "schedule" || tab === "bookings" ? tab : "services",
     view: view === "day" || view === "week" ? view : "today",
     date: normalizeProviderDate(params.get("date")),
+    bookingId: readServiceBookingIdQueryParam(params.get("booking_id")),
   };
 }
 
@@ -66,16 +70,18 @@ export function updateProviderServicesUrlState(
     tab: ProviderServicesTab;
     view: ProviderScheduleView;
     date: string;
+    bookingId?: string;
   }>,
 ): void {
   if (typeof window === "undefined") return;
 
   const url = new URL(window.location.href);
   Object.entries(values).forEach(([key, value]) => {
+    const queryKey = key === "bookingId" ? "booking_id" : key;
     if (!value || (key === "tab" && value === "services") || (key === "view" && value === "today")) {
-      url.searchParams.delete(key);
+      url.searchParams.delete(queryKey);
     } else {
-      url.searchParams.set(key, value);
+      url.searchParams.set(queryKey, value);
     }
   });
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);

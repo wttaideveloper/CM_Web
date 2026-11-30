@@ -1,22 +1,29 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useSyncExternalStore } from "react";
 
 import { providerServiceCopy } from "../provider-service-copy.en";
-import { updateProviderServicesUrlState, type ProviderServicesTab } from "../provider-services-state";
+import { readProviderServicesUrlState, updateProviderServicesUrlState, type ProviderServicesTab } from "../provider-services-state";
+import { getProviderAssignedServices } from "../services/service.service";
 import type { ProviderServicesExperienceScreenProps } from "../types/service-screen-config.types";
-import ServicesListScreen from "./ServicesListScreen";
+import ProviderMyServicesScreen from "./ProviderMyServicesScreen";
 import ProviderBookingsPanel from "./ProviderBookingsPanel";
 import ProviderSchedulePanel from "./ProviderSchedulePanel";
 
 /** Composes the Provider Services, Schedule and Bookings experience without unsafe data fallbacks. */
 export default function ProviderServicesExperienceScreen({
   enterpriseId,
-  enterpriseName,
   providerUserId,
   detailHrefBase = "/admin/services",
 }: ProviderServicesExperienceScreenProps) {
-  const [activeTab, setActiveTab] = useState<ProviderServicesTab>("services");
+  const activeTab = useSyncExternalStore(
+    (onStoreChange) => {
+      window.addEventListener("popstate", onStoreChange);
+      return () => window.removeEventListener("popstate", onStoreChange);
+    },
+    () => readProviderServicesUrlState().tab,
+    () => "services" as ProviderServicesTab,
+  );
   const tabs: Array<{ id: ProviderServicesTab; label: string }> = [
     { id: "services", label: providerServiceCopy.experience.tabs.services },
     { id: "schedule", label: providerServiceCopy.experience.tabs.schedule },
@@ -24,8 +31,8 @@ export default function ProviderServicesExperienceScreen({
   ];
 
   const selectTab = (tab: ProviderServicesTab) => {
-    setActiveTab(tab);
     updateProviderServicesUrlState({ tab });
+    window.dispatchEvent(new PopStateEvent("popstate"));
   };
 
   return (
@@ -49,19 +56,18 @@ export default function ProviderServicesExperienceScreen({
 
       <div role="tabpanel" aria-label={tabs.find((tab) => tab.id === activeTab)?.label}>
         <div hidden={activeTab !== "services"}>
-          <ServicesListScreen
-            enterpriseFilterId={enterpriseId}
-            enterpriseName={enterpriseName}
+          <ProviderMyServicesScreen
+            providerUserId={providerUserId}
+            enterpriseId={enterpriseId}
+            assignedServicesLoader={getProviderAssignedServices}
             detailHrefBase={detailHrefBase}
-            editHrefBase={detailHrefBase}
-            readOnly
           />
         </div>
         <div hidden={activeTab !== "schedule"}>
-          <ProviderSchedulePanel providerUserId={providerUserId} />
+          <ProviderSchedulePanel enterpriseId={enterpriseId} providerUserId={providerUserId} enabled={activeTab === "schedule"} />
         </div>
         <div hidden={activeTab !== "bookings"}>
-          <ProviderBookingsPanel providerUserId={providerUserId} />
+          <ProviderBookingsPanel enterpriseId={enterpriseId} providerUserId={providerUserId} enabled={activeTab === "bookings"} />
         </div>
       </div>
     </section>
