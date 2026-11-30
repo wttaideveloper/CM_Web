@@ -1,4 +1,5 @@
 import type { ServiceDto, ServiceGeneratedAvailabilityDay } from "./types/service.types";
+import { resolveServiceBannerImageUrl } from "./service-media.ts";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -97,6 +98,9 @@ export function normalizeServiceDetailResponse(value: unknown): ServiceDto {
 
   return {
     ...value,
+    banner_image: resolveServiceBannerImageUrl(
+      typeof value.banner_image === "string" ? value.banner_image : null,
+    ),
     availability: normalizeServiceGeneratedAvailability(value.availability),
   } as ServiceDto;
 }

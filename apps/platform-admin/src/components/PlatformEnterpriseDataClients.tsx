@@ -23,6 +23,7 @@ import {
   getPlatformEnterprises,
   updatePlatformEnterprise,
 } from "@ihp/platform-enterprises";
+import { getPlatformAdminServiceBookingCountMap } from "@/lib/platform-service-bookings";
 
 export function PlatformAttributesWithEnterpriseData() {
   return <PlatformAttributesScreen enterprisesLoader={getPlatformEnterprises} />;
@@ -50,18 +51,18 @@ export function PlatformProductEditWithEnterpriseData() {
 }
 
 export function PlatformServicesListWithEnterpriseData() {
-  return <PlatformCatalogManagement module="service"><ServicesListScreen enterprisesLoader={getPlatformEnterprises} /></PlatformCatalogManagement>;
+  return <PlatformCatalogManagement module="service"><ServicesListScreen enterprisesLoader={getPlatformEnterprises} serviceApiBase="/api/platform-super-admin/services" bookingManagementHref="/services/bookings" serviceBookingsCountLoader={getPlatformAdminServiceBookingCountMap} /></PlatformCatalogManagement>;
 }
 
 export function PlatformServiceCreateWithEnterpriseData() {
-  return <ServiceCreateScreen enterprisesLoader={getPlatformEnterprises} enterpriseLocationsLoader={getPlatformEnterpriseLocations} />;
+  return <ServiceCreateScreen enterprisesLoader={getPlatformEnterprises} enterpriseLocationsLoader={getPlatformEnterpriseLocations} serviceApiBase="/api/platform-super-admin/services" serviceUploadsApiPath="/api/platform-super-admin/services/uploads/" />;
 }
 
 export function PlatformServiceDetailsWithEnterpriseData() {
   const params = useParams<{ id: string }>();
-  return <PlatformCatalogManagement module="service" itemId={params.id}><ServiceDetailsScreen enterprisesLoader={getPlatformEnterprises} enterpriseLocationLoader={getPlatformEnterpriseLocationById} /></PlatformCatalogManagement>;
+  return <PlatformCatalogManagement module="service" itemId={params.id}><ServiceDetailsScreen enterprisesLoader={getPlatformEnterprises} enterpriseLocationLoader={getPlatformEnterpriseLocationById} serviceApiBase="/api/platform-super-admin/services" /></PlatformCatalogManagement>;
 }
 
 export function PlatformServiceEditWithEnterpriseData() {
-  return <ServiceEditScreen enterpriseLocationsLoader={getPlatformEnterpriseLocations} />;
+  return <ServiceEditScreen enterpriseLocationsLoader={getPlatformEnterpriseLocations} serviceApiBase="/api/platform-super-admin/services" serviceUploadsApiPath="/api/platform-super-admin/services/uploads/" />;
 }

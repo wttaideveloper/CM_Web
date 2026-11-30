@@ -3,9 +3,12 @@ import { afterEach, test } from "node:test";
 
 import {
   buildServiceListUrl,
+  createService,
   getServices,
   getServicesPage,
+  getProviderAssignedServices,
   normalizePaginatedServiceList,
+  updateService,
 } from "./services/service.service.ts";
 
 const originalFetch = globalThis.fetch;
@@ -78,6 +81,63 @@ test("serializes search and filter changes with enterprise scope on page one", (
   assert.equal(url.searchParams.get("page"), "1");
 });
 
+test("supports the Platform Admin Super Admin BFF without changing the default Service API", () => {
+  const url = new URL(`http://localhost${buildServiceListUrl({ page: 1, page_size: 20 }, "/api/platform-super-admin/services")}`);
+
+  assert.equal(url.pathname, "/api/platform-super-admin/services/");
+  assert.equal(url.searchParams.get("page"), "1");
+  assert.equal(url.searchParams.get("page_size"), "20");
+});
+
+test("loads the paginated Service contract through the supplied Platform BFF", async () => {
+  let requestedUrl = "";
+  globalThis.fetch = (async (input) => {
+    requestedUrl = String(input);
+    return jsonResponse({
+      items: [service("platform")],
+      pagination: { total: 1, page: 1, page_size: 20, total_pages: 1 },
+    });
+  }) as typeof fetch;
+
+  const page = await getServicesPage(
+    { page: 1, page_size: 20, status: "active" },
+    undefined,
+    "/api/platform-super-admin/services",
+  );
+
+  assert.match(requestedUrl, /^\/api\/platform-super-admin\/services\/\?/);
+  assert.equal(new URL(`http://localhost${requestedUrl}`).searchParams.get("status"), "active");
+  assert.equal(page.items[0]?.id, "platform");
+});
+
+test("loads Provider assigned Services through the backend-scoped Service list", async () => {
+  let requestedUrl = "";
+  globalThis.fetch = (async (input) => {
+    requestedUrl = String(input);
+    return jsonResponse({
+      items: [service("assigned")],
+      pagination: { total: 1, page: 2, page_size: 10, total_pages: 1 },
+    });
+  }) as typeof fetch;
+
+  const page = await getProviderAssignedServices({
+    enterpriseId: "enterprise-1",
+    search: "assigned",
+    page: 2,
+    pageSize: 10,
+  });
+
+  const url = new URL(`http://localhost${requestedUrl}`);
+  assert.equal(url.pathname, "/api/v1/services/");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    enterprise_id: "enterprise-1",
+    search: "assigned",
+    page: "2",
+    page_size: "10",
+  });
+  assert.equal(page.items[0]?.id, "assigned");
+});
+
 test("normalizes exact pagination metadata and valid empty pages", () => {
   assert.deepEqual(
     normalizePaginatedServiceList({
@@ -112,6 +172,178 @@ test("reports backend request failures", async () => {
   globalThis.fetch = async () => jsonResponse({ detail: "failure" }, 503);
 
   await assert.rejects(() => getServicesPage({ page: 1, page_size: 20 }), /503/);
+});
+
+test("preserves backend validation details for Service creation failures", async () => {
+  globalThis.fetch = async () => jsonResponse({ detail: "A service name is already in use." }, 422);
+
+  await assert.rejects(
+    () => createService({
+      enterprise_id: "enterprise-1",
+      service_name: "Yoga",
+      service_description: "A service",
+      service_category: "Wellness",
+      service_price: 10,
+      duration: 30,
+      availability_status: true,
+      service_status: true,
+      requires_approval: false,
+    }),
+    /422.*A service name is already in use/,
+  );
+});
+
+test("serializes booking approval explicitly for Service creation", async () => {
+  const requests: unknown[] = [];
+  globalThis.fetch = (async (_input, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return jsonResponse({ id: "service-1" });
+  }) as typeof fetch;
+
+  const payload = {
+    enterprise_id: "enterprise-1",
+    service_name: "Yoga",
+    service_description: "A service",
+    service_category: "Wellness",
+    service_price: 10,
+    duration: 30,
+    availability_status: true,
+    service_status: true,
+    requires_approval: true,
+  } as const;
+
+  await createService(payload);
+  await createService({ ...payload, requires_approval: false });
+
+  assert.equal((requests[0] as { requires_approval: boolean }).requires_approval, true);
+  assert.equal((requests[1] as { requires_approval: boolean }).requires_approval, false);
+});
+
+test("serializes confirmed advanced availability fields through Service POST", async () => {
+  let requestUrl = "";
+  let requestBody: unknown;
+  globalThis.fetch = (async (input, init) => {
+    requestUrl = String(input);
+    requestBody = JSON.parse(String(init?.body));
+    return jsonResponse({ id: "service-1" });
+  }) as typeof fetch;
+
+  await createService({
+    enterprise_id: "enterprise-1",
+    service_name: "Holiday consultation",
+    service_description: "A service",
+    service_category: "Wellness",
+    service_price: 10,
+    duration: 30,
+    availability_status: true,
+    service_status: true,
+    min_notice_minutes: null,
+    max_advance_days: 30,
+    blocked_periods: [{
+      start_date: "2026-12-25",
+      end_date: "2026-12-25",
+      start_time: "09:00",
+      end_time: "17:00",
+      reason: "Holiday",
+    }],
+  });
+
+  assert.equal(requestUrl, "/api/v1/services/");
+  assert.deepEqual(requestBody, {
+    enterprise_id: "enterprise-1",
+    service_name: "Holiday consultation",
+    service_description: "A service",
+    service_category: "Wellness",
+    service_price: 10,
+    duration: 30,
+    availability_status: true,
+    service_status: true,
+    min_notice_minutes: null,
+    max_advance_days: 30,
+    blocked_periods: [{
+      start_date: "2026-12-25",
+      end_date: "2026-12-25",
+      start_time: "09:00",
+      end_time: "17:00",
+      reason: "Holiday",
+    }],
+  });
+});
+
+test("serializes booking approval through the existing Service PUT update", async () => {
+  const requestInits: RequestInit[] = [];
+  globalThis.fetch = (async (_input, init) => {
+    requestInits.push(init ?? {});
+    return jsonResponse({ id: "service-1" });
+  }) as typeof fetch;
+
+  await updateService("service-1", { requires_approval: true });
+  await updateService("service-1", { requires_approval: false });
+
+  assert.equal(requestInits[0]?.method, "PUT");
+  assert.deepEqual(JSON.parse(String(requestInits[0]?.body)), { requires_approval: true });
+  assert.deepEqual(JSON.parse(String(requestInits[1]?.body)), { requires_approval: false });
+});
+
+test("serializes advanced availability through the existing Service PUT without changing the route", async () => {
+  let requestUrl = "";
+  let requestBody: unknown;
+  globalThis.fetch = (async (input, init) => {
+    requestUrl = String(input);
+    requestBody = JSON.parse(String(init?.body));
+    return jsonResponse({ id: "service-1" });
+  }) as typeof fetch;
+
+  await updateService("service-1", {
+    min_notice_minutes: null,
+    max_advance_days: 30,
+    blocked_periods: [{
+      start_date: "2026-11-29",
+      end_date: "2026-11-29",
+      start_time: "09:00",
+      end_time: "17:00",
+      reason: "Provider unavailable",
+    }],
+  });
+
+  assert.equal(requestUrl, "/api/v1/services/service-1");
+  assert.deepEqual(requestBody, {
+    min_notice_minutes: null,
+    max_advance_days: 30,
+    blocked_periods: [{
+      start_date: "2026-11-29",
+      end_date: "2026-11-29",
+      start_time: "09:00",
+      end_time: "17:00",
+      reason: "Provider unavailable",
+    }],
+  });
+});
+
+test("keeps the capacity conflict explicit when the existing Service PUT is rejected", async () => {
+  globalThis.fetch = async () => jsonResponse({ detail: { code: "CAPACITY_BELOW_BOOKINGS", message: "Capacity is below confirmed bookings." } }, 409);
+
+  await assert.rejects(
+    () => updateService("service-1", { max_participants: 1 }),
+    /reduce capacity below existing bookings/,
+  );
+});
+
+test("preserves availability schedule changes in the existing Service PUT payload", async () => {
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (_input, init) => {
+    requestInit = init;
+    return jsonResponse({ id: "service-1" });
+  }) as typeof fetch;
+
+  await updateService("service-1", {
+    availability_schedule: [{ day: "monday", is_available: true, start_time: "09:00", end_time: "10:00", slot_length: "30" }],
+  });
+
+  assert.equal(requestInit?.method, "PUT");
+  assert.deepEqual(JSON.parse(String(requestInit?.body)), {
+    availability_schedule: [{ day: "monday", is_available: true, start_time: "09:00", end_time: "10:00", slot_length: "30" }],
+  });
 });
 
 test("keeps out-of-order page requests independent", async () => {

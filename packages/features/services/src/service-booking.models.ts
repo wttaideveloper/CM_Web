@@ -1,5 +1,6 @@
 export type ServiceBookingStatus =
   | "pending"
+  | "pending_approval"
   | "confirmed"
   | "in_progress"
   | "completed"
@@ -98,6 +99,28 @@ export type ServiceBookingCancellationRejectionPayload = {
   reason: string;
 };
 
+export type ServiceBookingRescheduleKind = "customer_request" | "admin_proposal";
+
+/** Represents one backend-owned customer request or Enterprise proposal. */
+export type ServiceBookingReschedule = {
+  id: string;
+  booking_id: string;
+  kind: ServiceBookingRescheduleKind;
+  /** Kept dynamic because the supplied contract does not enumerate every lifecycle value. */
+  status: string;
+  old_starts_at: string | null;
+  old_ends_at: string | null;
+  new_starts_at: string | null;
+  new_ends_at: string | null;
+  reason: string | null;
+  decision_reason: string | null;
+  requested_by_role: string | null;
+  decided_by_role: string | null;
+  hold_expires_at: string | null;
+  created_at: string | null;
+  decided_at: string | null;
+};
+
 export type ServiceBookingHistoryItem = {
   action: string;
   from_status: string | null;
@@ -124,6 +147,14 @@ export type ServiceBookingDetail = ServiceBookingListItem & {
   history?: ServiceBookingHistoryItem[];
   allowed_statuses: string[] | null;
   created_by_role: string | null;
+  /** Optional lifecycle fields retained for legacy and revised backend responses. */
+  reference?: string | null;
+  stage?: string | null;
+  source?: string | null;
+  refund_status?: string | null;
+  reschedule_blocked_reason?: string | null;
+  reschedule_count?: number;
+  active_reschedule?: ServiceBookingReschedule | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -153,6 +184,7 @@ function isNullableBoolean(value: unknown): value is boolean | null | undefined 
 function isServiceBookingStatus(value: unknown): value is ServiceBookingStatus {
   return [
     "pending",
+    "pending_approval",
     "confirmed",
     "in_progress",
     "completed",
@@ -177,6 +209,10 @@ function isCancellationRequestStatus(value: unknown): value is ServiceBookingCan
   return ["pending", "approved", "rejected"].includes(value as ServiceBookingCancellationRequestStatus);
 }
 
+function isRescheduleKind(value: unknown): value is ServiceBookingRescheduleKind {
+  return value === "customer_request" || value === "admin_proposal";
+}
+
 function readNullableString(record: Record<string, unknown>, key: string): string | null {
   const value = record[key];
   if (!isNullableString(value)) {
@@ -194,6 +230,39 @@ function readNullableRecord(record: Record<string, unknown>, key: string): Recor
   }
 
   return value;
+}
+
+function normalizeServiceBookingReschedule(value: unknown): ServiceBookingReschedule {
+  if (!isRecord(value) || !isString(value.id) || !isString(value.booking_id) || !isRescheduleKind(value.kind) || !isString(value.status) || !value.status.trim()) {
+    throw new Error("The Service Booking reschedule response contains a malformed item.");
+  }
+
+  return {
+    id: value.id,
+    booking_id: value.booking_id,
+    kind: value.kind,
+    status: value.status,
+    old_starts_at: readNullableString(value, "old_starts_at"),
+    old_ends_at: readNullableString(value, "old_ends_at"),
+    new_starts_at: readNullableString(value, "new_starts_at"),
+    new_ends_at: readNullableString(value, "new_ends_at"),
+    reason: readNullableString(value, "reason"),
+    decision_reason: readNullableString(value, "decision_reason"),
+    requested_by_role: readNullableString(value, "requested_by_role"),
+    decided_by_role: readNullableString(value, "decided_by_role"),
+    hold_expires_at: readNullableString(value, "hold_expires_at"),
+    created_at: readNullableString(value, "created_at"),
+    decided_at: readNullableString(value, "decided_at"),
+  };
+}
+
+/** Normalizes the booking-specific reschedule collection without inventing lifecycle values. */
+export function normalizeServiceBookingRescheduleListResponse(value: unknown): ServiceBookingReschedule[] {
+  if (!Array.isArray(value)) {
+    throw new Error("The Service Booking reschedule response is malformed.");
+  }
+
+  return value.map(normalizeServiceBookingReschedule);
 }
 
 function normalizeCustomer(value: unknown): ServiceBookingCustomer {
@@ -395,6 +464,16 @@ export function normalizeServiceBookingDetailResponse(value: unknown): ServiceBo
     throw new Error("The Service Booking allowed statuses are malformed.");
   }
 
+  const rescheduleCount = value.reschedule_count;
+  if (rescheduleCount !== undefined && (!isInteger(rescheduleCount) || rescheduleCount < 0)) {
+    throw new Error("The Service Booking reschedule count is malformed.");
+  }
+
+  const activeReschedule = value.active_reschedule;
+  if (activeReschedule !== undefined && activeReschedule !== null && !isRecord(activeReschedule)) {
+    throw new Error("The Service Booking active reschedule is malformed.");
+  }
+
   return {
     ...listItem,
     duration_minutes: value.duration_minutes,
@@ -412,6 +491,13 @@ export function normalizeServiceBookingDetailResponse(value: unknown): ServiceBo
     ...(history !== undefined ? { history } : {}),
     allowed_statuses: allowedStatuses ?? null,
     created_by_role: readNullableString(value, "created_by_role"),
+    reference: readNullableString(value, "reference"),
+    stage: readNullableString(value, "stage"),
+    source: readNullableString(value, "source"),
+    refund_status: readNullableString(value, "refund_status"),
+    ...(value.reschedule_blocked_reason !== undefined ? { reschedule_blocked_reason: readNullableString(value, "reschedule_blocked_reason") } : {}),
+    ...(rescheduleCount !== undefined ? { reschedule_count: rescheduleCount } : {}),
+    ...(activeReschedule !== undefined ? { active_reschedule: activeReschedule === null ? null : normalizeServiceBookingReschedule(activeReschedule) } : {}),
   };
 }
 

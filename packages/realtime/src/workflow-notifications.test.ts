@@ -73,3 +73,27 @@ test("workflow history preserves Event notification type, category, and metadata
     created_at: "2026-10-07T10:00:00Z",
   });
 });
+
+test("workflow history preserves documented Service Booking envelope fields", async () => {
+  const client = createWorkflowNotificationClient(async () => ({
+    items: [{
+      id: "notification-booking-envelope-1",
+      notification_type: "automatic",
+      entity_type: "service_booking",
+      entity_id: "booking-1",
+      service_name: "Consultation",
+      starts_at: "2026-11-18T10:30:00Z",
+      title: "Booking confirmed",
+      message: "The booking was confirmed.",
+      is_read: false,
+      created_at: "2026-11-18T08:00:00Z",
+    }],
+    pagination: { page: 1, page_size: 20, total: 1, total_pages: 1 },
+  }) as never);
+
+  const response = await client.list();
+
+  assert.equal(response.items[0]?.metadata.entity_type, "service_booking");
+  assert.equal(response.items[0]?.metadata.entity_id, "booking-1");
+  assert.equal(response.items[0]?.metadata.service_name, "Consultation");
+});

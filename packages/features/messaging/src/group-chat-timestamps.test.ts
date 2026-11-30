@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatGroupChatInvitationReceivedAt, formatGroupChatMessageTimestamp, getGroupChatMessageDateSeparatorKeys, getGroupChatMessageLocalDateKey } from "./group-chat-timestamps.ts";
+import { formatGroupChatCalendarDate, formatGroupChatDateOnly, formatGroupChatInvitationReceivedAt, formatGroupChatManagementTimestamp, formatGroupChatMessageTimestamp, getGroupChatMessageDateSeparatorKeys, getGroupChatMessageLocalDateKey } from "./group-chat-timestamps.ts";
 
 test("formats invitation received timestamps in the viewer timezone", () => {
   const expected = new Intl.DateTimeFormat(undefined, { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(new Date("2026-11-12T13:35:00Z"));
@@ -56,6 +56,26 @@ test("handles invalid and missing timestamps without throwing", () => {
     date: "Date unavailable",
     valid: false,
   });
+});
+
+test("formats management timestamps in explicit viewer timezones", () => {
+  const value = "2026-11-12T13:35:00Z";
+  assert.equal(formatGroupChatManagementTimestamp(value, { timeZone: "Asia/Kolkata" }), new Intl.DateTimeFormat(undefined, { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)));
+  assert.equal(formatGroupChatManagementTimestamp(value, { timeZone: "America/New_York" }), new Intl.DateTimeFormat(undefined, { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)));
+  assert.equal(formatGroupChatManagementTimestamp(value, { timeZone: "Europe/London" }), new Intl.DateTimeFormat(undefined, { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)));
+});
+
+test("handles management midnight rollover and daylight-saving transitions", () => {
+  assert.match(formatGroupChatManagementTimestamp("2026-11-12T23:30:00Z", { timeZone: "Asia/Kolkata" }), /13 Nov 2026/);
+  assert.match(formatGroupChatManagementTimestamp("2026-03-08T07:30:00Z", { timeZone: "America/New_York" }), /3:30/);
+});
+
+test("preserves date-only values and rejects invalid management dates", () => {
+  assert.match(formatGroupChatDateOnly("2026-11-12", "America/New_York") ?? "", /12 Nov 2026/);
+  assert.match(formatGroupChatCalendarDate("2026-11-12", "America/New_York") ?? "", /12 Nov 2026/);
+  assert.equal(formatGroupChatDateOnly("2026-02-30", "UTC"), null);
+  assert.equal(formatGroupChatCalendarDate("not-a-date", "UTC"), null);
+  assert.equal(formatGroupChatManagementTimestamp(null, { missingLabel: "Verification date unavailable" }), "Verification date unavailable");
 });
 
 test("creates one separator for consecutive messages on the same local date", () => {

@@ -66,6 +66,7 @@ const platformOwnedNavigationRoutes = new Set([
   "/attributes",
   "/products",
   "/services",
+  "/services/bookings",
   "/enterprises",
   "/users",
   "/super-admins",

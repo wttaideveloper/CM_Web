@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { getEnterprises, type EnterpriseDto } from "@ihp/enterprises";
@@ -9,9 +9,11 @@ import { formatCurrency } from "@ihp/shared";
 
 import { SERVICE_CATEGORY_OPTIONS } from "../constants/service-category-options";
 import { serviceBookingCopy } from "../service-booking-copy.en";
+import { getServiceNameInitials } from "../service-media";
 import { getServicesPage } from "../services/service.service";
 import type { ServiceDto, ServiceListItem, ServiceStatus } from "../types/service.types";
 import type { ServicesListScreenProps } from "../types/service-screen-config.types";
+import { ServiceBannerImage } from "./ServiceBannerImage";
 
 const SERVICE_PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -95,10 +97,14 @@ function toEnterpriseList(data: EnterpriseDto[] | { items?: EnterpriseDto[] } | 
   return [];
 }
 
-function mapServiceToListItem(
+/** Maps a Service DTO to the stable row shape used by the paginated list. */
+export function mapServiceToListItem(
   service: ServiceDto,
   enterpriseNameMap: Record<string, string>,
+  serviceBookingsCountMap?: Readonly<Record<string, number>>,
 ): ServiceListItem {
+  const hasBookingCount = serviceBookingsCountMap !== undefined
+    && Object.prototype.hasOwnProperty.call(serviceBookingsCountMap, service.id);
   return {
     id: service.id,
     enterpriseId: service.enterprise_id,
@@ -114,9 +120,10 @@ function mapServiceToListItem(
         ? "Inactive"
         : "Active",
     enterprise: enterpriseNameMap[service.enterprise_id] || "Unknown Enterprise",
-    bookings: "—",
+    bookings: hasBookingCount ? String(serviceBookingsCountMap[service.id]) : "—",
     rating: typeof service.rating === "number" && Number.isFinite(service.rating) ? service.rating : null,
     reviewsCount: typeof service.reviews_count === "number" ? service.reviews_count : undefined,
+    bannerImage: service.banner_image ?? null,
   };
 }
 
@@ -128,6 +135,8 @@ export default function ServicesListScreen({
   bookingManagementHref,
   enterpriseName,
   enterprisesLoader = getEnterprises,
+  serviceApiBase,
+  serviceBookingsCountLoader,
   readOnly = false,
 }: ServicesListScreenProps = {}) {
   const [search, setSearch] = useState("");
@@ -151,6 +160,7 @@ export default function ServicesListScreen({
       enterprise_id: enterpriseFilterId ?? enterpriseId,
       category,
       status,
+      serviceApiBase,
       page,
       page_size: SERVICE_PAGE_SIZE,
     }],
@@ -161,7 +171,7 @@ export default function ServicesListScreen({
       status: status || undefined,
       page,
       page_size: SERVICE_PAGE_SIZE,
-    }, signal),
+    }, signal, serviceApiBase),
     staleTime: 30_000,
     retry: 1,
   });
@@ -181,14 +191,28 @@ export default function ServicesListScreen({
     [enterpriseQuery.data],
   );
 
+  const serviceIds = useMemo(
+    () => (serviceQuery.data?.items ?? []).map((service) => service.id),
+    [serviceQuery.data?.items],
+  );
+
+  const serviceBookingsQuery = useQuery({
+    queryKey: ["services", "booking-counts", serviceIds],
+    queryFn: ({ signal }) => serviceBookingsCountLoader?.(serviceIds, signal) ?? Promise.resolve({}),
+    enabled: Boolean(serviceBookingsCountLoader && serviceIds.length > 0),
+    staleTime: 15_000,
+    retry: 1,
+  });
+
   const services = useMemo<ServiceListItem[]>(
     () => (serviceQuery.data?.items ?? []).map((service) => mapServiceToListItem(
       service,
       enterpriseName
         ? { [service.enterprise_id]: enterpriseName }
         : enterpriseNameMap,
+      serviceBookingsQuery.data,
     )),
-    [enterpriseName, enterpriseNameMap, serviceQuery.data?.items],
+    [enterpriseName, enterpriseNameMap, serviceBookingsQuery.data, serviceQuery.data?.items],
   );
 
   const pagination = serviceQuery.data?.pagination;
@@ -319,7 +343,7 @@ export default function ServicesListScreen({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] table-fixed text-left">
+            <table className="w-full min-w-[900px] table-fixed text-left align-middle">
               <thead className="bg-[#f8fbf9] text-[11px] uppercase tracking-[0.1em] text-[#7f9d94]">
                 <tr>
                   <th scope="col" className="w-[22%] px-3 py-3 font-bold">Service</th>
@@ -333,28 +357,41 @@ export default function ServicesListScreen({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#edf3f0]">
-                {services.map((service, index) => (
+                {services.map((service) => (
                   <tr
                     key={service.id}
-                    className="h-16 text-xs transition-colors duration-150 hover:bg-emerald-50/60"
+                    className="align-middle text-xs transition-colors duration-150 hover:bg-emerald-50/60"
                   >
-                    <td className="px-3">
+                    <td className="px-3 py-3 align-middle">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e8f6ee] text-xs font-bold text-[#1f6a58]">
-                          S{index + 1}
-                        </span>
-                        <span className="truncate font-semibold text-[#06201c]" title={service.name}>
-                          {service.name}
-                        </span>
+                        <ServiceBannerImage
+                          url={service.bannerImage}
+                          alt={`${service.name} banner`}
+                          className="h-16 w-16 shrink-0 rounded-2xl object-cover"
+                          fallback={
+                            <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#e8f6ee] text-xs font-bold text-[#1f6a58]">
+                              {getServiceNameInitials(service.name)}
+                            </span>
+                          }
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
+                          <span className="line-clamp-2 break-words font-semibold leading-5 text-[#06201c]" title={service.name}>
+                            {service.name}
+                          </span>
+                          {service.reviewsCount !== undefined ? (
+                            <p className="text-[11px] font-semibold leading-4 text-[#805900]">
+                              {service.reviewsCount > 0 ? `${service.rating?.toFixed(1) ?? "No rating"} ★ (${service.reviewsCount})` : "No ratings yet"}
+                            </p>
+                          ) : null}
+                        </div>
                       </div>
-                      {service.reviewsCount !== undefined ? <p className="ml-[46px] text-[11px] font-semibold text-[#805900]">{service.reviewsCount > 0 ? `${service.rating?.toFixed(1) ?? "No rating"} ★ (${service.reviewsCount})` : "No ratings yet"}</p> : null}
                     </td>
-                    <td className="truncate px-3 text-[#52736a]" title={service.enterprise}>{service.enterprise}</td>
-                    <td className="truncate px-3 text-[#52736a]" title={service.category}>{service.category}</td>
-                    <td className="px-3 font-semibold text-[#06201c]">{service.price}</td>
-                    <td className="px-3 text-[#52736a]">{service.duration}</td>
-                    <td className="px-3 text-[#52736a]">{service.bookings}</td>
-                    <td className="px-3">
+                    <td className="truncate px-3 py-3 align-middle text-[#52736a]" title={service.enterprise}>{service.enterprise}</td>
+                    <td className="truncate px-3 py-3 align-middle text-[#52736a]" title={service.category}>{service.category}</td>
+                    <td className="px-3 py-3 align-middle font-semibold text-[#06201c]">{service.price}</td>
+                    <td className="px-3 py-3 align-middle text-[#52736a]">{service.duration}</td>
+                    <td className="px-3 py-3 align-middle text-[#52736a]">{service.bookings}</td>
+                    <td className="px-3 py-3 align-middle">
                       <span
                         className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${statusClass(
                           service.status,
@@ -363,8 +400,8 @@ export default function ServicesListScreen({
                         {service.status}
                       </span>
                     </td>
-                    <td className="px-3">
-                      <div className="flex gap-1.5 text-[#52736a]">
+                    <td className="px-3 py-3 align-middle">
+                      <div className="flex items-center gap-1.5 text-[#52736a]">
                         <Link
                           href={`${detailHrefBase}/${service.id}`}
                           className="flex h-8 w-8 items-center justify-center rounded-full border border-[#d7e5df] hover:bg-[#f4faf7]"

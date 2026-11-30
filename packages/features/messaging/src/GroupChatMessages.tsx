@@ -5,16 +5,18 @@ import { useSearchParams } from "next/navigation";
 import { useAuth } from "@ihp/auth";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { addGroupChatMessageReaction, createGroupChatReport, downloadGroupChatAttachment, editGroupChatMessage, getGroupChatMessageReadStatus, getGroupChatReactions, hideGroupChatMessage, listGroupChatMessages, listGroupChatPinnedMessages, markGroupChatRead, pinGroupChatMessage, removeGroupChatMessageReaction, retractGroupChatMessage, sendGroupChatAttachmentMessage, sendGroupChatTextMessage, unpinGroupChatMessage, uploadGroupChatAttachment } from "./group-chat/group-chat.service";
+import { createGroupChatReport, downloadGroupChatAttachment, editGroupChatMessage, getGroupChatMessageReadStatus, getGroupChatReactions, hideGroupChatMessage, listGroupChatMessages, listGroupChatPinnedMessages, markGroupChatRead, pinGroupChatMessage, replaceGroupChatMessageReaction, retractGroupChatMessage, sendGroupChatAttachmentMessage, sendGroupChatTextMessage, unpinGroupChatMessage, uploadGroupChatAttachment } from "./group-chat/group-chat.service";
 import { groupChatReadStatusQueryKey, mergeGroupChatReadStatusCache, reconcileGroupChatReadState, resolveGroupChatReadThroughBoundary, shouldForceGroupChatReadStatusRefresh, shouldQueueGroupChatReadStatuses, shouldReconcileGroupChatReadAfterReconnect, type GroupChatReadReconciliationState } from "./group-chat/group-chat-read-state";
-import { buildEditGroupChatMessagePayload, buildGroupChatReportPayload, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReportGroupChatMessage, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, formatGroupChatAttachmentSummary, getGroupChatMessageDisplayText, getGroupChatPostingRestrictionState, getGroupChatReadStatusMemberNames, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, GROUP_CHAT_REPORT_REASONS, isGroupChatReactionSelected, mergeGroupChatMessagePages, normalizeGroupChatReactionCounts, resolveGroupChatAttachmentMetadata, shouldFetchGroupChatMessageReadStatus } from "./group-chat-models";
+import { buildEditGroupChatMessagePayload, buildGroupChatReportPayload, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReportGroupChatMessage, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, formatGroupChatAttachmentSummary, getGroupChatMessageDisplayText, getGroupChatPostingRestrictionState, getGroupChatReadStatusMemberNames, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, GROUP_CHAT_REPORT_REASONS, mergeGroupChatMessagePages, normalizeGroupChatReactionCounts, resolveGroupChatAttachmentMetadata, shouldFetchGroupChatMessageReadStatus, shouldFetchGroupChatMessageReadStatusOnDemand } from "./group-chat-models";
 import { getGroupChatScrollTopAfterPrepend, isGroupChatNearBottom, shouldFollowGroupChatLatest, shouldScrollGroupChatToLatestOnEntry, GROUP_CHAT_SCROLL_TOP_THRESHOLD, type GroupChatScrollMetrics } from "./group-chat-scroll";
 import { createBrowserGroupChatSpeechRecognition, createGroupChatSpeechController, toggleGroupChatSpeech, type GroupChatSpeechController, type GroupChatSpeechError } from "./group-chat-speech";
 import { GroupChatAudioPlayer, GroupChatVoiceComposer } from "./GroupChatVoiceMessage";
 import { GroupChatAnchoredPopup } from "./GroupChatAnchoredPopup";
+import { GroupChatReadStatusContent } from "./GroupChatReadStatusContent";
 import { dismissGroupChatPopup, toggleGroupChatPopup } from "./group-chat-popup-position";
 import { getGroupChatCenteredScrollTop, getGroupChatPinnedListMaxHeight, getGroupChatPinnedNavigationStage, GROUP_CHAT_PINNED_HIGHLIGHT_MS } from "./group-chat-pinned-navigation";
 import { canSubmitGroupChatText, handleGroupChatComposerKeyDown } from "./group-chat-composer";
+import { getGroupChatMessageSendRefreshKeys } from "./group-chat-list-search";
 import { formatGroupChatMessageTimestamp, getGroupChatMessageDateSeparatorKeys } from "./group-chat-timestamps";
 import type { GroupChatAttachment, GroupChatAttachmentType, GroupChatMember, GroupChatMessage, GroupChatMessageReadStatus, GroupChatReadSummary, GroupChatReactionSettings } from "./group-chat/group-chat.types";
 
@@ -53,7 +55,7 @@ type ReportVariables = MessageActionVariables & { reason: string; details: strin
 type SendVariables = { content: string; replyToId?: string };
 type AttachmentUploadVariables = { groupId: string; file: File; attachmentType: GroupChatAttachmentType };
 type AttachmentSendVariables = { groupId: string; attachment: GroupChatAttachment };
-type ReactionVariables = { groupId: string; messageId: string; emoji: string; remove: boolean };
+type ReactionVariables = { groupId: string; messageId: string; emoji: string; currentReactions: readonly string[] };
 type PinVariables = { groupId: string; messageId: string; pinned: boolean };
 
 function getGroupChatAttachmentType(file: File): GroupChatAttachmentType {
@@ -282,7 +284,7 @@ function MessageBubble({ message, isOwnMessage, isFirstUnread, actions, menuOpen
         {editMode || unavailable || message.attachment_id ? <GroupChatReactionControls message={message} settings={reactionSettings} pickerOpen={reactionPickerOpen} mutationPending={reactionMutationPending} onTogglePicker={onToggleReactionPicker} onToggleReaction={onToggleReaction} triggerRef={reactionTriggerRef} /> : null}
         {readStatusOpen ? <GroupChatAnchoredPopup anchorRef={readStatusTriggerRef} boundaryRef={popupBoundaryRef} alignment="end" className="w-64 rounded-xl border border-[#d7e5df] bg-white p-3 text-left text-[#16332b] shadow-lg" id={`group-read-status-${message.id}`} role="dialog" ariaLabel="Read status" onDismiss={onCloseReadStatus}>
           <div className="flex items-start justify-between gap-3"><p className="text-xs font-bold uppercase tracking-wide text-[#52736a]">Read status</p><button type="button" aria-label="Close read status" onClick={onCloseReadStatus} className="rounded-full px-1 text-sm text-[#52736a] hover:bg-[#e8f6ee]">×</button></div>
-          {readSummary ? <div className="mt-2 text-sm"><p className="font-semibold">{readSummary.all_read ? "Read by all recipients" : "Not read by all recipients"}</p><p className="text-xs text-[#52736a]">{readSummary.read_count} of {readSummary.recipient_count} recipients seen</p></div> : readStatusLoading && !readStatus ? <p className="mt-2 text-sm text-[#52736a]">Loading read status...</p> : readStatus ? <div className="mt-2 text-sm">{readStatusError ? <p className="mb-1 text-xs text-[#7a271a]" role="alert">Unable to refresh read status. Showing the last confirmed status.</p> : null}<p className="font-semibold">{readStatus.label}</p><p className="text-xs text-[#52736a]">{readStatus.seen_by_count} of {readStatus.recipient_count} recipients seen</p>{readStatusNames.length > 0 ? <p className="mt-1 text-xs text-[#52736a]">Seen by: {readStatusNames.join(", ")}</p> : readStatus.seen_by_count === 0 ? <p className="mt-1 text-xs text-[#52736a]">No members have seen this message yet.</p> : <p className="mt-1 text-xs text-[#52736a]">Seen-by member names unavailable.</p>}</div> : readStatusError ? <div className="mt-2 text-sm text-[#7a271a]" role="alert"><p>Read status is unavailable for this message.</p><button type="button" onClick={onRetryReadStatus} className="mt-1 font-semibold underline">Try again</button></div> : null}
+          <GroupChatReadStatusContent readSummary={readSummary} readStatus={readStatus} readStatusLoading={readStatusLoading} readStatusError={readStatusError} readStatusNames={readStatusNames} onRetryReadStatus={onRetryReadStatus} />
         </GroupChatAnchoredPopup> : null}
       </article>
       {menuOpen ? <GroupChatAnchoredPopup anchorRef={menuTriggerRef} boundaryRef={popupBoundaryRef} alignment={isOwnMessage ? "end" : "start"} className="w-56 rounded-xl border border-[#d7e5df] bg-white p-2 text-sm text-[#16332b] shadow-xl" id={`group-message-menu-${message.id}`} role="menu" ariaLabel="Message actions" onDismiss={onCloseMenu}>
@@ -420,7 +422,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
   const readStatusQuery = useQuery({
     queryKey: groupChatReadStatusQueryKey(groupId, userScope, tenantScope, readStatusMessageId ?? ""),
     queryFn: ({ signal }) => getGroupChatMessageReadStatus(groupId, readStatusMessageId!, signal),
-    enabled: Boolean(readStatusMessageId && readStatusAllowed && !selectedReadStatusMessage?.read_summary),
+    enabled: shouldFetchGroupChatMessageReadStatusOnDemand(readStatusMessageId, readStatusAllowed),
     staleTime: 5000,
     refetchOnWindowFocus: false,
     retry: false,
@@ -476,7 +478,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
       setDraft("");
       setReplyingTo(null);
       scrollToBottomOnNextUpdate.current = true;
-      await queryClient.invalidateQueries({ queryKey: messageKey(groupId) });
+      await Promise.all(getGroupChatMessageSendRefreshKeys(groupId).map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
   });
   const attachmentUploadMutation = useMutation({
@@ -503,7 +505,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
       setPendingAttachment(null);
       setAttachmentError(null);
       scrollToBottomOnNextUpdate.current = true;
-      await queryClient.invalidateQueries({ queryKey: messageKey(groupId) });
+      await Promise.all(getGroupChatMessageSendRefreshKeys(groupId).map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
     onError: (error: Error, variables) => {
       if (variables.groupId === groupId) setAttachmentError(`Attachment uploaded, but the message could not be sent: ${error.message}`);
@@ -575,16 +577,18 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
     },
   });
   const reactionMutation = useMutation({
-    mutationFn: ({ groupId: targetGroupId, messageId, emoji, remove }: ReactionVariables) => remove ? removeGroupChatMessageReaction(targetGroupId, messageId, emoji) : addGroupChatMessageReaction(targetGroupId, messageId, emoji),
+    mutationFn: ({ groupId: targetGroupId, messageId, emoji, currentReactions }: ReactionVariables) => replaceGroupChatMessageReaction(targetGroupId, messageId, emoji, currentReactions),
     retry: false,
     onSuccess: async (_result, variables) => {
       if (variables.groupId !== groupId) return;
       setOpenPopup(null);
       setActionError(null);
-      await queryClient.invalidateQueries({ queryKey: messageKey(groupId) });
+      await queryClient.invalidateQueries({ queryKey: messageKey(groupId), refetchType: "active" });
     },
-    onError: (error: Error, variables) => {
-      if (variables.groupId === groupId) setActionError(`Unable to update reaction: ${error.message}`);
+    onError: async (error: Error, variables) => {
+      if (variables.groupId !== groupId) return;
+      setActionError(`Unable to update reaction: ${error.message}`);
+      await queryClient.invalidateQueries({ queryKey: messageKey(groupId), refetchType: "active" });
     },
   });
   const pinMutation = useMutation({
@@ -1039,7 +1043,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
   const reactionMutationPending = reactionMutation.isPending;
   const toggleReaction = (message: GroupChatMessage, emoji: string) => {
     if (!reactionSettings?.enabled || !reactionSettings.emojis.includes(emoji) || !canReactToGroupChatMessage(message) || reactionMutation.isPending) return;
-    reactionMutation.mutate({ groupId, messageId: message.id, emoji, remove: isGroupChatReactionSelected(message, emoji) });
+    reactionMutation.mutate({ groupId, messageId: message.id, emoji, currentReactions: message.my_reactions });
   };
   const pinnedMessages = pinnedQuery.data?.items ?? [];
   const pinnedCount = pages[0]?.pinned_count ?? pinnedQuery.data?.pinned_count ?? 0;
@@ -1084,7 +1088,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
         const readSummaryUnavailable = message.read_summary?.available === false;
         const readStatusIndicatorEligible = !readSummaryUnavailable && canShowGroupChatReadStatusIndicator(message, userId, groupKind, currentMemberKind, currentMemberStatus);
         const readStatusOpen = readStatusMessageId === message.id && selectedReadStatusMessage !== null && readStatusAllowed;
-        const messageReadStatus = message.read_summary ? null : (readStatusOpen && readStatusQuery.data?.message_id === message.id ? readStatusQuery.data : null) ?? readStatusByMessage[readStatusKey(groupId, userScope, tenantScope, message.id)] ?? queryClient.getQueryData<GroupChatMessageReadStatus>(groupChatReadStatusQueryKey(groupId, userScope, tenantScope, message.id)) ?? null;
+        const messageReadStatus = (readStatusOpen && readStatusQuery.data?.message_id === message.id ? readStatusQuery.data : null) ?? readStatusByMessage[readStatusKey(groupId, userScope, tenantScope, message.id)] ?? queryClient.getQueryData<GroupChatMessageReadStatus>(groupChatReadStatusQueryKey(groupId, userScope, tenantScope, message.id)) ?? null;
         const messageReadSummary = message.read_summary ?? null;
         const messageReadStatusNames = messageReadStatus ? getGroupChatReadStatusMemberNames(messageReadStatus, memberDirectory) : [];
         const dateSeparatorKey = dateSeparatorKeys[index];

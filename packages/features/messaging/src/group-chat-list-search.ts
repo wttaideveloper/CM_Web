@@ -1,6 +1,25 @@
+import type { GroupChatSummary } from "./group-chat/group-chat.types";
+
 /** Empty/loading presentation states for the authenticated Group list. */
 export type GroupChatListEmptyState = "loading" | "none" | "no-groups" | "no-matches";
 export const GROUP_CHAT_SEARCH_DEBOUNCE_MS = 300;
+
+/** Formats only a backend-confirmed Training or Event association for the compact My Groups metadata line. */
+export function getGroupChatListContextLabel(group: Pick<GroupChatSummary, "context_type" | "context_id" | "context_name">): string {
+  const contextType = group.context_type?.trim().toLowerCase();
+  const contextName = group.context_name?.trim();
+  const hasConfirmedAssociation = Boolean(group.context_id?.trim() && contextName);
+  if (hasConfirmedAssociation && contextType === "training") return `Training: ${contextName}`;
+  if (hasConfirmedAssociation && contextType === "event") return `Event: ${contextName}`;
+  if (contextType === "training") return "Training Group";
+  if (contextType === "event") return "Event Group";
+  return "Group";
+}
+
+/** Returns the existing conversation and Group list keys refreshed after a successful send. */
+export function getGroupChatMessageSendRefreshKeys(groupId: string): readonly (readonly unknown[])[] {
+  return [["group-chat", "messages", groupId], ["group-chat", "groups"]];
+}
 
 /** Schedules the existing server-side Group search and cancels superseded keystrokes. */
 export function scheduleGroupChatSearch(search: string, applySearch: (value: string) => void): () => void {

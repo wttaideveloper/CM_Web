@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { downloadGroupChatAttachment, sendGroupChatAttachmentMessage, uploadGroupChatAttachment } from "./group-chat/group-chat.service";
+import { getGroupChatMessageSendRefreshKeys } from "./group-chat-list-search";
 import { createGroupChatVoiceObjectUrl, createGroupChatVoiceRecorderController, formatGroupChatVoiceDuration, GROUP_CHAT_VOICE_MAX_SECONDS, isGroupChatVoiceFileWithinLimit, type GroupChatVoiceError, type GroupChatVoiceObjectUrl, type GroupChatVoiceRecording, type GroupChatVoiceState } from "./group-chat-voice";
 
 type GroupChatVoiceComposerProps = {
@@ -80,7 +81,7 @@ export function GroupChatVoiceComposer({ groupId, scopeToken, enabled, onRecordi
       setPreviewResource(null);
       setUploadedAttachmentId(null);
       setSendError(null);
-      await queryClient.invalidateQueries({ queryKey: ["group-chat", "messages", variables.targetGroupId] });
+      await Promise.all(getGroupChatMessageSendRefreshKeys(variables.targetGroupId).map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
     onSettled: () => { submissionInFlightRef.current = false; },
     onError: (error, variables) => {

@@ -72,7 +72,7 @@ import type {
 import type { CreateGroupChatReportPayload, GroupChatGrievanceOfficer, GroupChatReport, UpdateGroupChatComplianceReportPayload } from "./group-chat.types";
 import { buildCreateGroupChatDataRequestPayload, buildGroupChatDataRequestDownloadPath, buildGroupChatDataRequestRetryPath, getGroupChatDataRequestDownloadFileName, normalizeGroupChatConsentList, normalizeGroupChatDataRequestList } from "../group-chat-models";
 import { buildGroupChatAuditPath, buildGroupChatAuditQuery, buildGroupChatComplianceReportUpdatePayload, buildGroupChatComplianceReportsQuery, buildGroupChatLegalHoldRequest, buildGroupChatOriginalMessagePath, buildGroupChatReportPayload, isValidGroupChatUuid, normalizeGroupChatAuditList, normalizeGroupChatComplianceReport, normalizeGroupChatComplianceReportList, normalizeGroupChatGrievanceOfficer, normalizeGroupChatLegalHoldState, normalizeGroupChatOriginalMessage, normalizeGroupChatReport } from "../group-chat-models";
-import { buildChangeGroupMemberRolePayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatProviderVerificationCandidateQuery, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildGroupMemberInvitePayload, buildGroupMemberRemovalQuery, buildHideGroupChatMessagePayload, buildReassignGroupOwnerPayload, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildVerifiedProviderPayload, getGroupChatMemberDisplayName, isSupportedGroupAvatarFile, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatInvitation, normalizeGroupChatInvitationDetails, normalizeGroupChatMemberEligibility, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageReadStatus, normalizeGroupChatMessageMutationResponse, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPermissions, normalizeGroupChatPreferences, normalizeGroupChatProviderVerificationCandidate, normalizeGroupChatReactionSettings, normalizeGroupChatSharedFilesResponse, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeReassignGroupOwnerResponse, getGroupChatReopenReasonError, parseGroupChatAttachmentFileName, resolveGroupChatOwnerName } from "../group-chat-models";
+import { buildChangeGroupMemberRolePayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatProviderVerificationCandidateQuery, buildGroupChatReactionMutationPlan, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildGroupMemberInvitePayload, buildGroupMemberRemovalQuery, buildHideGroupChatMessagePayload, buildReassignGroupOwnerPayload, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildVerifiedProviderPayload, getGroupChatMemberDisplayName, isSupportedGroupAvatarFile, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatInvitation, normalizeGroupChatInvitationDetails, normalizeGroupChatMemberEligibility, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageReadStatus, normalizeGroupChatMessageMutationResponse, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPermissions, normalizeGroupChatPreferences, normalizeGroupChatProviderVerificationCandidate, normalizeGroupChatReactionSettings, normalizeGroupChatSharedFilesResponse, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeReassignGroupOwnerResponse, getGroupChatReopenReasonError, parseGroupChatAttachmentFileName, resolveGroupChatOwnerName } from "../group-chat-models";
 export { buildCreateGroupPayload, buildGroupMemberInvitePayload } from "../group-chat-models";
 
 const GROUP_CHAT_API_PATH = "/groups";
@@ -364,16 +364,27 @@ function parseProviderList(value: unknown, trainingId: string, page: number, pag
 }
 
 function parseLastMessage(value: unknown): { text: string | null; at: string | null } {
-  if (typeof value === "string") return { text: value, at: null };
+  if (typeof value === "string") return { text: readString(value), at: null };
   if (!isRecord(value)) return { text: null, at: null };
-  return { text: readString(value.text ?? value.content ?? value.body), at: readString(value.created_at ?? value.sent_at) };
+  const text = readString(value.text ?? value.content ?? value.body ?? value.preview ?? value.placeholder);
+  if (text) return { text, at: readString(value.created_at ?? value.sent_at) };
+
+  const messageType = readString(value.message_type ?? value.type)?.toLowerCase();
+  const attachmentId = readString(value.attachment_id ?? value.file_id);
+  if (attachmentId && (messageType === "image" || messageType === "document" || messageType === "audio" || messageType === "video")) {
+    return { text: `${messageType.charAt(0).toUpperCase()}${messageType.slice(1)} attachment`, at: readString(value.created_at ?? value.sent_at) };
+  }
+  return { text: null, at: readString(value.created_at ?? value.sent_at) };
 }
 
-function parseGroup(value: unknown): GroupChatSummary | null {
+/** Normalizes the Group list summary fields used by My Groups previews. */
+export function normalizeGroupChatSummary(value: unknown): GroupChatSummary | null {
   if (!isRecord(value)) return null;
   const id = readString(value.id ?? value.group_id);
   if (!id) return null;
+  const preview = parseLastMessage(value.last_message_preview);
   const lastMessage = parseLastMessage(value.last_message ?? value.latest_message);
+  const lastMessageText = preview.text ?? lastMessage.text;
   const context = isRecord(value.context) ? value.context : {};
   return {
     id,
@@ -384,12 +395,14 @@ function parseGroup(value: unknown): GroupChatSummary | null {
     context_id: readString(value.context_id),
     context_name: readString(value.context_name ?? value.training_title ?? context.name ?? context.title),
     status: readString(value.status),
+    created_at: readString(value.created_at),
     member_count: readNumber(value.member_count ?? value.members_count),
     max_members: readNumber(value.max_members ?? value.capacity),
     pending_invitation_count: readNumber(value.pending_invitation_count ?? value.pending_count),
     unread_count: readNumber(value.unread_count) ?? 0,
-    last_message: lastMessage.text,
-    last_message_at: readString(value.last_message_at ?? value.latest_message_at) ?? lastMessage.at,
+    last_message: lastMessageText,
+    last_message_preview: lastMessageText,
+    last_message_at: readString(value.last_message_at ?? value.latest_message_at) ?? preview.at ?? lastMessage.at,
     owner_name: readString(value.owner_name),
     owner_user_id: readString(value.owner_user_id),
     avatar_url: readString(value.avatar_url),
@@ -401,6 +414,10 @@ function parseGroup(value: unknown): GroupChatSummary | null {
     my_role: readString(value.my_role ?? value.current_user_role),
     permissions: normalizeGroupChatPermissions(value.permissions),
   };
+}
+
+function parseGroup(value: unknown): GroupChatSummary | null {
+  return normalizeGroupChatSummary(value);
 }
 
 function parseGroupList(value: unknown, page: number, pageSize: number): GroupChatListResponse {
@@ -635,6 +652,16 @@ export async function removeGroupChatMessageReaction(groupId: string, messageId:
   const query = buildGroupChatReactionQuery(emoji);
   if (!normalizedGroupId || !normalizedMessageId || !query) throw new GroupChatApiError(422, "A Group Chat, message, and valid reaction are required.");
   await request<unknown>(`/${encodeURIComponent(normalizedGroupId)}/messages/${encodeURIComponent(normalizedMessageId)}/reactions`, query, { method: "DELETE" });
+}
+
+/** Replaces only the authenticated user's reactions through serialized existing APIs. */
+export async function replaceGroupChatMessageReaction(groupId: string, messageId: string, emoji: string, currentReactions: readonly string[]): Promise<void> {
+  const operations = buildGroupChatReactionMutationPlan(emoji, currentReactions);
+  if (operations.length === 0) throw new GroupChatApiError(422, "A valid reaction is required.");
+  for (const operation of operations) {
+    if (operation.kind === "remove") await removeGroupChatMessageReaction(groupId, messageId, operation.emoji);
+    else await addGroupChatMessageReaction(groupId, messageId, operation.emoji);
+  }
 }
 
 /** Loads the authorized pinned-message list for one Group Chat. */

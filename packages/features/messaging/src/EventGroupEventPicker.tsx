@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useEventGroupEvents } from "./group-chat/event-group.queries";
 import type { EventGroupEvent } from "./group-chat/event-group.types";
 import { buildEventGroupListParams, eventGroupReviewLabel, formatEventEligibilityReason, formatEventStatusLabel, resolveEventGroupQueryState } from "./event-group-wizard-models";
+import { formatGroupChatCalendarDate } from "./group-chat-timestamps";
 
 interface EventGroupEventPickerProps {
   onBackToGroupTypes: () => void;
@@ -15,11 +16,9 @@ interface EventGroupEventPickerProps {
 
 function formatEventDate(event: Pick<EventGroupEvent, "start_date" | "end_date">): string {
   if (!event.start_date || !event.end_date) return "Date unavailable";
-  const start = new Date(event.start_date);
-  const end = new Date(event.end_date);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return "Date unavailable";
-  const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-  return `${formatter.format(start)} - ${formatter.format(end)}`;
+  const start = formatGroupChatCalendarDate(event.start_date);
+  const end = formatGroupChatCalendarDate(event.end_date);
+  return start && end ? `${start} - ${end}` : "Date unavailable";
 }
 
 /** Loads only the authenticated administrator's enterprise-scoped Events for selection. */

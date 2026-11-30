@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
+import { useAuth } from "@ihp/auth";
 import { BlogConfirmationModal } from "./BlogConfirmationModal";
+import { canManageEnterpriseArticles } from "./article-permissions";
 import {
   deleteMyBlogPost,
   sanitizeBlogPostHtml,
@@ -138,6 +140,8 @@ export default function EnterpriseBlogPostDetailsScreen() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { enterpriseId, isLoadingEnterprise, enterpriseError } = useCurrentEnterprise();
+  const { roles, isLoading: isLoadingAuth } = useAuth();
+  const canManageArticles = canManageEnterpriseArticles(roles, isLoadingAuth);
   const [post, setPost] = useState<BlogManageDetail | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [postForm, setPostForm] = useState<BlogForm | null>(null);
@@ -209,7 +213,7 @@ export default function EnterpriseBlogPostDetailsScreen() {
             {post.author_name ? `By ${post.author_name} · ` : ""}
             Published {formatPostDate(post.published_at)} · Updated {formatPostDate(post.updated_at)}
           </p>
-          {post.status === "published" && post.is_live && (
+          {canManageArticles && post.status === "published" && post.is_live && (
             <button
               type="button"
               disabled={actionBusy}
@@ -240,7 +244,7 @@ export default function EnterpriseBlogPostDetailsScreen() {
               Unpublish
             </button>
           )}
-          {post.status === "published" && post.is_live && (
+          {canManageArticles && post.status === "published" && post.is_live && (
             <button
               type="button"
               disabled={actionBusy}
@@ -250,7 +254,7 @@ export default function EnterpriseBlogPostDetailsScreen() {
               Edit &amp; submit changes
             </button>
           )}
-          {(post.status === "draft" || post.status === "rejected") && (
+          {canManageArticles && (post.status === "draft" || post.status === "rejected") && (
             <button
               type="button"
               disabled={actionBusy}
@@ -284,7 +288,7 @@ export default function EnterpriseBlogPostDetailsScreen() {
             </button>
           )}
           {actionMessage && <p role="status" className="mt-3 text-sm font-semibold text-[#175245]">{actionMessage}</p>}
-          {(post.status === "changes_requested" || post.status === "rejected") && (
+          {canManageArticles && (post.status === "changes_requested" || post.status === "rejected") && (
             <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
               <p className="font-semibold">Reviewer feedback</p>
               <p className="mt-1 whitespace-pre-wrap">{post.reviewer_note || "Please review the submission and make the requested updates before resubmitting."}</p>

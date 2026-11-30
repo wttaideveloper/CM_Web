@@ -4,7 +4,7 @@ import type { AuthRoles } from "@ihp/auth";
 import type { GroupChatDataRequest, GroupChatDataRequestStatus } from "./group-chat/group-chat.types";
 import type { CreateGroupChatDataRequestPayload } from "./group-chat/group-chat.types";
 import type { CreateGroupChatReportPayload, GroupChatAuditDetailsValue, GroupChatAuditEntry, GroupChatAuditListParams, GroupChatAuditListResponse, GroupChatComplianceReport, GroupChatComplianceReportListParams, GroupChatComplianceReportListResponse, GroupChatComplianceReportStatus, GroupChatComplianceReportUpdateStatus, GroupChatGrievanceOfficer, GroupChatOriginalMessage, GroupChatReport, GroupChatReportReason, UpdateGroupChatComplianceReportPayload } from "./group-chat/group-chat.types";
-import type { ChangeGroupMemberRolePayload, CreateGroupPayload, EditGroupChatMessagePayload, GroupAvatarUploadResponse, GroupChatAttachment, GroupChatAttachmentDisplayMetadata, GroupChatAttachmentType, GroupChatConsentListResponse, GroupChatConsentNotice, GroupChatConsentRecord, GroupChatConsentWithdrawalResponse, GroupChatLeaveResponse, GroupChatInvitation, GroupChatInvitationDetails, GroupChatInvitationResult, GroupChatInvitee, GroupChatLearner as ApiGroupChatLearner, GroupChatLearnerListResponse, GroupChatMember, GroupChatMemberPostingMutePayload, GroupChatMemberRole, GroupChatMessage, GroupChatMessageAttachment, GroupChatMessageHistoryResponse, GroupChatMessageReadStatus, GroupChatPermissions, GroupChatProvider as ApiGroupChatProvider, GroupChatProviderListResponse, GroupChatProviderVerificationCandidate, GroupChatReactionPayload, GroupChatReactionSettings, GroupChatReadSummary, GroupChatReplyReference, GroupChatSharedFile, GroupChatSharedFilesResponse, GroupChatSummary, GroupChatVerifiedProvider, GroupChatLegalHoldPayload, GroupChatLegalHoldRequest, HideGroupChatMessagePayload, InviteMembersPayload, RegisterGroupChatVerifiedProviderPayload, ReassignGroupOwnerPayload, ReassignGroupOwnerResponse, ReopenGroupPayload, SendGroupChatAttachmentMessagePayload, SendGroupChatMessagePayload, TransferGroupOwnershipPayload, UpdateGroupDetailsPayload, UpdateGroupPreferencesPayload, UpdateGroupSettingsPayload } from "./group-chat/group-chat.types";
+import type { ChangeGroupMemberRolePayload, CreateGroupPayload, EditGroupChatMessagePayload, GroupAvatarUploadResponse, GroupChatAttachment, GroupChatAttachmentDisplayMetadata, GroupChatAttachmentType, GroupChatConsentListResponse, GroupChatConsentNotice, GroupChatConsentRecord, GroupChatConsentWithdrawalResponse, GroupChatLeaveResponse, GroupChatInvitation, GroupChatInvitationDetails, GroupChatInvitationResult, GroupChatInvitee, GroupChatLearner as ApiGroupChatLearner, GroupChatLearnerListResponse, GroupChatMember, GroupChatMemberPostingMutePayload, GroupChatMemberRole, GroupChatMessage, GroupChatMessageAttachment, GroupChatMessageHistoryResponse, GroupChatMessageReadStatus, GroupChatPagination, GroupChatPermissions, GroupChatProvider as ApiGroupChatProvider, GroupChatProviderListResponse, GroupChatProviderVerificationCandidate, GroupChatReactionPayload, GroupChatReactionSettings, GroupChatReadSummary, GroupChatReplyReference, GroupChatSharedFile, GroupChatSharedFilesResponse, GroupChatSummary, GroupChatVerifiedProvider, GroupChatLegalHoldPayload, GroupChatLegalHoldRequest, HideGroupChatMessagePayload, InviteMembersPayload, RegisterGroupChatVerifiedProviderPayload, ReassignGroupOwnerPayload, ReassignGroupOwnerResponse, ReopenGroupPayload, SendGroupChatAttachmentMessagePayload, SendGroupChatMessagePayload, TransferGroupOwnershipPayload, UpdateGroupDetailsPayload, UpdateGroupPreferencesPayload, UpdateGroupSettingsPayload } from "./group-chat/group-chat.types";
 
 export type GroupChatView = "conversation" | "members" | "settings";
 
@@ -15,6 +15,20 @@ export const GROUP_CHAT_NAME_MAX_LENGTH = 120;
 export const GROUP_CHAT_DESCRIPTION_MAX_LENGTH = 500;
 
 export type GroupChatDetailsValidationError = "name_required" | "name_too_long" | "description_too_long";
+
+/** A page shape required before a Group name can be treated as fully checked. */
+export interface GroupChatNameValidationPage {
+  items: readonly Pick<GroupChatSummary, "id" | "name">[];
+  pagination: Pick<GroupChatPagination, "page" | "total" | "total_pages">;
+}
+
+/** Raised when an authorized Group listing cannot prove that every page was read. */
+export class GroupChatNameValidationIncompleteError extends Error {
+  constructor() {
+    super("The authorized Group list was incomplete, so the name could not be verified.");
+    this.name = "GroupChatNameValidationIncompleteError";
+  }
+}
 
 /** Counts Unicode code points so astral characters are not counted as two characters in the client. */
 export function countGroupChatCharacters(value: string): number {
@@ -29,6 +43,35 @@ export function validateGroupChatDetails(name: string, description: string): Gro
   if (countGroupChatCharacters(normalizedName) > GROUP_CHAT_NAME_MAX_LENGTH) return "name_too_long";
   if (countGroupChatCharacters(normalizedDescription) > GROUP_CHAT_DESCRIPTION_MAX_LENGTH) return "description_too_long";
   return null;
+}
+
+/** Normalizes a Group name for the best-effort, case-insensitive frontend comparison. */
+export function normalizeGroupChatNameForComparison(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/** Finds a matching Group name while optionally excluding the Group being renamed. */
+export function hasDuplicateGroupChatName(groups: readonly Pick<GroupChatSummary, "id" | "name">[], candidateName: string, excludedGroupId?: string | null): boolean {
+  const normalizedCandidate = normalizeGroupChatNameForComparison(candidateName);
+  if (!normalizedCandidate) return false;
+  const normalizedExcludedGroupId = excludedGroupId?.trim() || null;
+  return groups.some((group) => group.id !== normalizedExcludedGroupId && normalizeGroupChatNameForComparison(group.name) === normalizedCandidate);
+}
+
+/** Loads every page before checking a Group name, rejecting incomplete pagination instead of claiming uniqueness. */
+export async function hasDuplicateGroupChatNameAcrossPages(candidateName: string, loadPage: (page: number) => Promise<GroupChatNameValidationPage>, excludedGroupId?: string | null): Promise<boolean> {
+  const firstPage = await loadPage(1);
+  const total = firstPage.pagination.total;
+  const totalPages = firstPage.pagination.total_pages;
+  if (!Number.isInteger(total) || total < 0 || !Number.isInteger(totalPages) || totalPages < 1 || firstPage.pagination.page !== 1) throw new GroupChatNameValidationIncompleteError();
+  const allGroups = [...firstPage.items];
+  for (let page = 2; page <= totalPages; page += 1) {
+    const nextPage = await loadPage(page);
+    if (nextPage.pagination.page !== page || nextPage.pagination.total !== total || nextPage.pagination.total_pages !== totalPages) throw new GroupChatNameValidationIncompleteError();
+    allGroups.push(...nextPage.items);
+  }
+  if (allGroups.length !== total) throw new GroupChatNameValidationIncompleteError();
+  return hasDuplicateGroupChatName(allGroups, candidateName, excludedGroupId);
 }
 
 export const GROUP_CHAT_REPORT_REASONS: readonly { value: GroupChatReportReason; label: string }[] = [
@@ -530,6 +573,21 @@ export function buildGroupChatReactionQuery(emoji: string): URLSearchParams | nu
   return query;
 }
 
+/** Describes one serialized current-user reaction operation for a message. */
+export type GroupChatReactionMutationOperation = { kind: "remove" | "add"; emoji: string };
+
+/** Builds a replacement plan without affecting reactions owned by other users. */
+export function buildGroupChatReactionMutationPlan(selectedEmoji: string, currentReactions: readonly string[]): GroupChatReactionMutationOperation[] {
+  const selected = buildGroupChatReactionPayload(selectedEmoji)?.emoji;
+  if (!selected) return [];
+  const existing = Array.from(new Set(currentReactions
+    .filter((emoji): emoji is string => typeof emoji === "string")
+    .map((emoji) => buildGroupChatReactionPayload(emoji)?.emoji)
+    .filter((emoji): emoji is string => Boolean(emoji))));
+  const removals = existing.map((emoji) => ({ kind: "remove" as const, emoji }));
+  return existing.includes(selected) ? removals : [...removals, { kind: "add" as const, emoji: selected }];
+}
+
 /** Reaction controls are available only for visible, non-system messages. */
 export function canReactToGroupChatMessage(message: Pick<GroupChatMessage, "message_type" | "status">): boolean {
   return message.status.trim().toLowerCase() === "visible" && message.message_type.trim().toLowerCase() !== "system";
@@ -912,6 +970,11 @@ export function shouldFetchGroupChatMessageReadStatus(readSummary: GroupChatRead
   return readSummary === undefined;
 }
 
+/** Fetches detailed read status only for an opened, authorized message popup. */
+export function shouldFetchGroupChatMessageReadStatusOnDemand(messageId: string | null | undefined, allowed: boolean): boolean {
+  return allowed && Boolean(messageId?.trim());
+}
+
 /** Resolves seen-by IDs only through the authorized Group member directory. */
 export function getGroupChatReadStatusMemberNames(
   readStatus: GroupChatMessageReadStatus,
@@ -944,7 +1007,8 @@ export function normalizeGroupChatMessageMutationResponse(value: unknown): Group
 /** Returns the safe display text for visible, system, and removed messages. */
 export function getGroupChatMessageDisplayText(message: GroupChatMessage): string {
   const status = message.status.trim().toLowerCase();
-  if (status === "retracted" || status === "removed_by_admin") return message.placeholder?.trim() || "This message is no longer available.";
+  if (status === "removed_by_admin") return "This message was removed by group management.";
+  if (status === "retracted") return message.placeholder?.trim() || "This message was retracted by the author.";
   if (message.content !== null) return message.content;
   return message.placeholder?.trim() || "Message content unavailable.";
 }
@@ -1164,6 +1228,7 @@ export function normalizeGroupChatPermissions(value: unknown): GroupChatPermissi
     can_transfer_ownership: readPermission("can_transfer_ownership"),
     can_reassign_owner: readPermission("can_reassign_owner"),
     can_leave: readPermission("can_leave"),
+    can_withdraw_consent: readPermission("can_withdraw_consent"),
     can_view_audit: readPermission("can_view_audit"),
     can_set_legal_hold: readPermission("can_set_legal_hold"),
     can_report: readPermission("can_report"),
@@ -1292,7 +1357,10 @@ export function buildGroupChatLegalHoldRequest(groupId: string, method: "POST" |
 export const GROUP_CHAT_AUDIT_ACTION_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "group_created", label: "Group created" },
   { value: "group_updated", label: "Group updated" },
-  { value: "member_invited", label: "Member invited" },
+  { value: "member_joined", label: "Joined member" },
+  { value: "member_left", label: "Left member" },
+  { value: "member_removed", label: "Removed member" },
+  { value: "member_invited", label: "Invited member" },
   { value: "consent_granted", label: "Consent granted" },
   { value: "ownership_transferred", label: "Ownership transferred" },
   { value: "owner_reassigned", label: "Owner reassigned" },
@@ -1344,13 +1412,25 @@ export function getGroupChatAuditActionLabel(action: string): string {
   return normalized.replace(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-/** Resolves only an active member name from the authorized Group roster. */
+/** Resolves a named member from the already-authorized Group roster, including historical statuses when returned. */
 export function resolveGroupChatAuditMemberName(userId: string | null, members: readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[]): string | null {
   const normalizedUserId = userId?.trim() ?? "";
   if (!normalizedUserId) return null;
-  const member = members.find((candidate) => candidate.user_id === normalizedUserId && candidate.membership_status.trim().toLowerCase() === "active");
+  const member = members.find((candidate) => candidate.user_id?.trim().toLowerCase() === normalizedUserId.toLowerCase());
   const name = member?.name.trim();
-  return name || null;
+  return name && name !== "Group member" && !name.startsWith("Invited ") ? name : null;
+}
+
+/** Returns unique affected-member filter options only for named authorized roster records. */
+export function getGroupChatAuditMemberOptions(members: readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[]): readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[] {
+  const seen = new Set<string>();
+  return members.filter((member) => {
+    const userId = member.user_id?.trim() ?? "";
+    const normalizedUserId = userId.toLowerCase();
+    if (!isValidGroupChatUuid(userId) || seen.has(normalizedUserId) || !resolveGroupChatAuditMemberName(userId, [member])) return false;
+    seen.add(normalizedUserId);
+    return true;
+  });
 }
 
 export interface GroupChatAuditKnownDetail {
@@ -1570,7 +1650,7 @@ export function normalizeGroupChatOriginalMessage(value: unknown, expectedMessag
 
 function readNullableComplianceText(value: Record<string, unknown>, key: string): string | null {
   if (value[key] === null || value[key] === undefined) return null;
-  return typeof value[key] === "string" && value[key].trim() ? value[key].trim() : null;
+  return typeof value[key] === "string" ? value[key].trim() : null;
 }
 
 /** Normalizes one strict Compliance report while preserving documented nullable fields. */

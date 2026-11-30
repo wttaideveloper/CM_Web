@@ -52,6 +52,48 @@ test("normalizes generated availability while preserving configured weekly sched
   assert.deepEqual(normalized.availability, [{ day: "Monday", date: "2026-06-22", slots: ["09:00-10:00"] }]);
 });
 
+test("preserves nullable advanced availability fields and blocked-period data", () => {
+  const blockedPeriods = [{
+    start_date: "2026-11-29",
+    end_date: "2026-11-29",
+    start_time: "09:00",
+    end_time: "17:00",
+    reason: null,
+    backend_reference: "preserve-me",
+  }];
+  const normalized = normalizeServiceDetailResponse({
+    service_name: "Wellness consultation",
+    min_notice_minutes: null,
+    max_advance_days: 30,
+    blocked_periods: blockedPeriods,
+  });
+
+  assert.equal(normalized.min_notice_minutes, null);
+  assert.equal(normalized.max_advance_days, 30);
+  assert.deepEqual(normalized.blocked_periods, blockedPeriods);
+});
+
+test("preserves a valid persisted Service banner path during detail normalization", () => {
+  const normalized = normalizeServiceDetailResponse({
+    service_name: "Yoga class",
+    banner_image: "/api/v1/uploads/services/79920555b3ee4756a4bd55258cf214e3.jpg",
+  });
+
+  assert.equal(
+    normalized.banner_image,
+    "/api/v1/uploads/services/79920555b3ee4756a4bd55258cf214e3.jpg",
+  );
+});
+
+test("removes unsafe detail banner paths instead of inventing a media URL", () => {
+  const normalized = normalizeServiceDetailResponse({
+    service_name: "Yoga class",
+    banner_image: "/api/v1/uploads/services/../private.jpg",
+  });
+
+  assert.equal(normalized.banner_image, null);
+});
+
 test("formats date-only availability without a timezone shift", () => {
   assert.equal(formatServiceAvailabilityDate("2026-06-22", "en-US"), "Jun 22, 2026");
   assert.equal(formatServiceAvailabilityDate("2026-02-30", "en-US"), null);

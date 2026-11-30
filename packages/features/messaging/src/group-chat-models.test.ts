@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyPreviewMemberAction, buildChangeGroupMemberRolePayload, buildCreateGroupPayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatComplianceReportUpdatePayload, buildGroupChatComplianceReportsQuery, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildHideGroupChatMessagePayload, buildGroupMemberRemovalQuery, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildGroupChatRemovalNotice, canAccessGroupChatComplianceReports, canCreateEventGroup, canCloseGroupChat, canEditGroupChat, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReopenGroupChat, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, canUpdateGroupChatSettings, canViewGroupChatReadStatus, formatGroupChatAttachmentSummary, formatGroupChatSharedFileSize, getGroupChatConsentRecordKey, getGroupChatConsentStatusLabel, getGroupChatEmergencyNoticeDisplay, getGroupChatMessageDisplayText, getGroupChatMemberDisplayName, getGroupChatMemberOwnershipAction, getGroupChatMemberPostingAction, getGroupChatMemberRemovalAction, getGroupChatMemberRoleActions, getGroupChatPersonalPreferenceIndicators, getGroupChatPostingRestrictionMessage, getGroupChatReadStatusMemberNames, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReopenReasonError, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, getGroupChatSafeMessagePreview, getGroupChatSearchViewState, getMemberManagementActions, isConfirmedGroupChatRemovalStatus, isGroupChatReactionSelected, isSupportedGroupAvatarFile, isValidGroupChatUuid, mergeGroupChatMessagePages, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatComplianceReport, normalizeGroupChatComplianceReportList, normalizeGroupChatConsentList, normalizeGroupChatConsentNotice, normalizeGroupChatConsentRecord, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageMutationResponse, normalizeGroupChatMessageReadStatus, normalizeGroupChatPermissions, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPreferences, normalizeGroupChatReactionCounts, normalizeGroupChatReactionSettings, normalizeGroupChatReplyReference, normalizeGroupChatSharedFilesResponse, normalizeGroupLearner, normalizeGroupProvider, orderGroupChatSummariesByPersonalPin, parseGroupChatAttachmentFileName, parseGroupChatMessageTimestamp, PREVIEW_GROUP_MEMBERS, resolveGroupAvatarDisplayUrl, resolveGroupChatAttachmentMetadata, resolveGroupChatAvatarUrl, shouldFetchGroupChatMessageReadStatus, splitGroupChatMembers } from "./group-chat-models.ts";
+import { applyPreviewMemberAction, buildChangeGroupMemberRolePayload, buildCreateGroupPayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatComplianceReportUpdatePayload, buildGroupChatComplianceReportsQuery, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatReactionMutationPlan, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildHideGroupChatMessagePayload, buildGroupMemberRemovalQuery, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildGroupChatRemovalNotice, canAccessGroupChatComplianceReports, canCreateEventGroup, canCloseGroupChat, canEditGroupChat, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReopenGroupChat, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, canUpdateGroupChatSettings, canViewGroupChatReadStatus, formatGroupChatAttachmentSummary, formatGroupChatSharedFileSize, getGroupChatConsentRecordKey, getGroupChatConsentStatusLabel, getGroupChatEmergencyNoticeDisplay, getGroupChatMessageDisplayText, getGroupChatMemberDisplayName, getGroupChatMemberOwnershipAction, getGroupChatMemberPostingAction, getGroupChatMemberRemovalAction, getGroupChatMemberRoleActions, getGroupChatPersonalPreferenceIndicators, getGroupChatPostingRestrictionMessage, getGroupChatReadStatusMemberNames, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReopenReasonError, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, getGroupChatSafeMessagePreview, getGroupChatSearchViewState, getMemberManagementActions, isConfirmedGroupChatRemovalStatus, isGroupChatReactionSelected, isSupportedGroupAvatarFile, isValidGroupChatUuid, mergeGroupChatMessagePages, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatComplianceReport, normalizeGroupChatComplianceReportList, normalizeGroupChatConsentList, normalizeGroupChatConsentNotice, normalizeGroupChatConsentRecord, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageMutationResponse, normalizeGroupChatMessageReadStatus, normalizeGroupChatPermissions, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPreferences, normalizeGroupChatReactionCounts, normalizeGroupChatReactionSettings, normalizeGroupChatReplyReference, normalizeGroupChatSharedFilesResponse, normalizeGroupLearner, normalizeGroupProvider, orderGroupChatSummariesByPersonalPin, parseGroupChatAttachmentFileName, parseGroupChatMessageTimestamp, PREVIEW_GROUP_MEMBERS, resolveGroupAvatarDisplayUrl, resolveGroupChatAttachmentMetadata, resolveGroupChatAvatarUrl, shouldFetchGroupChatMessageReadStatus, shouldFetchGroupChatMessageReadStatusOnDemand, splitGroupChatMembers } from "./group-chat-models.ts";
 import type { AuthRoles } from "@ihp/auth";
 import { getGroupChatPostingRestrictionState } from "./group-chat-models.ts";
 import type { GroupChatMember, GroupChatMessage } from "./group-chat/group-chat.types";
@@ -118,13 +118,15 @@ test("missing and false backend permissions deny controls", () => {
 });
 
 test("normalizes the confirmed backend permission names", () => {
-  const permissions = normalizeGroupChatPermissions({ can_post: true, can_edit_group: true, can_change_settings: false, can_invite: true, can_reopen: true });
+  const permissions = normalizeGroupChatPermissions({ can_post: true, can_edit_group: true, can_change_settings: false, can_invite: true, can_reopen: true, can_withdraw_consent: true });
   assert.equal(permissions.can_post, true);
   assert.equal(permissions.can_edit_group, true);
   assert.equal(permissions.can_change_settings, false);
   assert.equal(permissions.can_invite, true);
   assert.equal(permissions.can_reopen, true);
+  assert.equal(permissions.can_withdraw_consent, true);
   assert.equal(permissions.can_close, null);
+  assert.equal(normalizeGroupChatPermissions({}).can_withdraw_consent, null);
 });
 
 test("closed groups are read-only and reopen requires explicit permission", () => {
@@ -433,6 +435,13 @@ test("uses read-summary ticks for full, partial and zero-recipient states withou
   assert.equal(shouldFetchGroupChatMessageReadStatus({ available: false, read_count: null, recipient_count: null, all_read: null, reason: "system_message" }), false);
 });
 
+test("opens detailed read status on demand even when history already has an aggregate summary", () => {
+  assert.equal(shouldFetchGroupChatMessageReadStatusOnDemand("message-1", true), true);
+  assert.equal(shouldFetchGroupChatMessageReadStatusOnDemand("message-1", false), false);
+  assert.equal(shouldFetchGroupChatMessageReadStatusOnDemand(" ", true), false);
+  assert.equal(shouldFetchGroupChatMessageReadStatusOnDemand(null, true), false);
+});
+
 test("preserves attachment metadata in Group Chat history", () => {
   const message = normalizeGroupChatMessage({
     id: "image-message",
@@ -658,8 +667,16 @@ test("normalizes cursor history and preserves safe hidden-message placeholders",
   const history = normalizeGroupChatMessageHistory({ items: [visible, removed], has_more: true, next_cursor: "older-cursor", unread_count: 1, first_unread_message_id: "removed", pinned_count: 0 });
   assert.equal(history?.has_more, true);
   assert.equal(history?.next_cursor, "older-cursor");
-  assert.equal(getGroupChatMessageDisplayText(removed!), "Message removed by an administrator");
+  assert.equal(getGroupChatMessageDisplayText(removed!), "This message was removed by group management.");
   assert.notEqual(getGroupChatMessageDisplayText(removed!), "secret content");
+});
+
+test("keeps author retractions distinct from moderation removals", () => {
+  const retracted = normalizeGroupChatMessage({ id: "retracted", conversation_id: "group-1", sender_id: "user-1", sender_name: "User", sender_kind: "provider", message_type: "text", content: "secret content", attachment_id: null, status: "retracted", placeholder: "Message retracted", reply_to: null, mentions: [], mentions_all: false, is_edited: false, edited_at: null, pinned: false, reactions: {}, my_reactions: [], read_by: null, created_at: "2026-10-19T09:01:00Z" });
+  const retractedWithoutPlaceholder = { ...retracted, placeholder: null };
+  assert.equal(getGroupChatMessageDisplayText(retracted!), "Message retracted");
+  assert.equal(getGroupChatMessageDisplayText(retractedWithoutPlaceholder!), "This message was retracted by the author.");
+  assert.notEqual(getGroupChatMessageDisplayText(retracted!), "This message was removed by group management.");
 });
 
 test("builds text-message payloads and restores chronological order without duplicates", () => {
@@ -773,6 +790,19 @@ test("builds the exact reaction mutation body and encoded removal query", () => 
   const query = buildGroupChatReactionQuery("❤️");
   assert.equal(query?.get("emoji"), "❤️");
   assert.match(query?.toString() ?? "", /^emoji=/);
+});
+
+test("serializes reaction replacement without removing another user's reaction", () => {
+  assert.deepEqual(buildGroupChatReactionMutationPlan("❤️", ["👍"]), [
+    { kind: "remove", emoji: "👍" },
+    { kind: "add", emoji: "❤️" },
+  ]);
+  assert.deepEqual(buildGroupChatReactionMutationPlan("❤️", ["👍", "❤️", "👍"]), [
+    { kind: "remove", emoji: "👍" },
+    { kind: "remove", emoji: "❤️" },
+  ]);
+  assert.deepEqual(buildGroupChatReactionMutationPlan("❤️", []), [{ kind: "add", emoji: "❤️" }]);
+  assert.deepEqual(buildGroupChatReactionMutationPlan("", ["👍"]), []);
 });
 
 test("normalizes reaction counts and enforces visible non-system reaction controls", () => {
@@ -906,6 +936,7 @@ test("normalizes read status and resolves only authorized member names", () => {
     seen_by: ["provider-1", "unknown-user"],
   });
   assert.deepEqual(getGroupChatReadStatusMemberNames(status!, [{ user_id: "provider-1", name: "Provider One" }]), ["Provider One", "Group member"]);
+  assert.deepEqual(getGroupChatReadStatusMemberNames(status!, []), ["Group member", "Group member"]);
   assert.deepEqual(normalizeGroupChatMessageReadStatus({ message_id: "message-1", seen_by_count: 0, recipient_count: 0, label: "Not seen", seen_by: [] })?.seen_by, []);
   assert.equal(normalizeGroupChatMessageReadStatus({ items: [] }), null);
 });

@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { formatGroupChatManagementTimestamp } from "./group-chat-timestamps.ts";
 
 export type GroupChatDataExportRecord = Record<string, unknown>;
 
@@ -32,6 +33,10 @@ export interface GroupChatDataExportPdfOptions {
   fontUrl?: string;
   fallbackFontBytes?: Uint8Array;
   fallbackFontUrl?: string;
+}
+
+export interface GroupChatDataExportDocumentOptions {
+  timeZone?: string;
 }
 
 const PAGE_WIDTH = 595.28;
@@ -82,23 +87,22 @@ function looksLikeDateKey(key: string): boolean {
 }
 
 /** Formats valid backend timestamps consistently while retaining invalid raw values. */
-export function formatGroupChatExportDate(value: unknown): string {
+export function formatGroupChatExportDate(value: unknown, timeZone?: string): string {
   if (typeof value !== "string" || !value.trim()) return jsonValue(value);
-  const timestamp = Date.parse(value);
-  if (Number.isNaN(timestamp)) return value;
-  return `${new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(timestamp))} UTC`;
+  const formatted = formatGroupChatManagementTimestamp(value, { timeZone, locale: "en" });
+  return formatted === "Date unavailable" ? value : formatted;
 }
 
-function fieldValue(key: string, value: unknown): string {
-  return looksLikeDateKey(key) ? formatGroupChatExportDate(value) : jsonValue(value);
+function fieldValue(key: string, value: unknown, timeZone?: string): string {
+  return looksLikeDateKey(key) ? formatGroupChatExportDate(value, timeZone) : jsonValue(value);
 }
 
-function recordFields(record: GroupChatDataExportRecord): GroupChatDataExportField[] {
-  return Object.entries(record).filter(([, value]) => value !== undefined).map(([key, value]) => ({ label: humanizeKey(key), value: fieldValue(key, value) }));
+function recordFields(record: GroupChatDataExportRecord, timeZone?: string): GroupChatDataExportField[] {
+  return Object.entries(record).filter(([, value]) => value !== undefined).map(([key, value]) => ({ label: humanizeKey(key), value: fieldValue(key, value, timeZone) }));
 }
 
-function recordSections(records: readonly GroupChatDataExportRecord[], label: string): GroupChatDataExportSection[] {
-  return records.map((record, index) => ({ title: `${label} ${index + 1}`, fields: recordFields(record) }));
+function recordSections(records: readonly GroupChatDataExportRecord[], label: string, timeZone?: string): GroupChatDataExportSection[] {
+  return records.map((record, index) => ({ title: `${label} ${index + 1}`, fields: recordFields(record, timeZone) }));
 }
 
 function messageTimestamp(record: GroupChatDataExportRecord): number {
@@ -113,12 +117,12 @@ function messageTimestamp(record: GroupChatDataExportRecord): number {
 }
 
 /** Builds a deterministic, human-readable projection without inventing absent names or fields. */
-export function buildGroupChatDataExportDocumentModel(exportData: GroupChatDataExport): GroupChatDataExportDocumentModel {
+export function buildGroupChatDataExportDocumentModel(exportData: GroupChatDataExport, options: GroupChatDataExportDocumentOptions = {}): GroupChatDataExportDocumentModel {
   const messages = [...exportData.messages].sort((left, right) => messageTimestamp(left) - messageTimestamp(right));
   return {
-    membershipSections: recordSections(exportData.memberships, "Membership record"),
-    consentSections: recordSections(exportData.consents, "Consent record"),
-    messageSections: recordSections(messages, "Message"),
+    membershipSections: recordSections(exportData.memberships, "Membership record", options.timeZone),
+    consentSections: recordSections(exportData.consents, "Consent record", options.timeZone),
+    messageSections: recordSections(messages, "Message", options.timeZone),
   };
 }
 

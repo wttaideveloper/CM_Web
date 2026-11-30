@@ -28,6 +28,7 @@ export default function EnterpriseMyBlogsScreen() {
     selectedCategory,
     setSelectedCategory,
     detailsBasePath,
+    canManageArticles,
     openCreate,
     openEdit,
     unpublish,
@@ -60,16 +61,16 @@ export default function EnterpriseMyBlogsScreen() {
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#7f9d94]">Content management</p>
             <h1 className="mt-1 text-3xl font-bold">My Posts</h1>
-            <p className="mt-2 text-sm text-[#52736a]">Create Blog and News posts, save drafts, and submit them for Super Admin review.</p>
+            <p className="mt-2 text-sm text-[#52736a]">{canManageArticles ? "Create Blog and News posts, save drafts, and submit them for Super Admin review." : "Review your authorized Blog and News posts in read-only mode."}</p>
           </div>
-          <button
+          {canManageArticles ? <button
             type="button"
             disabled={isLoadingEnterprise || !enterpriseId}
             onClick={() => openCreate()}
             className="rounded-xl bg-[#1f6a58] px-5 py-3 text-sm font-semibold text-white shadow-xs hover:bg-[#175245] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
           >
             Create post
-          </button>
+          </button> : null}
         </header>
         {enterpriseErrorMessage && (
           <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{enterpriseErrorMessage}</p>
@@ -106,6 +107,7 @@ export default function EnterpriseMyBlogsScreen() {
             onUnpublish={unpublish}
             onRemoveDraft={removeDraft}
             onOpenCreate={() => openCreate()}
+            canManageArticles={canManageArticles}
           />
         </section>
       </div>

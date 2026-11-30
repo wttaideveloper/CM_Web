@@ -79,6 +79,27 @@ test("builds a Groups deep link from conversation and message identifiers", () =
   }, "/admin/messages"), "/admin/messages?tab=groups&groupId=group-1&messageId=message-1");
 });
 
+test("builds an Invitations deep link from an explicit Group invitation notification", () => {
+  assert.equal(getGroupChatNotificationTarget({
+    notification_type: "automatic",
+    category: "group_invitation",
+    metadata: { group_id: "group-1", invitation_id: "invitation-1" },
+  }, "/admin/messages"), "/admin/messages?tab=groups&mode=invitations&groupId=group-1&invitationId=invitation-1");
+});
+
+test("preserves unrelated query and hash state in an invitation deep link", () => {
+  assert.equal(getGroupChatNotificationTarget({
+    category: "group_invitation",
+    metadata: { group_id: "group-1", invitation_id: "invitation-1" },
+  }, "/admin/messages?directMessageId=message-1#notifications"), "/admin/messages?directMessageId=message-1&tab=groups&mode=invitations&groupId=group-1&invitationId=invitation-1#notifications");
+});
+
+test("opens Invitations without selecting when Group invitation metadata is incomplete or ambiguous", () => {
+  assert.equal(getGroupChatNotificationTarget({ notification_type: "group_invitation", metadata: { group_id: "group-1" } }, "/admin/messages"), "/admin/messages?tab=groups&mode=invitations&groupId=group-1");
+  assert.equal(getGroupChatNotificationTarget({ notification_type: "group_invitation", metadata: {} }, "/admin/messages"), "/admin/messages?tab=groups&mode=invitations");
+  assert.equal(getGroupChatNotificationTarget({ notification_type: "group_message", metadata: { group_id: "group-1", invitation_id: "invitation-1" } }, "/admin/messages"), null);
+});
+
 test("does not build a Group deep link from a display name or an unrelated notification", () => {
   assert.equal(getGroupChatNotificationTarget({ category: "group_message", title: "Training cohort" }, "/admin/messages"), null);
   assert.equal(getGroupChatNotificationTarget({ category: "event_approved", metadata: { conversation_id: "group-1" } }, "/admin/messages"), null);

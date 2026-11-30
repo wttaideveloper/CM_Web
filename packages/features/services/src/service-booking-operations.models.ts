@@ -42,11 +42,13 @@ export type ServiceBookingCancellationRules = {
 export type ServiceBookingSettings = {
   service_id: string;
   booking_enabled: boolean;
-  requires_approval: boolean;
+  /** Legacy response field retained when older Service records still expose it. */
+  requires_approval?: boolean;
   time_zone: string;
   delivery_modes: ServiceBookingDeliveryMode[];
   cancellation_rules: ServiceBookingCancellationRules;
   cancellation_policy: string | null;
+  cancellation_policy_summary: string | null;
   venue_instructions: string | null;
   meeting_url: string | null;
   meeting_provider: string | null;
@@ -75,6 +77,11 @@ export type ServiceBookingParticipantsValidation = {
   value: number | null;
   error: "required" | "integer" | "positive" | "capacity" | "unavailable" | null;
 };
+
+/** Keeps Enterprise manual booking limited to free Services until payment operations are approved. */
+export function isEnterpriseManualBookingAllowed(servicePrice: number | null): boolean {
+  return servicePrice === 0;
+}
 
 /** Validates participants against the selected slot's backend-reported remaining seats. */
 export function validateServiceBookingParticipants(
@@ -240,8 +247,12 @@ export function normalizeServiceBookingSlotsResponse(value: unknown): ServiceBoo
 
 /** Validates the staff-only BookingSettings response. */
 export function normalizeServiceBookingSettingsResponse(value: unknown): ServiceBookingSettings {
-  if (!isRecord(value) || !isString(value.service_id) || typeof value.booking_enabled !== "boolean" || typeof value.requires_approval !== "boolean" || !isString(value.time_zone) || !Array.isArray(value.delivery_modes) || !value.delivery_modes.every(isDeliveryMode) || !isRecord(value.cancellation_rules) || !isInteger(value.duration_minutes)) {
+  if (!isRecord(value) || !isString(value.service_id) || typeof value.booking_enabled !== "boolean" || !isString(value.time_zone) || !Array.isArray(value.delivery_modes) || !value.delivery_modes.every(isDeliveryMode) || !isRecord(value.cancellation_rules) || !isInteger(value.duration_minutes)) {
     throw new Error("The Service Booking settings response is malformed.");
+  }
+
+  if (value.requires_approval !== undefined && typeof value.requires_approval !== "boolean") {
+    throw new Error("The Service Booking approval compatibility field is malformed.");
   }
 
   const rules = value.cancellation_rules;
@@ -251,7 +262,7 @@ export function normalizeServiceBookingSettingsResponse(value: unknown): Service
   return {
     service_id: value.service_id,
     booking_enabled: value.booking_enabled,
-    requires_approval: value.requires_approval,
+    ...(value.requires_approval !== undefined ? { requires_approval: value.requires_approval } : {}),
     time_zone: value.time_zone,
     delivery_modes: value.delivery_modes,
     cancellation_rules: {
@@ -261,6 +272,7 @@ export function normalizeServiceBookingSettingsResponse(value: unknown): Service
       allow_request_after_window: allowRequest ?? null,
     },
     cancellation_policy: readNullableString(value, "cancellation_policy"),
+    cancellation_policy_summary: readNullableString(value, "cancellation_policy_summary"),
     venue_instructions: readNullableString(value, "venue_instructions"),
     meeting_url: readNullableString(value, "meeting_url"),
     meeting_provider: readNullableString(value, "meeting_provider"),

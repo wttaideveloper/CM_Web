@@ -4,18 +4,14 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@ihp/auth";
 import { useQuery } from "@tanstack/react-query";
 import { GroupChatApiError, getGroupChat, listGroupChatAudit, listGroupChatComplianceGroups, listGroupChatMembers } from "./group-chat/group-chat.service";
-import { canShowGroupChatOriginalMessageReview, canAccessGroupChatComplianceReports, canViewGroupChatAudit, changeGroupChatAuditPageSize, clearGroupChatAuditFilters, getGroupChatAuditActionLabel, getGroupChatAuditKnownDetails, getGroupChatAuditTotalPages, GROUP_CHAT_AUDIT_ACTION_OPTIONS, hasNonDefaultGroupChatAuditFilters, isValidGroupChatUuid, resolveGroupChatAuditMemberName } from "./group-chat-models";
+import { canShowGroupChatOriginalMessageReview, canAccessGroupChatComplianceReports, canViewGroupChatAudit, changeGroupChatAuditPageSize, clearGroupChatAuditFilters, getGroupChatAuditActionLabel, getGroupChatAuditKnownDetails, getGroupChatAuditMemberOptions, getGroupChatAuditTotalPages, GROUP_CHAT_AUDIT_ACTION_OPTIONS, hasNonDefaultGroupChatAuditFilters, isValidGroupChatUuid, resolveGroupChatAuditMemberName } from "./group-chat-models";
 import type { GroupChatAuditEntry, GroupChatMember } from "./group-chat/group-chat.types";
+import { formatGroupChatManagementTimestamp } from "./group-chat-timestamps";
 
 const DEFAULT_PAGE_SIZE = 25;
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50, 100, 200] as const;
 
 type Props = { initialGroupId?: string; initialAction?: string; ownerEntry?: boolean; onBack?: () => void; onOpenSecureReview?: (groupId: string, messageId: string) => void };
-
-function formatAuditDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Date unavailable" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
-}
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof GroupChatApiError && error.status === 403) return "You do not have permission to view this Group Audit Trail.";
@@ -53,7 +49,7 @@ function AuditEvent({ entry, members, currentUserId, currentUserName, onOpenSecu
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h3 className="text-sm font-bold text-[#16332b]">{getGroupChatAuditActionLabel(entry.action)}</h3>
-        <p className="mt-1 text-xs text-[#52736a]">{formatAuditDate(entry.created_at)}</p>
+        <p className="mt-1 text-xs text-[#52736a]">{formatGroupChatManagementTimestamp(entry.created_at)}</p>
       </div>
       {entry.actor_role ? <span className="rounded-full bg-[#f4faf7] px-2.5 py-1 text-xs font-semibold text-[#52736a]">{entry.actor_role}</span> : null}
     </div>
@@ -119,7 +115,7 @@ export default function EnterpriseGroupAuditTrailScreen({ initialGroupId, initia
     staleTime: 15000,
   });
   const auditMembers = memberRosterQuery.data ?? [];
-  const affectedMemberOptions = auditMembers.filter((member) => member.membership_status.trim().toLowerCase() === "active" && isValidGroupChatUuid(member.user_id ?? ""));
+  const affectedMemberOptions = getGroupChatAuditMemberOptions(auditMembers);
   const currentUserName = user?.fullName?.trim() ?? "";
   const selectedGroup = groupsQuery.data?.items.find((group) => group.id === selectedGroupId) ?? null;
   const totalPages = getGroupChatAuditTotalPages(auditQuery.data?.total ?? 0, pageSize);

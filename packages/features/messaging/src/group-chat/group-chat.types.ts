@@ -86,6 +86,7 @@ export interface GroupChatPermissions {
   can_transfer_ownership: boolean | null;
   can_reassign_owner: boolean | null;
   can_leave: boolean | null;
+  can_withdraw_consent: boolean | null;
   can_view_audit: boolean | null;
   can_set_legal_hold: boolean | null;
   can_report: boolean | null;
@@ -102,11 +103,14 @@ export interface GroupChatSummary {
   context_id: string | null;
   context_name: string | null;
   status: string | null;
+  created_at: string | null;
   member_count: number | null;
   max_members: number | null;
   pending_invitation_count: number | null;
   unread_count: number;
   last_message: string | null;
+  /** Normalized server-provided preview, when the Group list response includes one. */
+  last_message_preview?: string | null;
   last_message_at: string | null;
   owner_name: string | null;
   owner_user_id: string | null;

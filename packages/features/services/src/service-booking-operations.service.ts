@@ -38,8 +38,8 @@ export function buildServiceBookingSlotsUrl(serviceId: string, request: ServiceB
   return `${serviceBookingApiBase}/services/${encodeURIComponent(requireId(serviceId, "A service ID"))}/available-slots?${query.toString()}`;
 }
 
-export function buildServiceBookingSettingsUrl(serviceId: string): string {
-  return `${serviceBookingApiBase}/services/${encodeURIComponent(requireId(serviceId, "A service ID"))}/booking-settings`;
+export function buildServiceBookingSettingsUrl(serviceId: string, apiBase = serviceBookingApiBase): string {
+  return `${apiBase}/services/${encodeURIComponent(requireId(serviceId, "A service ID"))}/booking-settings`;
 }
 
 async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
@@ -61,8 +61,8 @@ export async function getServiceBookingSlots(
   return normalizeServiceBookingSlotsResponse(await getJson(buildServiceBookingSlotsUrl(serviceId, request), signal));
 }
 
-export async function getServiceBookingSettings(serviceId: string, signal?: AbortSignal): Promise<ServiceBookingSettings> {
-  return normalizeServiceBookingSettingsResponse(await getJson(buildServiceBookingSettingsUrl(serviceId), signal));
+export async function getServiceBookingSettings(serviceId: string, signal?: AbortSignal, apiBase = serviceBookingApiBase): Promise<ServiceBookingSettings> {
+  return normalizeServiceBookingSettingsResponse(await getJson(buildServiceBookingSettingsUrl(serviceId, apiBase), signal));
 }
 
 /** Creates one Enterprise Admin booking. The caller must supply a fresh idempotency key. */

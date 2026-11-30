@@ -5,7 +5,7 @@ import test from "node:test";
 import { inflateSync } from "node:zlib";
 import { PDFDocument } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { buildGroupChatDataExportDocumentModel, generateGroupChatDataExportPdf, parseGroupChatDataExport, wrapGroupChatExportText } from "./group-chat-data-export.ts";
+import { buildGroupChatDataExportDocumentModel, formatGroupChatExportDate, generateGroupChatDataExportPdf, parseGroupChatDataExport, wrapGroupChatExportText } from "./group-chat-data-export.ts";
 
 const validExport = {
   format: "group-chat-data-export",
@@ -44,14 +44,21 @@ test("accepts absent or empty consents without inventing records", () => {
 });
 
 test("renders membership, consent, edited-message and attachment fields", () => {
-  const model = buildGroupChatDataExportDocumentModel(parseGroupChatDataExport(validExport)!);
+  const model = buildGroupChatDataExportDocumentModel(parseGroupChatDataExport(validExport)!, { timeZone: "UTC" });
   assert.equal(model.membershipSections[0].fields.find((field) => field.label === "Group name")?.value, "Care Team");
   assert.equal(model.consentSections[0].fields.find((field) => field.label === "Guardian name")?.value, "Guardian");
   assert.equal(model.messageSections[0].fields.find((field) => field.label === "Id")?.value, "message-1");
   assert.equal(model.messageSections[0].fields.find((field) => field.label === "Attachments")?.value.includes("attachment-2"), false);
-  assert.equal(model.messageSections[1].fields.find((field) => field.label === "Edited at")?.value, "Oct 22, 2026, 10:30 AM UTC");
+  assert.equal(model.messageSections[1].fields.find((field) => field.label === "Edited at")?.value, "Oct 22, 2026, 10:30 AM");
   assert.equal(model.messageSections[1].fields.find((field) => field.label === "Attachments")?.value.includes("care.pdf"), true);
   assert.equal(model.messageSections[0].fields.find((field) => field.label === "Sender name")?.value, "null");
+});
+
+test("formats data-export timestamps in the viewer timezone without a misleading UTC suffix", () => {
+  const value = "2026-11-12T13:35:00Z";
+  assert.equal(formatGroupChatExportDate(value, "Asia/Kolkata"), new Intl.DateTimeFormat("en", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)));
+  assert.equal(formatGroupChatExportDate(value, "America/New_York"), new Intl.DateTimeFormat("en", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)));
+  assert.equal(formatGroupChatExportDate("not-a-date", "UTC"), "not-a-date");
 });
 
 test("wraps long message text without clipping into one line", () => {

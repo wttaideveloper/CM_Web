@@ -4,12 +4,14 @@ import {
   normalizeServiceBookingCancellationRequestListResponse,
   normalizeServiceBookingHistoryResponse,
   normalizeServiceBookingListResponse,
+  normalizeServiceBookingRescheduleListResponse,
   type ServiceBookingCancellationRequestListResponse,
   type ServiceBookingCancellationDecisionPayload,
   type ServiceBookingCancellationRejectionPayload,
   type ServiceBookingDetail,
   type ServiceBookingHistoryItem,
   type ServiceBookingListResponse,
+  type ServiceBookingReschedule,
   type UpdateServiceBookingStatusPayload,
 } from "./service-booking.models.ts";
 
@@ -20,15 +22,32 @@ export const SERVICE_BOOKING_PAGE_SIZE = 10;
 export type GetEnterpriseServiceBookingsRequest = {
   enterpriseId: string;
   search?: string;
-  statusFilter: ServiceBookingStatusFilter;
+  /** Supports the Enterprise labels and the provider's documented status values. */
+  statusFilter: ServiceBookingStatusFilter | string;
+  serviceId?: string;
+  paymentStatus?: string;
+  dateFrom?: string;
+  dateTo?: string;
   page: number;
   pageSize?: number;
 };
+
+/** Uses the same documented Service Booking filters on the authenticated Provider assignment collection. */
+export type GetProviderAssignedServiceBookingsRequest = Omit<GetEnterpriseServiceBookingsRequest, "enterpriseId">;
 
 export type GetEnterpriseServiceBookingCancellationRequestsRequest = {
   enterpriseId: string;
   page: number;
   pageSize?: number;
+};
+
+export type ServiceBookingRescheduleProposalPayload = {
+  new_starts_at: string;
+  reason: string;
+};
+
+export type ServiceBookingRescheduleDecisionPayload = {
+  reason?: string;
 };
 
 /** Represents a safe, status-aware read failure from the Service Booking API. */
@@ -50,7 +69,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Builds only the documented Enterprise Service Booking list query parameters. */
+function buildServiceBookingListQuery(request: GetProviderAssignedServiceBookingsRequest): string {
+  const query = new URLSearchParams();
+  const search = request.search?.trim();
+  if (search) query.set("q", search);
+
+  if (request.statusFilter === "upcoming") query.set("when", "upcoming");
+  if (request.statusFilter && request.statusFilter !== "all" && request.statusFilter !== "upcoming") {
+    query.set("status", request.statusFilter);
+  }
+  if (request.serviceId?.trim()) query.set("service_id", request.serviceId.trim());
+  if (request.paymentStatus?.trim()) query.set("payment_status", request.paymentStatus.trim());
+  if (request.dateFrom?.trim()) query.set("date_from", request.dateFrom.trim());
+  if (request.dateTo?.trim()) query.set("date_to", request.dateTo.trim());
+
+  query.set("page", String(Math.max(1, Math.floor(request.page))));
+  query.set("page_size", String(Math.max(1, Math.floor(request.pageSize ?? SERVICE_BOOKING_PAGE_SIZE))));
+  return query.toString();
+}
+
+/** Builds the documented Enterprise Service Booking list query parameters. */
 export function buildEnterpriseServiceBookingsUrl(
   request: GetEnterpriseServiceBookingsRequest,
 ): string {
@@ -59,19 +97,14 @@ export function buildEnterpriseServiceBookingsUrl(
     throw new Error("An enterprise ID is required to load Service Bookings.");
   }
 
-  const query = new URLSearchParams();
-  const search = request.search?.trim();
-  if (search) query.set("q", search);
+  return `/api/v1/enterprises/${encodeURIComponent(enterpriseId)}/service-bookings?${buildServiceBookingListQuery(request)}`;
+}
 
-  if (request.statusFilter === "upcoming") query.set("when", "upcoming");
-  if (request.statusFilter === "completed" || request.statusFilter === "cancelled") {
-    query.set("status", request.statusFilter);
-  }
-
-  query.set("page", String(Math.max(1, Math.floor(request.page))));
-  query.set("page_size", String(Math.max(1, Math.floor(request.pageSize ?? SERVICE_BOOKING_PAGE_SIZE))));
-
-  return `/api/v1/enterprises/${encodeURIComponent(enterpriseId)}/service-bookings?${query.toString()}`;
+/** Builds the authenticated Provider-assigned Service Booking collection URL. */
+export function buildProviderAssignedServiceBookingsUrl(
+  request: GetProviderAssignedServiceBookingsRequest,
+): string {
+  return `/api/v1/service-bookings/assigned?${buildServiceBookingListQuery(request)}`;
 }
 
 /** Returns a stable React Query key scoped to the authenticated enterprise and list state. */
@@ -81,6 +114,24 @@ export function enterpriseServiceBookingsQueryKey(request: GetEnterpriseServiceB
     request.enterpriseId,
     request.search?.trim() ?? "",
     request.statusFilter,
+    request.serviceId?.trim() ?? "",
+    request.paymentStatus?.trim() ?? "",
+    request.dateFrom?.trim() ?? "",
+    request.dateTo?.trim() ?? "",
+    request.page,
+    request.pageSize ?? SERVICE_BOOKING_PAGE_SIZE,
+  ] as const;
+}
+
+export function providerAssignedServiceBookingsQueryKey(request: GetProviderAssignedServiceBookingsRequest) {
+  return [
+    "provider-assigned-service-bookings",
+    request.search?.trim() ?? "",
+    request.statusFilter,
+    request.serviceId?.trim() ?? "",
+    request.paymentStatus?.trim() ?? "",
+    request.dateFrom?.trim() ?? "",
+    request.dateTo?.trim() ?? "",
     request.page,
     request.pageSize ?? SERVICE_BOOKING_PAGE_SIZE,
   ] as const;
@@ -103,6 +154,11 @@ export function buildServiceBookingDetailUrl(bookingId: string): string {
 /** Builds the documented read-only booking history path. */
 export function buildServiceBookingHistoryUrl(bookingId: string): string {
   return bookingPath(bookingId, "/history");
+}
+
+/** Builds the booking-specific reschedule history path. */
+export function buildServiceBookingReschedulesUrl(bookingId: string): string {
+  return bookingPath(bookingId, "/reschedules");
 }
 
 /** Builds the Enterprise-scoped cancellation-request collection using backend query names. */
@@ -145,6 +201,21 @@ export function buildServiceBookingCancellationApprovalUrl(bookingId: string): s
 /** Builds the documented cancellation rejection path. */
 export function buildServiceBookingCancellationRejectionUrl(bookingId: string): string {
   return bookingPath(bookingId, "/cancellation/reject");
+}
+
+/** Builds the booking-specific Enterprise Admin proposal path. */
+export function buildServiceBookingRescheduleProposalUrl(bookingId: string): string {
+  return bookingPath(bookingId, "/reschedule-proposals");
+}
+
+/** Builds the reschedule-record decision path for the supplied action. */
+export function buildServiceBookingRescheduleDecisionUrl(
+  rescheduleId: string,
+  action: "accept" | "decline" | "withdraw",
+): string {
+  const normalizedId = rescheduleId.trim();
+  if (!normalizedId) throw new Error("A reschedule ID is required.");
+  return `/api/v1/service-bookings/reschedules/${encodeURIComponent(normalizedId)}/${action}`;
 }
 
 /** Builds the shared collection path used by the Enterprise Admin booking POST. */
@@ -226,6 +297,44 @@ export async function getEnterpriseServiceBookings(
   return normalizeServiceBookingListResponse(await response.json());
 }
 
+/** Loads one backend-paginated Provider-assigned Service Booking page. */
+export async function getProviderAssignedServiceBookings(
+  request: GetProviderAssignedServiceBookingsRequest,
+  signal?: AbortSignal,
+): Promise<ServiceBookingListResponse> {
+  const response = await fetch(buildProviderAssignedServiceBookingsUrl(request), {
+    method: "GET",
+    cache: "no-store",
+    credentials: "include",
+    signal,
+  });
+
+  if (!response.ok) {
+    throw await readServiceBookingApiError(response);
+  }
+
+  return normalizeServiceBookingListResponse(await response.json());
+}
+
+/** Loads every page for one Provider date range without converting partial pagination into a complete schedule. */
+export async function getAllProviderAssignedServiceBookings(
+  request: GetProviderAssignedServiceBookingsRequest,
+  signal?: AbortSignal,
+): Promise<ServiceBookingListResponse> {
+  const firstPage = await getProviderAssignedServiceBookings({ ...request, page: 1 }, signal);
+  const totalPages = Math.max(1, Math.ceil(firstPage.total / firstPage.page_size));
+  const pages = [firstPage];
+
+  for (let page = 2; page <= totalPages; page += 1) {
+    pages.push(await getProviderAssignedServiceBookings({ ...request, page }, signal));
+  }
+
+  return {
+    ...firstPage,
+    items: pages.flatMap((page) => page.items),
+  };
+}
+
 /** Loads one read-only Service Booking detail for the authenticated Enterprise context. */
 export async function getServiceBookingDetail(
   bookingId: string,
@@ -240,6 +349,79 @@ export async function getServiceBookingHistory(
   signal?: AbortSignal,
 ): Promise<ServiceBookingHistoryItem[]> {
   return normalizeServiceBookingHistoryResponse(await getServiceBookingJson(bookingId, "/history", signal));
+}
+
+/** Loads the booking-specific reschedule records in backend order. */
+export async function getServiceBookingReschedules(
+  bookingId: string,
+  signal?: AbortSignal,
+): Promise<ServiceBookingReschedule[]> {
+  return normalizeServiceBookingRescheduleListResponse(await getServiceBookingJson(bookingId, "/reschedules", signal));
+}
+
+/** Creates one Enterprise Admin proposal without interpreting an undocumented response body. */
+export async function createServiceBookingRescheduleProposal(
+  bookingId: string,
+  payload: ServiceBookingRescheduleProposalPayload,
+): Promise<void> {
+  const newStartsAt = payload.new_starts_at.trim();
+  const reason = payload.reason.trim();
+  if (!newStartsAt) throw new Error("A proposed appointment time is required.");
+  if (!reason) throw new Error("A reschedule reason is required.");
+
+  const response = await fetch(buildServiceBookingRescheduleProposalUrl(bookingId), {
+    method: "POST",
+    cache: "no-store",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ new_starts_at: newStartsAt, reason }),
+  });
+
+  if (!response.ok) throw await readServiceBookingApiError(response);
+}
+
+async function postServiceBookingRescheduleDecision(
+  rescheduleId: string,
+  action: "accept" | "decline" | "withdraw",
+  payload: ServiceBookingRescheduleDecisionPayload = {},
+): Promise<void> {
+  const reason = payload.reason?.trim();
+  const request: RequestInit = {
+    method: "POST",
+    cache: "no-store",
+    credentials: "include",
+  };
+  if (reason) {
+    request.headers = { "Content-Type": "application/json" };
+    request.body = JSON.stringify({ reason });
+  }
+
+  const response = await fetch(buildServiceBookingRescheduleDecisionUrl(rescheduleId, action), request);
+  if (!response.ok) throw await readServiceBookingApiError(response);
+}
+
+/** Accepts a pending customer reschedule request. */
+export async function acceptServiceBookingReschedule(
+  rescheduleId: string,
+  payload: ServiceBookingRescheduleDecisionPayload = {},
+): Promise<void> {
+  return postServiceBookingRescheduleDecision(rescheduleId, "accept", payload);
+}
+
+/** Declines a pending customer reschedule request. */
+export async function declineServiceBookingReschedule(
+  rescheduleId: string,
+  payload: ServiceBookingRescheduleDecisionPayload = {},
+): Promise<void> {
+  return postServiceBookingRescheduleDecision(rescheduleId, "decline", payload);
+}
+
+/** Withdraws a pending Enterprise Admin proposal. */
+export async function withdrawServiceBookingReschedule(
+  rescheduleId: string,
+  payload: ServiceBookingRescheduleDecisionPayload = {},
+): Promise<void> {
+  return postServiceBookingRescheduleDecision(rescheduleId, "withdraw", payload);
 }
 
 /** Loads one backend-paginated Enterprise cancellation-request page. */
@@ -327,15 +509,47 @@ export function serviceBookingCancellationDecisionErrorMessage(error: unknown): 
   return error.message || "The cancellation decision could not be submitted. Try again.";
 }
 
+/** Maps documented rescheduling conflicts to actionable Enterprise Admin copy. */
+export function serviceBookingRescheduleErrorMessage(error: unknown): string {
+  if (!(error instanceof ServiceBookingApiError)) return "The reschedule action could not be completed. Try again.";
+  if (error.source === "next" || error.code === "NEXT_ROUTE_NOT_FOUND") return "The Service Booking proxy route was not found.";
+  if (error.status === 401) return "Your session is no longer authorized to manage this reschedule.";
+  if (error.status === 403 || error.code === "NOT_ALLOWED" || error.code === "SUPER_ADMIN_READ_ONLY") return "You are not authorized to manage this reschedule.";
+  if (error.status === 404) return "This booking or reschedule is no longer available.";
+  switch (error.code) {
+    case "RESCHEDULE_NOT_ALLOWED": return "Rescheduling is not allowed for this booking.";
+    case "RESCHEDULE_TOO_LATE": return "The reschedule request is too close to the original appointment.";
+    case "RESCHEDULE_LIMIT_REACHED": return "The reschedule limit for this booking has been reached.";
+    case "RESCHEDULE_ALREADY_OPEN": return "This booking already has an active reschedule.";
+    case "RESCHEDULE_EXPIRED": return "This reschedule has expired.";
+    case "RESCHEDULE_NOT_PENDING": return "This reschedule is no longer pending.";
+    case "SLOT_FULL": return "The selected slot is full. Choose another slot.";
+    case "SLOT_BLOCKED": return "The selected slot is blocked. Choose another slot.";
+    case "SLOT_NOT_BOOKABLE": return "The selected slot is not bookable.";
+    case "SLOT_NOT_OFFERED": return "The selected slot is no longer offered.";
+    case "PROVIDER_UNAVAILABLE": return "The provider is unavailable for the selected slot.";
+    case "SAME_TIME": return "Choose a different appointment time.";
+    case "INVALID_STARTS_AT": return "The proposed appointment time is invalid.";
+    case "REASON_REQUIRED": return "A reschedule reason is required.";
+  }
+  if (error.status === 409) return error.message || "The reschedule conflict must be resolved before trying again.";
+  if (error.status === 400 || error.status === 422) {
+    return error.message || "The reschedule details failed backend validation.";
+  }
+  return error.message || "The reschedule action could not be completed. Try again.";
+}
+
 export function serviceBookingStatusErrorMessage(error: unknown): string {
   if (!(error instanceof ServiceBookingApiError)) return "The booking status could not be updated. Try again.";
   if (error.source === "next" || error.code === "NEXT_ROUTE_NOT_FOUND") {
-    return "The Enterprise Admin booking status proxy route was not found.";
+    return "The booking status proxy route was not found.";
   }
   if (error.status === 400 || error.status === 422) return error.message || "The status change failed backend validation.";
   if (error.status === 401) return "Your session is no longer authorized to update this booking.";
   if (error.status === 403) return "You are not authorized to update this booking.";
   if (error.status === 404) return "This booking is no longer available.";
+  if (error.status === 409 && error.code === "INVALID_TRANSITION") return error.message || "This booking transition is no longer permitted. Reload and try again.";
+  if (error.status === 409 && error.code === "PAYMENT_REQUIRED") return error.message || "This booking cannot be approved until payment requirements are satisfied.";
   if (error.status === 409) return error.message || "The booking status changed elsewhere. Reload and try again.";
   return error.message || "The booking status could not be updated. Try again.";
 }
