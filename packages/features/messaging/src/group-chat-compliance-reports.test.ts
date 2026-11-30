@@ -82,8 +82,12 @@ describe("Group Chat Compliance report responses", () => {
     const result = await listGroupChatComplianceReports({ groupId: GROUP_ID, page: 2, pageSize: 1 });
 
     expect(result.total).toBe(11);
-    expect(result.items).toHaveLength(1);
+    expect(result.items).toEqual([openReportWithoutMessage]);
     expect(groupChatRequestResponse).toHaveBeenCalledWith(`/groups/reports?page=2&page_size=1&group_id=${GROUP_ID}`, expect.objectContaining({ method: "GET" }));
+  });
+
+  it("accepts an empty reports page without inventing pagination or report values", () => {
+    expect(normalizeGroupChatComplianceReportList({ items: [], total: 0 })).toEqual({ items: [], total: 0 });
   });
 
   it("rejects malformed records instead of converting them into an empty list", () => {
