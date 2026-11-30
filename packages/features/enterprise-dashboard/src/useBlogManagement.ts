@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
+import { useAuth } from "@ihp/auth";
+import { canManageEnterpriseArticles } from "./article-permissions";
 import {
   BlogManageItem,
   BlogPostFields,
@@ -69,6 +71,8 @@ export function useBlogManagement() {
   const autoOpenedEditId = useRef<string | null>(null);
   const autoOpenedContext = useRef<string | null>(null);
   const { enterpriseId, isLoadingEnterprise, enterpriseError } = useCurrentEnterprise();
+  const { roles, isLoading: isLoadingAuth } = useAuth();
+  const canManageArticles = canManageEnterpriseArticles(roles, isLoadingAuth);
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
@@ -160,12 +164,14 @@ export function useBlogManagement() {
   useEffect(() => { if (!isDrawerOpen) return; if (editing) return; void loadActiveForm(form.type); }, [form.type, isDrawerOpen, enterpriseId, editing]);
 
   const openCreate = (context: AuthoringContext | null = null) => {
+    if (!canManageArticles) { setError("Article authoring is unavailable for the current role."); return; }
     if (isLoadingEnterprise || !enterpriseId) { setError(enterpriseError ?? "Your enterprise could not be identified yet."); return; }
     const nextForm = { ...EMPTY_FORM };
     setEditing(null); setForm(nextForm); setInitialForm(nextForm); setCustomFields({}); setInitialCustomFields({}); setAuthoringContext(context); setError(""); setNotice(""); setIsDrawerOpen(true);
   };
 
   const openEdit = async (post: Post) => {
+    if (!canManageArticles) { setError("Article editing is unavailable for the current role."); return; }
     if (post.status === "pending_review") { setError("This post is pending approval and cannot be edited."); return; }
     let editable = post; let loadedCustomFields: Record<string, BlogCustomFieldValue> = {}; let loadedContext: AuthoringContext | null = null; let postFormId: string | null = null; let postFormVersion: number | null = null;
     try {
@@ -207,6 +213,7 @@ export function useBlogManagement() {
   };
 
   const save = async (submit: boolean) => {
+    if (!canManageArticles) { setError("Article authoring is unavailable for the current role."); return; }
     if (editing?.status === "pending_review") { setError("This post is pending approval and cannot be edited."); return; }
     if (!editing && !activeForm) { setError(activeFormError || `Creation unavailable. No active ${postTypeLabel(form.type)} form configuration has been assigned to your enterprise. Please contact your platform administrator.`); return; }
     if (submit && !activeForm) { setError(activeFormError || `Creation unavailable. No active ${postTypeLabel(form.type)} form configuration is assigned to this enterprise.`); return; }
@@ -301,8 +308,8 @@ export function useBlogManagement() {
   };
 
   useEffect(() => { if (!isDrawerOpen) return; const handleKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") closeDrawer(); }; window.addEventListener("keydown", handleKeyDown); return () => window.removeEventListener("keydown", handleKeyDown); }, [isDrawerOpen, form, initialForm, customFields, initialCustomFields]);
-  useEffect(() => { if (!requestedEditId || isLoading || autoOpenedEditId.current === requestedEditId) return; const post = posts.find((item) => item.id === requestedEditId); if (!post) return; autoOpenedEditId.current = requestedEditId; if (post.status === "pending_review") { setError("This post is pending approval and cannot be edited."); router.replace(detailsBasePath); return; } void openEdit(post).then(() => router.replace(detailsBasePath)); }, [isLoading, posts, requestedEditId, router]);
-  useEffect(() => { if (isLoadingEnterprise || !enterpriseId || isLoading || requestedEditId || !contextualModule || !contextualEntityId || !contextualEntityTitle) return; if (!Object.hasOwn({ events: true, trainings: true, products: true, services: true }, contextualModule)) return; const contextKey = `${contextualModule}:${contextualEntityId}`; if (autoOpenedContext.current === contextKey) return; autoOpenedContext.current = contextKey; openCreate({ module: contextualModule, entityId: contextualEntityId, entityTitle: contextualEntityTitle }); router.replace(detailsBasePath); }, [contextualEntityId, contextualEntityTitle, contextualModule, enterpriseId, isLoading, isLoadingEnterprise, requestedEditId, router]);
+  useEffect(() => { if (!canManageArticles || !requestedEditId || isLoading || autoOpenedEditId.current === requestedEditId) return; const post = posts.find((item) => item.id === requestedEditId); if (!post) return; autoOpenedEditId.current = requestedEditId; if (post.status === "pending_review") { setError("This post is pending approval and cannot be edited."); router.replace(detailsBasePath); return; } void openEdit(post).then(() => router.replace(detailsBasePath)); }, [canManageArticles, isLoading, posts, requestedEditId, router]);
+  useEffect(() => { if (!canManageArticles || isLoadingEnterprise || !enterpriseId || isLoading || requestedEditId || !contextualModule || !contextualEntityId || !contextualEntityTitle) return; if (!Object.hasOwn({ events: true, trainings: true, products: true, services: true }, contextualModule)) return; const contextKey = `${contextualModule}:${contextualEntityId}`; if (autoOpenedContext.current === contextKey) return; autoOpenedContext.current = contextKey; openCreate({ module: contextualModule, entityId: contextualEntityId, entityTitle: contextualEntityTitle }); router.replace(detailsBasePath); }, [canManageArticles, contextualEntityId, contextualEntityTitle, contextualModule, enterpriseId, isLoading, isLoadingEnterprise, requestedEditId, router]);
 
   const handleUploadMedia = async (field: BlogFormField, files: FileList | null) => {
     const fileArray = Array.from(files ?? []);
@@ -333,6 +340,6 @@ export function useBlogManagement() {
   return {
     posts, categories, isLoading, isLoadingEnterprise, enterpriseId, enterpriseUnavailable, enterpriseErrorMessage, error, setError, notice, setNotice,
     counts, search, setSearch, activeFilter, setActiveFilter, typeFilter, setTypeFilter, selectedCategory, setSelectedCategory,
-    detailsBasePath, openCreate, openEdit, unpublish, removeDraft, isDrawerOpen, closeDrawer, editing, form, setForm, activeForm, activeFormLoading, authoringContext, customFields, setCustomFields, handleUploadMedia, handleRemoveMedia, uploadingKeys, save, isSaving, isPreviewOpen, setIsPreviewOpen, confirmDialog, setConfirmDialog, visiblePosts,
+    detailsBasePath, canManageArticles, openCreate, openEdit, unpublish, removeDraft, isDrawerOpen, closeDrawer, editing, form, setForm, activeForm, activeFormLoading, authoringContext, customFields, setCustomFields, handleUploadMedia, handleRemoveMedia, uploadingKeys, save, isSaving, isPreviewOpen, setIsPreviewOpen, confirmDialog, setConfirmDialog, visiblePosts,
   };
 }

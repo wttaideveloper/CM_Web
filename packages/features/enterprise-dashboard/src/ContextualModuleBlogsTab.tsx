@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
+import { useAuth } from "@ihp/auth";
 import {
   isBlogModuleEnabled,
   listBlogCategories,
@@ -13,6 +14,7 @@ import {
   type BlogCategory,
   type BlogManageItem,
 } from "@ihp/shared";
+import { canManageEnterpriseArticles } from "./article-permissions";
 
 export interface ContextualModuleBlogsTabProps {
   module: "events" | "trainings" | "products" | "services";
@@ -39,6 +41,8 @@ export default function ContextualModuleBlogsTab({
 }: ContextualModuleBlogsTabProps) {
   const router = useRouter();
   const { enterpriseId, isLoadingEnterprise } = useCurrentEnterprise();
+  const { roles, isLoading: isLoadingAuth } = useAuth();
+  const canCreateArticle = canManageEnterpriseArticles(roles, isLoadingAuth);
   const [posts, setPosts] = useState<BlogManageItem[]>([]);
   const [categories, setCategories] = useState<BlogCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,9 +88,9 @@ export default function ContextualModuleBlogsTab({
         <div>
           <span className="rounded-full bg-[#f0faf5] px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-[#1f6a58]">Blogs &amp; News</span>
           <h2 className="mt-2 text-xl font-bold text-[#06201c]">Articles for {entityTitle}</h2>
-          <p className="mt-1 text-sm text-[#52736a]">Add an article linked to this {moduleLabel.toLowerCase()}. The standard My Posts authoring form applies all configured fields and validation.</p>
+        <p className="mt-1 text-sm text-[#52736a]">{canCreateArticle ? `Add an article linked to this ${moduleLabel.toLowerCase()}. The standard My Posts authoring form applies all configured fields and validation.` : `Linked articles for this ${moduleLabel.toLowerCase()} are read-only for this role.`}</p>
         </div>
-        <button type="button" disabled={isLoadingEnterprise || !enterpriseId} onClick={() => router.push(createHref)} className="rounded-xl bg-[#1f6a58] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#175245] disabled:cursor-not-allowed disabled:opacity-50">Add Article</button>
+        {canCreateArticle ? <button type="button" disabled={isLoadingEnterprise || !enterpriseId} onClick={() => router.push(createHref)} className="rounded-xl bg-[#1f6a58] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#175245] disabled:cursor-not-allowed disabled:opacity-50">Add Article</button> : null}
       </div>
 
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">{error}</p>}
@@ -94,7 +98,7 @@ export default function ContextualModuleBlogsTab({
       <div className="overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-sm">
         <div className="border-b border-[#edf3f0] px-6 py-4"><h3 className="font-bold text-[#06201c]">Linked Articles ({posts.length})</h3></div>
         {loading ? <div className="p-8 text-center text-sm text-[#52736a]">Loading linked articles…</div> : posts.length === 0 ? (
-          <div className="p-12 text-center"><p className="text-sm font-semibold text-[#06201c]">No articles linked to this {moduleLabel.toLowerCase()} yet.</p><p className="mt-1 text-xs text-[#52736a]">Use Add Article to create the first linked draft.</p></div>
+          <div className="p-12 text-center"><p className="text-sm font-semibold text-[#06201c]">No articles linked to this {moduleLabel.toLowerCase()} yet.</p>{canCreateArticle ? <p className="mt-1 text-xs text-[#52736a]">Use Add Article to create the first linked draft.</p> : <p className="mt-1 text-xs text-[#52736a]">No article creation action is available for this role.</p>}</div>
         ) : (
           <div className="divide-y divide-[#edf3f0]">
             {posts.map((post) => {
