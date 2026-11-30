@@ -26,6 +26,7 @@ import {
 type NotificationHistoryViewProps = {
   audience: "enterprise" | "platform";
   messagesRoute?: string;
+  notificationScope?: "enterprise" | "provider" | "platform";
 };
 
 const MAX_NOTIFICATION_PAGE_SIZE = 100;
@@ -59,7 +60,7 @@ function notificationCardClass(notification: WorkflowNotification): string {
 }
 
 /** Displays and updates notifications from the role-specific notification API. */
-export default function EnterpriseNotificationHistoryScreen({ audience, messagesRoute }: NotificationHistoryViewProps) {
+export default function EnterpriseNotificationHistoryScreen({ audience, messagesRoute, notificationScope = audience }: NotificationHistoryViewProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const client = audience === "platform" ? platformNotificationClient : enterpriseNotificationClient;
@@ -133,7 +134,7 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
       return;
     }
 
-    const target = resolveNotificationTarget(input, audience);
+    const target = resolveNotificationTarget(input, notificationScope);
     const navigate = () => { if (target) router.push(target); };
     if (notification.is_read) navigate();
     else markRead.mutate(notification.id, { onSuccess: navigate });

@@ -9,6 +9,7 @@ export { formatGroupChatNotificationDetails, getGroupChatNotificationTarget } fr
 export type { GroupChatNotificationDetails, GroupChatNotificationInput } from "./group-chat-notification-formatting";
 export {
   buildServiceBookingNotificationTarget,
+  buildProviderServiceBookingNotificationTarget,
   formatServiceBookingNotificationDetails,
   formatServiceBookingValue,
   getServiceBookingNotificationBookingId,

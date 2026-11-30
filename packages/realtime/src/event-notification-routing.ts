@@ -1,5 +1,6 @@
 import type { RealtimeNotification } from "./types.ts";
 import {
+  buildProviderServiceBookingNotificationTarget,
   buildServiceBookingNotificationTarget,
   isServiceBookingNotification,
 } from "./service-booking-notification-formatting.ts";
@@ -393,11 +394,13 @@ export function formatReviewModerationNotificationDetails(
 /** Resolves an Event or Training workflow notification to its relevant Web screen. */
 export function resolveNotificationTarget(
   notification: NotificationRouteInput,
-  scope: "enterprise" | "platform",
+  scope: "enterprise" | "provider" | "platform",
 ): string | null {
   const eventName = resolveNotificationEventName(notification);
-  if (scope === "enterprise" && isServiceBookingNotification(notification)) {
-    return buildServiceBookingNotificationTarget(notification);
+  if (isServiceBookingNotification(notification)) {
+    if (scope === "provider") return buildProviderServiceBookingNotificationTarget(notification);
+    if (scope === "enterprise") return buildServiceBookingNotificationTarget(notification);
+    return null;
   }
   if (orderNotificationTypes.has(eventName)) {
     const data = notificationData(notification);

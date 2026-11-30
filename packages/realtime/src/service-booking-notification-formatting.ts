@@ -114,6 +114,18 @@ export function buildServiceBookingNotificationTarget(
     : "/admin/services/bookings";
 }
 
+/** Builds the existing Provider Services route without bypassing its booking scope. */
+export function buildProviderServiceBookingNotificationTarget(
+  notification: ServiceBookingNotificationInput,
+): string | null {
+  if (!isServiceBookingNotification(notification)) return null;
+
+  const bookingId = getServiceBookingNotificationBookingId(notification);
+  return bookingId
+    ? `/admin/services?tab=bookings&booking_id=${encodeURIComponent(bookingId)}`
+    : "/admin/services?tab=bookings";
+}
+
 /** Formats Service Booking notification content without inventing customer/provider details. */
 export function formatServiceBookingNotificationDetails(
   notification: ServiceBookingNotificationInput,

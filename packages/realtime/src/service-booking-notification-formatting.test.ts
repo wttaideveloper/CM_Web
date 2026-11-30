@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 
 import {
+  buildProviderServiceBookingNotificationTarget,
   buildServiceBookingNotificationTarget,
   formatServiceBookingNotificationDetails,
   getServiceBookingNotificationBookingId,
@@ -108,6 +109,25 @@ test("Service Booking navigation uses the documented management route only", () 
   assert.equal(
     buildServiceBookingNotificationTarget({ metadata: { entity_type: "service_booking" } }),
     "/admin/services/bookings",
+  );
+});
+
+test("Provider Service Booking notifications use the scoped Provider Services route", () => {
+  assert.equal(
+    resolveNotificationTarget({ metadata: bookingMetadata }, "provider"),
+    "/admin/services?tab=bookings&booking_id=booking-1",
+  );
+  assert.equal(
+    buildProviderServiceBookingNotificationTarget({ metadata: bookingMetadata }),
+    "/admin/services?tab=bookings&booking_id=booking-1",
+  );
+  assert.equal(
+    resolveNotificationTarget({ metadata: { entity_type: "service_booking", booking_id: "../../users/me" } }, "provider"),
+    "/admin/services?tab=bookings",
+  );
+  assert.equal(
+    resolveNotificationTarget({ metadata: { entity_type: "service_booking" } }, "provider"),
+    "/admin/services?tab=bookings",
   );
 });
 
