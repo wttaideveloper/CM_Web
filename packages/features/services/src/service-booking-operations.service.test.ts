@@ -15,6 +15,7 @@ import {
   formatServiceBookingSlotReason,
   formatServiceBookingSlotTime,
   formatServiceBookingTimezoneLabel,
+  isEnterpriseManualBookingAllowed,
   normalizeServiceBookingSettingsResponse,
   normalizeServiceBookingSlotsResponse,
 } from "./service-booking-operations.models.ts";
@@ -92,6 +93,10 @@ test("serializes the exact available-slots parameters", () => {
     timezone: "Asia/Kolkata",
   });
   assert.equal(buildServiceBookingSettingsUrl("service-1"), "/api/v1/services/service-1/booking-settings");
+  assert.equal(
+    buildServiceBookingSettingsUrl("service-1", "/api/platform-super-admin"),
+    "/api/platform-super-admin/services/service-1/booking-settings",
+  );
 });
 
 test("formats slot times and dates in the backend IANA timezone", () => {
@@ -117,6 +122,12 @@ test("validates single-seat, group, full and reduced-capacity slots", () => {
   assert.equal(validateServiceBookingParticipants("1", 0).error, "unavailable");
   assert.equal(validateServiceBookingParticipants("3", 2).error, "capacity");
   assert.equal(validateServiceBookingParticipants("2", 1).error, "capacity");
+});
+
+test("keeps Enterprise manual booking free-only while customer lifecycle remains backend-managed", () => {
+  assert.equal(isEnterpriseManualBookingAllowed(0), true);
+  assert.equal(isEnterpriseManualBookingAllowed(600), false);
+  assert.equal(isEnterpriseManualBookingAllowed(null), false);
 });
 
 test("rejects invalid participant input without coercing decimals or non-numbers", () => {
@@ -150,6 +161,7 @@ test("normalizes empty slots and settings without generating defaults", () => {
     delivery_modes: ["in_person", "virtual"],
     cancellation_rules: {},
     cancellation_policy: null,
+    cancellation_policy_summary: "No custom rules configured.",
     venue_instructions: null,
     meeting_url: null,
     meeting_provider: null,
@@ -159,7 +171,24 @@ test("normalizes empty slots and settings without generating defaults", () => {
     duration_minutes: 30,
     provider_user_id: null,
     provider_name: null,
-  }).duration_minutes, 30);
+  }).cancellation_policy_summary, "No custom rules configured.");
+  assert.equal(normalizeServiceBookingSettingsResponse({
+    service_id: "service-1",
+    booking_enabled: true,
+    time_zone: "Asia/Kolkata",
+    delivery_modes: ["in_person"],
+    cancellation_rules: {},
+    duration_minutes: 30,
+  }).requires_approval, undefined);
+  assert.equal(normalizeServiceBookingSettingsResponse({
+    service_id: "service-1",
+    booking_enabled: true,
+    requires_approval: true,
+    time_zone: "Asia/Kolkata",
+    delivery_modes: ["in_person"],
+    cancellation_rules: {},
+    duration_minutes: 30,
+  }).requires_approval, true);
 });
 
 test("preserves unknown backend slot reason codes without inventing availability", () => {

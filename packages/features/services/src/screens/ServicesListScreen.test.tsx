@@ -72,6 +72,16 @@ beforeEach(() => {
       } as never;
     }
 
+    if (queryKey[1] === "booking-counts") {
+      return {
+        data: { "service-image": 0 },
+        error: null,
+        isFetching: false,
+        isPending: false,
+        refetch: vi.fn(),
+      } as never;
+    }
+
     return {
       data: {
         items: serviceRows,
@@ -166,5 +176,19 @@ describe("My Services row layout", () => {
     expect(container?.textContent).not.toContain("Booking management");
     expect(container?.querySelector('a[href="/admin/services/service-image"]')).not.toBeNull();
     expect(container?.querySelector('a[href="/admin/services/service-image/edit"]')).toBeNull();
+  });
+
+  it("renders explicit zero booking totals and keeps missing totals unavailable", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(<ServicesListScreen serviceBookingsCountLoader={async () => ({ "service-image": 0 })} />);
+    });
+
+    const rows = Array.from(container?.querySelectorAll("tbody tr") ?? []);
+    expect(rows[0]?.textContent).toContain("0");
+    expect(rows[1]?.textContent).toContain("—");
   });
 });

@@ -44,6 +44,18 @@ test("uploads a valid Service banner with the confirmed form fields", async () =
   assert.equal(uploaded.url, "/api/v1/uploads/services/banner.png");
 });
 
+test("supports a Platform Admin BFF upload path without changing the default", async () => {
+  let requestUrl = "";
+  globalThis.fetch = (async (input) => {
+    requestUrl = String(input);
+    return jsonResponse({ url: "/api/v1/uploads/services/banner.png", name: "banner.png", size: 10, type: "image/png" });
+  }) as typeof fetch;
+
+  await uploadServiceBannerImage(imageFile(), "/api/platform-super-admin/services/uploads/");
+
+  assert.equal(requestUrl, "/api/platform-super-admin/services/uploads/");
+});
+
 test("rejects unsupported Service banner MIME types and files over 5 MB", () => {
   assert.match(validateServiceBannerFile(imageFile(10, "application/pdf")).error ?? "", /JPEG, PNG, or WebP/);
   assert.match(validateServiceBannerFile(imageFile(5 * 1024 * 1024 + 1)).error ?? "", /5 MB/);
@@ -83,6 +95,7 @@ test("includes banner_image in the Service create payload", async () => {
     duration: 30,
     availability_status: true,
     service_status: true,
+    requires_approval: false,
     banner_image: "/api/v1/uploads/services/banner.png",
   });
 

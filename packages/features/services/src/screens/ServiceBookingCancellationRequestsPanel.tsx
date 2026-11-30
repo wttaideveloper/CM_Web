@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import React from "react";
 import { useMemo, useState } from "react";
 
 import { formatServiceBookingAppointment, formatServiceBookingEnum } from "../service-booking-management";
@@ -17,16 +18,17 @@ const PAGE_SIZE = 10;
 type ServiceBookingCancellationRequestsPanelProps = {
   enterpriseId: string;
   onOpenBooking: (bookingId: string) => void;
+  enabled?: boolean;
 };
 
-export function ServiceBookingCancellationRequestsPanel({ enterpriseId, onOpenBooking }: ServiceBookingCancellationRequestsPanelProps) {
+export function ServiceBookingCancellationRequestsPanel({ enterpriseId, onOpenBooking, enabled = true }: ServiceBookingCancellationRequestsPanelProps) {
   const [page, setPage] = useState(1);
   const request = useMemo(() => ({ enterpriseId, page, pageSize: PAGE_SIZE }), [enterpriseId, page]);
 
   const query = useQuery({
     queryKey: enterpriseServiceBookingCancellationRequestsQueryKey(request),
     queryFn: ({ signal }) => getEnterpriseServiceBookingCancellationRequests(request, signal),
-    enabled: Boolean(enterpriseId),
+    enabled: Boolean(enabled && enterpriseId),
     staleTime: 15_000,
     retry: (failureCount, error) => !(error instanceof ServiceBookingApiError && [401, 403, 404, 422].includes(error.status)) && failureCount < 1,
   });

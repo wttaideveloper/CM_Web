@@ -12,18 +12,36 @@ import { SERVICE_CATEGORY_OPTIONS } from "../constants/service-category-options"
 import {
   buildServiceAvailabilitySchedule,
   buildServiceScheduleReviewRows,
+  buildServiceBlockedPeriods,
+  createEmptyBlockedPeriodDraft,
+  parseNullableNonNegativeInteger,
   parseOptionalMaxParticipants,
+  createEmptyCancellationRulesDraft,
+  formatCancellationRulesSummary,
+  validateCancellationRules,
+  validateMeetingInstructions,
+  validateMeetingProvider,
+  validateMeetingUrl,
   validateMaxParticipants,
+  validateOptionalNonNegativeInteger,
+  validateServiceBlockedPeriods,
+  validateServiceDeliveryMode,
+  validateServiceDuration,
+  validateServicePrice,
   validateServiceSchedule,
   type ServiceScheduleDraft,
+  type ServiceBlockedPeriodDraft,
+  type ServiceCancellationRulesDraft,
 } from "../service-validation";
 import { ServiceBannerImageField } from "./ServiceBannerImageField";
 import { ServiceBannerImage } from "./ServiceBannerImage";
 import { serviceMediaCopy } from "../service-media-copy.en";
+import { buildServiceCreationApprovalPayload, serviceApprovalCopy } from "../service-approval";
 import type {
   ServiceCreateScreenProps,
   ServiceProviderOption,
 } from "../types/service-screen-config.types";
+import type { ServiceDeliveryMode } from "../types/service.types";
 
 const tabs = ["Service Info", "Pricing", "Availability", "Review"];
 
@@ -58,7 +76,7 @@ const timeOptions = generateHourlyTimeOptions();
 
 const deliveryFormatOptions = [
   { value: "in_person", label: "In-person" },
-  { value: "virtual", label: "Virtual (Zoom)" },
+  { value: "virtual", label: "Virtual" },
   { value: "hybrid", label: "Hybrid" },
 ];
 
@@ -66,12 +84,6 @@ const currencyOptions = [
   { value: "USD", label: "USD ($)" },
   { value: "INR", label: "INR (₹)" },
   { value: "EUR", label: "EUR (€)" },
-];
-
-const cancellationPolicyOptions = [
-  { value: "24-hour cancellation required", label: "Flexible - full refund 24hrs before" },
-  { value: "Reschedule only", label: "Moderate - reschedule only" },
-  { value: "No refund", label: "Strict - no refund" },
 ];
 
 const serviceDurationOptions = ["30", "60"] as const;
@@ -134,18 +146,9 @@ function optionalNumber(value: string) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function isValidServicePrice(value: string) {
-  const trimmedValue = value.trim();
-  const parsedValue = Number(trimmedValue);
-
-  return Boolean(trimmedValue) && Number.isFinite(parsedValue) && parsedValue >= 0;
-}
-
-function isValidServiceDuration(value: string) {
-  const trimmedValue = value.trim();
-  const parsedValue = Number(trimmedValue);
-
-  return Boolean(trimmedValue) && Number.isFinite(parsedValue) && parsedValue > 0;
+function formatReviewBookingLimit(value: string, unit: string, defaultValue: number) {
+  const normalized = value.trim();
+  return normalized ? `${normalized} ${unit} (configured)` : `${defaultValue} ${unit} (platform default)`;
 }
 
 type EnterpriseOption = Pick<
@@ -180,9 +183,12 @@ export default function ServiceCreateScreen({
   providerOptionsLoader,
   enterprisesLoader = getEnterprises,
   enterpriseLocationsLoader = getEnterpriseLocations,
+  serviceApiBase,
+  serviceUploadsApiPath,
 }: ServiceCreateScreenProps = {}) {
   const router = useRouter();
   const isEnterpriseAdmin = mode === "enterprise-admin";
+  const showLegacyBookingApprovalSetting = !isEnterpriseAdmin;
   const [activeTab, setActiveTab] = useState(tabs[0]);
   const [weekdays, setWeekdays] = useState(initialWeekdays);
   const [enterpriseId, setEnterpriseId] = useState(() =>
@@ -193,13 +199,22 @@ export default function ServiceCreateScreen({
   const [serviceCategory, setServiceCategory] = useState("IT Services");
   const [servicePrice, setServicePrice] = useState("");
   const [duration, setDuration] = useState("");
+  const [requiresApproval, setRequiresApproval] = useState(false);
   const [maxParticipants, setMaxParticipants] = useState("");
+  const [minNoticeMinutes, setMinNoticeMinutes] = useState("");
+  const [maxAdvanceDays, setMaxAdvanceDays] = useState("");
+  const [blockedPeriods, setBlockedPeriods] = useState<ServiceBlockedPeriodDraft[]>([]);
   const [providerName, setProviderName] = useState("");
   const [providerUserId, setProviderUserId] = useState("");
-  const [deliveryFormat, setDeliveryFormat] = useState("");
+  const [deliveryMode, setDeliveryMode] = useState<ServiceDeliveryMode | "">("");
+  const [venueInstructions, setVenueInstructions] = useState("");
+  const [meetingProvider, setMeetingProvider] = useState("");
+  const [meetingUrl, setMeetingUrl] = useState("");
+  const [meetingPasscode, setMeetingPasscode] = useState("");
+  const [meetingInstructions, setMeetingInstructions] = useState("");
   const [packagePrice, setPackagePrice] = useState("");
   const [currency, setCurrency] = useState("");
-  const [cancellationPolicy, setCancellationPolicy] = useState("");
+  const [cancellationRules, setCancellationRules] = useState<ServiceCancellationRulesDraft>(() => createEmptyCancellationRulesDraft());
   const [customAttributes, setCustomAttributes] = useState<CustomAttributeRow[]>([]);
   const [enterpriseOptions, setEnterpriseOptions] = useState<EnterpriseOption[]>([]);
   const [locationOptions, setLocationOptions] = useState<LocationOption[]>([]);
@@ -208,6 +223,7 @@ export default function ServiceCreateScreen({
   const [providerMembers, setProviderMembers] = useState<ServiceProviderOption[]>([]);
   const [isLoadingProviders, setIsLoadingProviders] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locationId, setLocationId] = useState("");
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -220,11 +236,25 @@ export default function ServiceCreateScreen({
   const trimmedDuration = duration.trim();
   const parsedServicePrice = Number(trimmedServicePrice);
   const parsedDuration = Number(trimmedDuration);
-  const isServicePriceValid = isValidServicePrice(servicePrice);
-  const isServiceDurationValid = isValidServiceDuration(duration);
+  const servicePriceError = validateServicePrice(servicePrice);
+  const serviceDurationError = validateServiceDuration(duration);
+  const cancellationRulesValidation = validateCancellationRules(cancellationRules);
+  const deliveryModeError = validateServiceDeliveryMode(deliveryMode);
+  const meetingUrlError = validateMeetingUrl(meetingUrl);
+  const meetingProviderError = validateMeetingProvider(meetingProvider);
+  const meetingInstructionsError = validateMeetingInstructions(meetingInstructions);
+  const meetingConfigurationError = meetingUrlError || meetingProviderError || meetingInstructionsError;
+  const isServicePriceValid = !servicePriceError;
+  const isServiceDurationValid = !serviceDurationError;
   const availabilitySchedule = buildServiceAvailabilitySchedule(weekdays);
   const scheduleValidation = validateServiceSchedule(availabilitySchedule);
   const maxParticipantsError = validateMaxParticipants(maxParticipants);
+  const minNoticeError = validateOptionalNonNegativeInteger(minNoticeMinutes, "Minimum booking notice");
+  const maxAdvanceError = validateOptionalNonNegativeInteger(maxAdvanceDays, "Maximum advance booking period");
+  const blockedPeriodsValidation = validateServiceBlockedPeriods(blockedPeriods);
+  const availabilityError = availabilityStatus
+    ? null
+    : "Enable at least one availability day before publishing this service.";
   const reviewComplete =
     Boolean(enterpriseId.trim()) &&
     Boolean(serviceName.trim()) &&
@@ -233,7 +263,11 @@ export default function ServiceCreateScreen({
     isServicePriceValid &&
     isServiceDurationValid &&
     scheduleValidation.isValid &&
-    !maxParticipantsError;
+    !maxParticipantsError &&
+    !minNoticeError &&
+    !maxAdvanceError &&
+    blockedPeriodsValidation.isValid &&
+    !availabilityError;
 
   const reviewEnterpriseName =
     (isEnterpriseAdmin
@@ -243,9 +277,11 @@ export default function ServiceCreateScreen({
         selectedEnterprise?.name ||
         "Unnamed Enterprise");
   const selectedLocation = locationOptions.find((location) => location.id === locationId);
-  const reviewDeliveryFormat = resolveOptionLabel(deliveryFormat, deliveryFormatOptions);
+  const reviewDeliveryFormat = resolveOptionLabel(deliveryMode, deliveryFormatOptions);
   const reviewCurrency = resolveOptionLabel(currency, currencyOptions);
-  const reviewCancellationPolicy = resolveOptionLabel(cancellationPolicy, cancellationPolicyOptions);
+  const reviewCancellationPolicy = cancellationRulesValidation.rules
+    ? formatCancellationRulesSummary(cancellationRulesValidation.rules)
+    : "No custom rules configured; backend defaults may apply.";
   const reviewScheduleRows = buildServiceScheduleReviewRows(weekdays);
   const reviewLocationName = selectedLocation
     ? [
@@ -259,6 +295,9 @@ export default function ServiceCreateScreen({
     (attribute) => attribute.attribute_name.trim() && attribute.attribute_value.trim(),
   );
   const reviewMaxParticipants = maxParticipants.trim() || "Not provided";
+  const reviewMinNotice = formatReviewBookingLimit(minNoticeMinutes, "minutes", 60);
+  const reviewMaxAdvance = formatReviewBookingLimit(maxAdvanceDays, "days", 60);
+  const reviewBlockedPeriods = buildServiceBlockedPeriods(blockedPeriods);
 
   async function fetchEnterprises() {
     if (isEnterpriseAdmin) {
@@ -376,6 +415,7 @@ export default function ServiceCreateScreen({
   }, [duration]);
 
   async function handleCreate() {
+    setHasAttemptedSubmit(true);
     const trimmedEnterpriseId = enterpriseId.trim();
     const trimmedTenantId = ownerTenantId?.trim();
     const trimmedServiceName = serviceName.trim();
@@ -384,26 +424,42 @@ export default function ServiceCreateScreen({
     const parsedPrice = Number(servicePrice.trim());
     const parsedMinutes = Number(duration.trim());
     const parsedMaxParticipants = parseOptionalMaxParticipants(maxParticipants);
+    const parsedMinNoticeMinutes = parseNullableNonNegativeInteger(minNoticeMinutes);
+    const parsedMaxAdvanceDays = parseNullableNonNegativeInteger(maxAdvanceDays);
     const trimmedProviderName = optionalText(providerName);
     const trimmedProviderUserId = optionalText(providerUserId);
-    const trimmedDeliveryFormat = optionalText(deliveryFormat);
     const parsedPackagePrice = optionalNumber(packagePrice);
     const trimmedCurrency = optionalText(currency);
-    const trimmedCancellationPolicy = optionalText(cancellationPolicy);
 
     if (
       !trimmedEnterpriseId ||
       !trimmedServiceName ||
       !trimmedServiceDescription ||
       !trimmedServiceCategory ||
-      !isValidServicePrice(servicePrice) ||
-      !isValidServiceDuration(duration) ||
+      servicePriceError ||
+      serviceDurationError ||
       !scheduleValidation.isValid ||
       maxParticipantsError ||
+      minNoticeError ||
+      maxAdvanceError ||
+      !blockedPeriodsValidation.isValid ||
+      availabilityError ||
+      !cancellationRulesValidation.isValid ||
+      deliveryModeError ||
+      meetingConfigurationError ||
       (isEnterpriseAdmin && !trimmedTenantId)
     ) {
       setError(
-        maxParticipantsError ||
+        servicePriceError ||
+          serviceDurationError ||
+          maxParticipantsError ||
+          minNoticeError ||
+          maxAdvanceError ||
+          Object.values(blockedPeriodsValidation.fieldErrors)[0] ||
+          availabilityError ||
+          Object.values(cancellationRulesValidation.fieldErrors)[0] ||
+          deliveryModeError ||
+          meetingConfigurationError ||
           Object.values(scheduleValidation.fieldErrors)[0] ||
           "Please complete all required service fields before creating.",
       );
@@ -434,16 +490,31 @@ export default function ServiceCreateScreen({
         duration: parsedMinutes,
         availability_status: availabilityStatus,
         service_status: true,
+        ...buildServiceCreationApprovalPayload(mode, requiresApproval),
         ...(parsedMaxParticipants !== undefined ? { max_participants: parsedMaxParticipants } : {}),
+        min_notice_minutes: parsedMinNoticeMinutes === undefined ? null : parsedMinNoticeMinutes,
+        max_advance_days: parsedMaxAdvanceDays === undefined ? null : parsedMaxAdvanceDays,
+        blocked_periods: buildServiceBlockedPeriods(blockedPeriods),
         ...(trimmedProviderName ? { provider_name: trimmedProviderName } : {}),
         ...(trimmedProviderUserId ? { provider_user_id: trimmedProviderUserId } : {}),
-        ...(trimmedDeliveryFormat ? { delivery_format: trimmedDeliveryFormat } : {}),
+        ...(deliveryMode ? { delivery_modes: [deliveryMode] } : {}),
+        ...(deliveryMode === "in_person" || deliveryMode === "hybrid"
+          ? { venue_instructions: optionalText(venueInstructions) ?? null }
+          : {}),
+        ...(deliveryMode === "virtual" || deliveryMode === "hybrid"
+          ? {
+              meeting_provider: optionalText(meetingProvider) ?? null,
+              meeting_url: optionalText(meetingUrl) ?? null,
+              meeting_passcode: optionalText(meetingPasscode) ?? null,
+              meeting_instructions: optionalText(meetingInstructions) ?? null,
+            }
+          : {}),
         ...(parsedPackagePrice !== undefined ? { package_price: parsedPackagePrice } : {}),
         ...(trimmedCurrency ? { currency: trimmedCurrency } : {}),
-        ...(trimmedCancellationPolicy ? { cancellation_policy: trimmedCancellationPolicy } : {}),
+        ...(cancellationRulesValidation.rules ? { cancellation_rules: cancellationRulesValidation.rules } : {}),
         banner_image: bannerImage,
         availability_schedule: availabilitySchedule,
-      });
+      }, serviceApiBase);
 
       const attributeOperations = customAttributes
         .filter(
@@ -588,7 +659,7 @@ export default function ServiceCreateScreen({
                   </select>
                 )}
               </label>
-              <label className="block">
+              {deliveryMode !== "virtual" ? <label className="block">
                 <FieldLabel>Location</FieldLabel>
                 <select
                   className={selectClass()}
@@ -621,7 +692,7 @@ export default function ServiceCreateScreen({
                 {locationError ? (
                   <p className="mt-1.5 text-xs font-medium text-[#b42318]">{locationError}</p>
                 ) : null}
-              </label>
+              </label> : null}
               <label className="block">
                 <FieldLabel>Duration (minutes)*</FieldLabel>
                 <select
@@ -636,6 +707,11 @@ export default function ServiceCreateScreen({
                     </option>
                   ))}
                 </select>
+                {hasAttemptedSubmit && serviceDurationError ? (
+                  <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">
+                    {serviceDurationError}
+                  </p>
+                ) : null}
               </label>
               <label className="block">
                 <FieldLabel>Max Participants</FieldLabel>
@@ -652,6 +728,21 @@ export default function ServiceCreateScreen({
                   </p>
                 ) : null}
               </label>
+              {showLegacyBookingApprovalSetting ? <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2">
+                <label htmlFor="service-booking-approval" className="flex cursor-pointer items-start gap-3">
+                  <input
+                    id="service-booking-approval"
+                    type="checkbox"
+                    checked={requiresApproval}
+                    onChange={(event) => setRequiresApproval(event.target.checked)}
+                    className="mt-1 h-4 w-4 rounded border-[#b8cec5] text-[#1f6a58] focus:ring-[#1f6a58]"
+                  />
+                  <span>
+                    <span className="block text-sm font-bold text-[#06201c]">{serviceApprovalCopy.label}</span>
+                    <span className="mt-1 block text-xs leading-5 text-[#52736a]">{serviceApprovalCopy.description}</span>
+                  </span>
+                </label>
+              </div> : null}
               <label className="block">
                 <FieldLabel>Provider/Instructor</FieldLabel>
                 {isEnterpriseAdmin ? (
@@ -689,22 +780,60 @@ export default function ServiceCreateScreen({
                 )}
               </label>
               <label className="block">
-                <FieldLabel>Delivery Format</FieldLabel>
+                <FieldLabel>Delivery Mode</FieldLabel>
                 <select
                   className={selectClass()}
-                  value={deliveryFormat}
+                  value={deliveryMode}
                   onChange={(event) =>
-                    setDeliveryFormat(resolveOptionValue(event.target.value, deliveryFormatOptions))
+                    setDeliveryMode(resolveOptionValue(event.target.value, deliveryFormatOptions) as ServiceDeliveryMode | "")
                   }
                 >
-                  <option value="">Select delivery format</option>
+                  <option value="">Select delivery mode</option>
                   {deliveryFormatOptions.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>
                   ))}
                 </select>
+                {hasAttemptedSubmit && deliveryModeError ? (
+                  <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{deliveryModeError}</p>
+                ) : null}
               </label>
+              {deliveryMode === "in_person" || deliveryMode === "hybrid" ? (
+                <label className="block md:col-span-2">
+                  <FieldLabel>Venue Instructions</FieldLabel>
+                  <textarea
+                    value={venueInstructions}
+                    onChange={(event) => setVenueInstructions(event.target.value)}
+                    className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58]"
+                    placeholder="Arrival or access instructions"
+                  />
+                </label>
+              ) : null}
+              {deliveryMode === "virtual" || deliveryMode === "hybrid" ? (
+                <div className="grid gap-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2 md:grid-cols-2">
+                  <label className="block">
+                    <FieldLabel>Meeting Provider</FieldLabel>
+                    <input value={meetingProvider} onChange={(event) => setMeetingProvider(event.target.value)} className={inputClass()} placeholder="Provider name" />
+                    {hasAttemptedSubmit && meetingProviderError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingProviderError}</p> : null}
+                  </label>
+                  <label className="block">
+                    <FieldLabel>Meeting URL</FieldLabel>
+                    <input value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} className={inputClass()} placeholder="https://..." type="url" />
+                    {hasAttemptedSubmit && meetingUrlError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingUrlError}</p> : null}
+                  </label>
+                  <label className="block">
+                    <FieldLabel>Meeting Passcode</FieldLabel>
+                    <input value={meetingPasscode} onChange={(event) => setMeetingPasscode(event.target.value)} className={inputClass()} />
+                  </label>
+                  <label className="block md:col-span-2">
+                    <FieldLabel>Meeting Instructions</FieldLabel>
+                    <textarea value={meetingInstructions} onChange={(event) => setMeetingInstructions(event.target.value)} className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-white px-3.5 py-3 text-sm text-[#06201c] outline-none focus:border-[#1f6a58]" />
+                    {hasAttemptedSubmit && meetingInstructionsError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingInstructionsError}</p> : null}
+                  </label>
+                  {!meetingUrl.trim() ? <p className="text-xs text-[#b7791f] md:col-span-2">Add a meeting URL when available. The link is entered manually and reused for bookings; saving without one is allowed.</p> : null}
+                </div>
+              ) : null}
               <label className="block md:col-span-2">
                 <FieldLabel>Description*</FieldLabel>
                 <textarea
@@ -718,6 +847,7 @@ export default function ServiceCreateScreen({
                 value={bannerImage}
                 onChange={setBannerImage}
                 onUploadingChange={setIsBannerUploading}
+                    uploadApiPath={serviceUploadsApiPath}
               />
             </div>
           </>
@@ -758,6 +888,11 @@ export default function ServiceCreateScreen({
                   onChange={(event) => setServicePrice(event.target.value)}
                   className={inputClass()}
                 />
+                {hasAttemptedSubmit && servicePriceError ? (
+                  <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">
+                    {servicePriceError}
+                  </p>
+                ) : null}
               </label>
               <label className="block">
                 <FieldLabel>Package Price (optional)</FieldLabel>
@@ -769,36 +904,80 @@ export default function ServiceCreateScreen({
                   className={inputClass()}
                 />
               </label>
-              <label className="block">
-                <FieldLabel>Cancellation Policy</FieldLabel>
-                <select
-                  className={selectClass()}
-                  value={cancellationPolicy}
-                  onChange={(event) =>
-                    setCancellationPolicy(
-                      resolveOptionValue(event.target.value, cancellationPolicyOptions),
-                    )
-                  }
-                >
-                  <option value="">Select cancellation policy</option>
-                  {cancellationPolicyOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2">
+                <p className="text-sm font-bold text-[#06201c]">Custom cancellation rules</p>
+                <p className="mt-1 text-xs text-[#52736a]">Configure the structured rules used by Booking Settings. No preset mapping is assumed.</p>
+                <div className="mt-3 grid gap-4 md:grid-cols-2">
+                  <label className="block"><FieldLabel>Free-cancellation window (hours)</FieldLabel><input type="number" min="0" max="2160" value={cancellationRules.freeCancellationHours} onChange={(event) => setCancellationRules((current) => ({ ...current, freeCancellationHours: event.target.value }))} className={inputClass()} />{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.freeCancellationHours ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.freeCancellationHours}</p> : null}</label>
+                  <label className="block"><FieldLabel>Refund before cutoff (%)</FieldLabel><input type="number" min="0" max="100" value={cancellationRules.refundPercentBefore} onChange={(event) => setCancellationRules((current) => ({ ...current, refundPercentBefore: event.target.value }))} className={inputClass()} />{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.refundPercentBefore ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.refundPercentBefore}</p> : null}</label>
+                  <label className="block"><FieldLabel>Refund after late request (%)</FieldLabel><input type="number" min="0" max="100" value={cancellationRules.refundPercentAfter} onChange={(event) => setCancellationRules((current) => ({ ...current, refundPercentAfter: event.target.value }))} className={inputClass()} />{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.refundPercentAfter ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.refundPercentAfter}</p> : null}</label>
+                  <label className="block"><FieldLabel>Allow late cancellation requests</FieldLabel><select value={cancellationRules.allowRequestAfterWindow} onChange={(event) => setCancellationRules((current) => ({ ...current, allowRequestAfterWindow: event.target.value as ServiceCancellationRulesDraft["allowRequestAfterWindow"] }))} className={selectClass()}><option value="">Choose an option</option><option value="true">Allow</option><option value="false">Do not allow</option></select>{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.allowRequestAfterWindow ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.allowRequestAfterWindow}</p> : null}</label>
+                </div>
+                <p className="mt-3 text-xs text-[#52736a]">{reviewCancellationPolicy}</p>
+                {cancellationRules.freeCancellationHours === "0" ? <p className="mt-1 text-xs text-[#b7791f]">A zero-hour window is sent exactly as entered; its cancellation behavior is determined by the backend.</p> : null}
+              </div>
             </div>
           </>
         ) : null}
 
         {activeTab === "Availability" ? (
           <>
+            <section className="mb-5 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="advanced-availability-title">
+              <div>
+                <h3 id="advanced-availability-title" className="text-lg font-bold text-[#06201c]">Advanced availability</h3>
+                <p className="mt-1 text-sm text-[#52736a]">
+                  Leave either booking limit blank to use the platform default: 60 minutes notice and 60 days advance booking.
+                </p>
+              </div>
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <label className="block">
+                  <FieldLabel>Minimum booking notice (minutes)</FieldLabel>
+                  <input type="number" min="0" step="1" value={minNoticeMinutes} onChange={(event) => setMinNoticeMinutes(event.target.value)} className={inputClass()} placeholder="Platform default (60)" />
+                  {hasAttemptedSubmit && minNoticeError ? <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42318]">{minNoticeError}</p> : null}
+                </label>
+                <label className="block">
+                  <FieldLabel>Maximum advance booking (days)</FieldLabel>
+                  <input type="number" min="0" step="1" value={maxAdvanceDays} onChange={(event) => setMaxAdvanceDays(event.target.value)} className={inputClass()} placeholder="Platform default (60)" />
+                  {hasAttemptedSubmit && maxAdvanceError ? <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42318]">{maxAdvanceError}</p> : null}
+                </label>
+              </div>
+              <div className="mt-5 border-t border-[#edf3f0] pt-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-[#06201c]">Blocked date and time ranges</h4>
+                    <p className="mt-1 text-xs text-[#52736a]">Use explicit dates and times. Existing appointments are not cancelled or rescheduled automatically.</p>
+                  </div>
+                  <button type="button" onClick={() => setBlockedPeriods((current) => [...current, createEmptyBlockedPeriodDraft(`blocked-period-${Date.now()}`)])} className="rounded-full border border-[#1f6a58] px-4 py-2 text-sm font-bold text-[#1f6a58]">Add blocked period</button>
+                </div>
+                {hasAttemptedSubmit && Object.values(blockedPeriodsValidation.fieldErrors).length > 0 ? <p role="alert" className="mt-3 text-xs font-semibold text-[#b42318]">Complete or remove each blocked period before creating.</p> : null}
+                <div className="mt-3 space-y-3">
+                  {blockedPeriods.length === 0 ? <p className="text-sm text-[#52736a]">No blocked periods configured.</p> : null}
+                  {blockedPeriods.map((period) => (
+                    <div key={period.id} className="rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-3">
+                      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_1.5fr_auto]">
+                        <label className="block"><FieldLabel>Start date</FieldLabel><input type="date" value={period.startDate} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, startDate: event.target.value } : item))} className={inputClass()} /></label>
+                        <label className="block"><FieldLabel>End date</FieldLabel><input type="date" value={period.endDate} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, endDate: event.target.value } : item))} className={inputClass()} /></label>
+                        <label className="block"><FieldLabel>Start time</FieldLabel><input type="time" value={period.startTime} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, startTime: event.target.value } : item))} className={inputClass()} /></label>
+                        <label className="block"><FieldLabel>End time</FieldLabel><input type="time" value={period.endTime} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, endTime: event.target.value } : item))} className={inputClass()} /></label>
+                        <label className="block"><FieldLabel>Reason (optional)</FieldLabel><textarea value={period.reason} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, reason: event.target.value } : item))} className="mt-1.5 min-h-20 w-full resize-y rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58]" placeholder="Holiday" /></label>
+                        <div className="flex items-end"><button type="button" onClick={() => setBlockedPeriods((current) => current.filter((item) => item.id !== period.id))} className="h-[46px] rounded-full border border-[#f3d0cb] px-4 text-sm font-semibold text-[#b42318]">Remove</button></div>
+                      </div>
+                      {hasAttemptedSubmit && blockedPeriodsValidation.fieldErrors[period.id] ? <p role="alert" className="mt-2 text-xs font-semibold text-[#b42318]">{blockedPeriodsValidation.fieldErrors[period.id]}</p> : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
             <div className="mb-4">
               <h3 className="text-lg font-bold text-[#06201c]">Weekly Schedule</h3>
               <p className="mt-1 text-sm text-[#52736a]">
                 Set bookable days, operating hours, and slot length.
               </p>
+              {hasAttemptedSubmit && availabilityError ? (
+                <p className="mt-2 text-xs font-semibold text-[#b42318]" role="alert">
+                  {availabilityError}
+                </p>
+              ) : null}
             </div>
             <div className="space-y-3">
               {weekdays.map((day, index) => (
@@ -1052,11 +1231,25 @@ export default function ServiceCreateScreen({
                   </p>
                 </div>
                 <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Assigned Provider</p>
+                  <p className="mt-1 text-sm font-semibold text-[#06201c]">{providerName.trim() || "Not assigned"}</p>
+                </div>
+                <div className="md:col-span-2">
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Description</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#06201c]">{serviceDescription.trim() || "Not provided"}</p>
+                </div>
+                <div>
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Duration</p>
                   <p className="mt-1 text-sm font-semibold text-[#06201c]">
                     {isServiceDurationValid ? `${parsedDuration} min` : "Not provided"}
                   </p>
                 </div>
+                {showLegacyBookingApprovalSetting ? <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Booking Approval</p>
+                  <p className="mt-1 text-sm font-semibold text-[#06201c]">
+                    {requiresApproval ? "Approval Required" : "Automatic Confirmation"}
+                  </p>
+                </div> : null}
                 <div>
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">{serviceMediaCopy.bannerLabel}</p>
                   <p className="mt-1 text-sm font-semibold text-[#06201c]">
@@ -1082,6 +1275,14 @@ export default function ServiceCreateScreen({
                   <p className="mt-1 text-sm font-semibold text-[#06201c]">{reviewMaxParticipants}</p>
                 </div>
                 <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Minimum booking notice</p>
+                  <p className="mt-1 text-sm font-semibold text-[#06201c]">{reviewMinNotice}</p>
+                </div>
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Maximum advance booking</p>
+                  <p className="mt-1 text-sm font-semibold text-[#06201c]">{reviewMaxAdvance}</p>
+                </div>
+                <div>
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">
                     Delivery Format
                   </p>
@@ -1089,6 +1290,15 @@ export default function ServiceCreateScreen({
                     {reviewDeliveryFormat}
                   </p>
                 </div>
+                {(deliveryMode === "in_person" || deliveryMode === "hybrid") ? <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Venue Instructions</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm font-semibold text-[#06201c]">{venueInstructions.trim() || "Not provided"}</p>
+                </div> : null}
+                {(deliveryMode === "virtual" || deliveryMode === "hybrid") ? <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Meeting Configuration</p>
+                  <p className="mt-1 text-sm font-semibold text-[#06201c]">{meetingProvider.trim() || "Provider not specified"}{meetingUrl.trim() ? " · Link configured" : " · Link not configured"}</p>
+                  <p className="mt-1 text-xs text-[#52736a]">Passcodes and credentials are not shown in Review.</p>
+                </div> : null}
                 <div>
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">
                     Currency
@@ -1109,6 +1319,22 @@ export default function ServiceCreateScreen({
                     {reviewComplete ? "Ready to publish" : "Incomplete"}
                   </p>
                 </div>
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Blocked Periods</p>
+                {reviewBlockedPeriods.length === 0 ? (
+                  <p className="mt-2 text-sm text-[#52736a]">No blocked periods</p>
+                ) : (
+                  <div className="mt-3 space-y-2">
+                    {reviewBlockedPeriods.map((period, index) => (
+                      <div key={`${period.start_date}-${period.start_time}-${index}`} className="rounded-xl bg-[#f9fcfa] p-3 text-sm">
+                        <p className="font-semibold text-[#06201c]">{period.start_date} to {period.end_date} · {period.start_time}–{period.end_time}</p>
+                        {typeof period.reason === "string" && period.reason.length > 0 ? <p className="mt-1 whitespace-pre-wrap text-[#52736a]">{period.reason}</p> : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-4">

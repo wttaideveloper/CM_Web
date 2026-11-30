@@ -7,6 +7,10 @@ export type ServiceMode = "super-admin" | "enterprise-admin";
 export type EnterpriseOptionsLoader = () => Promise<EnterpriseDto[]>;
 export type EnterpriseLocationsLoader = (enterpriseId: string) => Promise<EnterpriseLocationDto[]>;
 export type EnterpriseLocationLoader = (locationId: string) => Promise<EnterpriseLocationDto>;
+export type ServiceBookingsCountLoader = (
+  serviceIds: readonly string[],
+  signal?: AbortSignal,
+) => Promise<Readonly<Record<string, number>>>;
 
 export type ServiceProviderOption = {
   id: string;
@@ -22,9 +26,15 @@ export type ServicesListScreenProps = {
   detailHrefBase?: string;
   editHrefBase?: string;
   bookingManagementHref?: string;
+  /** Optional batched loader for verified read-only booking totals by Service ID. */
+  serviceBookingsCountLoader?: ServiceBookingsCountLoader;
   enterpriseName?: string;
   enterprisesLoader?: EnterpriseOptionsLoader;
   enterpriseLocationsLoader?: EnterpriseLocationsLoader;
+  /** Optional server-side API base used by an application-specific BFF. */
+  serviceApiBase?: string;
+  /** Optional upload path used by an application-specific BFF. */
+  serviceUploadsApiPath?: string;
   readOnly?: boolean;
 };
 
@@ -32,6 +42,9 @@ export type ServicesListScreenProps = {
 export type ProviderAssignedServicesLoader = (params: {
   providerUserId: string;
   enterpriseId: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
   signal?: AbortSignal;
 }) => Promise<PaginatedServiceList>;
 
@@ -63,6 +76,10 @@ export type ServiceCreateScreenProps = {
   providerOptionsLoader?: ServiceProviderOptionsLoader;
   enterprisesLoader?: EnterpriseOptionsLoader;
   enterpriseLocationsLoader?: EnterpriseLocationsLoader;
+  /** Optional server-side API base used by an application-specific BFF. */
+  serviceApiBase?: string;
+  /** Optional upload path used by an application-specific BFF. */
+  serviceUploadsApiPath?: string;
 };
 
 export type ServiceDetailsScreenProps = {
@@ -71,6 +88,10 @@ export type ServiceDetailsScreenProps = {
   editHrefBase?: string;
   enterprisesLoader?: EnterpriseOptionsLoader;
   enterpriseLocationLoader?: EnterpriseLocationLoader;
+  /** Optional server-side API base used by an application-specific BFF. */
+  serviceApiBase?: string;
+  /** Optional upload path used by an application-specific BFF. */
+  serviceUploadsApiPath?: string;
   readOnly?: boolean;
   blogsTab?: (service: import("../types/service.types").ServiceDto) => ReactNode;
 };
@@ -81,4 +102,8 @@ export type ServiceEditScreenProps = {
   detailHrefBase?: string;
   providerOptionsLoader?: ServiceProviderOptionsLoader;
   enterpriseLocationsLoader?: EnterpriseLocationsLoader;
+  /** Optional server-side API base used by an application-specific BFF. */
+  serviceApiBase?: string;
+  /** Optional upload path used by an application-specific BFF. */
+  serviceUploadsApiPath?: string;
 };

@@ -19,6 +19,8 @@ export interface ServiceBannerImageFieldProps {
   onChange: (value: string | null) => void;
   /** Receives the upload lifecycle so the parent can guard Service submission. */
   onUploadingChange?: (isUploading: boolean) => void;
+  /** Optional upload path used by an application-specific BFF. */
+  uploadApiPath?: string;
   label?: string;
 }
 
@@ -35,13 +37,14 @@ export function ServiceBannerImageField({
   value,
   onChange,
   onUploadingChange,
+  uploadApiPath,
   label = serviceMediaCopy.bannerLabel,
 }: ServiceBannerImageFieldProps) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [lastFile, setLastFile] = useState<File | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
-  const uploadMutation = useMutation({ mutationFn: uploadServiceBannerImage });
+  const uploadMutation = useMutation({ mutationFn: (file: File) => uploadServiceBannerImage(file, uploadApiPath) });
   const persistedUrl = useMemo(() => resolveServiceBannerImageUrl(value), [value]);
   const displayedUrl = previewUrl ?? persistedUrl;
 

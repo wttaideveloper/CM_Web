@@ -9,8 +9,11 @@ import {
   buildServiceBookingStatusUrl,
   buildEnterpriseServiceBookingCancellationRequestsUrl,
   buildEnterpriseServiceBookingsUrl,
+  buildProviderAssignedServiceBookingsUrl,
   getEnterpriseServiceBookingCancellationRequests,
   getEnterpriseServiceBookings,
+  getAllProviderAssignedServiceBookings,
+  getProviderAssignedServiceBookings,
   getServiceBookingDetail,
   getServiceBookingHistory,
   approveServiceBookingCancellation,
@@ -105,6 +108,10 @@ function bookingDetail(id = "booking-1") {
     ],
     allowed_statuses: ["in_progress", "completed", "cancelled"],
     created_by_role: "customer",
+    reference: "BK-0001",
+    stage: "confirmed",
+    source: "customer",
+    refund_status: null,
   };
 }
 
@@ -158,6 +165,31 @@ test("maps the upcoming filter to the documented when parameter", () => {
   assert.equal(url.searchParams.has("status"), false);
 });
 
+test("serializes provider booking filters without changing the enterprise scope", () => {
+  const url = new URL(`http://localhost${buildEnterpriseServiceBookingsUrl({
+    enterpriseId: "enterprise-1",
+    search: "customer",
+    statusFilter: "confirmed",
+    serviceId: "service-1",
+    paymentStatus: "paid",
+    dateFrom: "2026-11-01",
+    dateTo: "2026-11-30",
+    page: 2,
+    pageSize: 10,
+  })}`);
+
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    q: "customer",
+    status: "confirmed",
+    service_id: "service-1",
+    payment_status: "paid",
+    date_from: "2026-11-01",
+    date_to: "2026-11-30",
+    page: "2",
+    page_size: "10",
+  });
+});
+
 test("does not add backend filters for All", () => {
   const url = new URL(`http://localhost${buildEnterpriseServiceBookingsUrl({
     enterpriseId: "enterprise-1",
@@ -168,6 +200,27 @@ test("does not add backend filters for All", () => {
   assert.equal(url.searchParams.has("q"), false);
   assert.equal(url.searchParams.has("status"), false);
   assert.equal(url.searchParams.has("when"), false);
+});
+
+test("builds the Provider-assigned booking collection without an enterprise catalog scope", () => {
+  const url = new URL(`http://localhost${buildProviderAssignedServiceBookingsUrl({
+    search: "customer",
+    statusFilter: "upcoming",
+    dateFrom: "2026-11-01",
+    dateTo: "2026-11-30",
+    page: 2,
+    pageSize: 25,
+  })}`);
+
+  assert.equal(url.pathname, "/api/v1/service-bookings/assigned");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    q: "customer",
+    when: "upcoming",
+    date_from: "2026-11-01",
+    date_to: "2026-11-30",
+    page: "2",
+    page_size: "25",
+  });
 });
 
 test("normalizes booking records and preserves pagination metadata", () => {
@@ -223,6 +276,45 @@ test("passes the enterprise-scoped GET and AbortSignal to the authenticated fetc
 
   assert.match(requestedUrl, /\/api\/v1\/enterprises\/enterprise-1\/service-bookings\?/);
   assert.equal(requestedSignal, controller.signal);
+});
+
+test("passes the Provider-assigned GET and AbortSignal to the authenticated fetcher", async () => {
+  let requestedUrl = "";
+  let requestedSignal: AbortSignal | null | undefined;
+  globalThis.fetch = (async (input, init) => {
+    requestedUrl = String(input);
+    requestedSignal = init?.signal;
+    return jsonResponse({ items: [], total: 0, page: 1, page_size: 10 });
+  }) as typeof fetch;
+
+  const controller = new AbortController();
+  await getProviderAssignedServiceBookings({ statusFilter: "all", page: 1 }, controller.signal);
+
+  assert.match(requestedUrl, /\/api\/v1\/service-bookings\/assigned\?/);
+  assert.equal(requestedSignal, controller.signal);
+});
+
+test("loads every Provider-assigned appointment page for a schedule range", async () => {
+  globalThis.fetch = (async (input) => {
+    const page = new URL(String(input), "http://localhost").searchParams.get("page");
+    return jsonResponse({
+      items: [booking(page === "2" ? "booking-2" : "booking-1")],
+      total: 2,
+      page: Number(page),
+      page_size: 1,
+    });
+  }) as typeof fetch;
+
+  const result = await getAllProviderAssignedServiceBookings({
+    statusFilter: "all",
+    dateFrom: "2026-11-18",
+    dateTo: "2026-11-24",
+    page: 1,
+    pageSize: 1,
+  });
+
+  assert.deepEqual(result.items.map((item) => item.id), ["booking-1", "booking-2"]);
+  assert.equal(result.total, 2);
 });
 
 test("reports backend failures without changing the request scope", async () => {
@@ -351,6 +443,17 @@ test("surfaces status mutation conflicts and does not retry them", async () => {
   assert.equal(calls, 1);
 });
 
+test("keeps approval conflict messages actionable", () => {
+  assert.match(
+    serviceBookingStatusErrorMessage(new ServiceBookingApiError("Transition is no longer allowed.", 409, "INVALID_TRANSITION")),
+    /Transition is no longer allowed/,
+  );
+  assert.match(
+    serviceBookingStatusErrorMessage(new ServiceBookingApiError("Payment is required.", 409, "PAYMENT_REQUIRED")),
+    /Payment is required/,
+  );
+});
+
 test("serializes approval and rejection bodies without refund overrides", async () => {
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   globalThis.fetch = (async (input, init) => {
@@ -399,6 +502,45 @@ test("normalizes detail fields, optional delivery information and embedded histo
     normalizeServiceBookingDetailResponse({ ...bookingDetail(), meeting: { provider: "Zoom", url: "https://meeting.test" }, venue: null }).meeting,
     { provider: "Zoom", url: "https://meeting.test" },
   );
+});
+
+test("preserves expired lifecycle state separately from payment and refund status", () => {
+  const response = normalizeServiceBookingDetailResponse({
+    ...bookingDetail("booking-expired"),
+    status: "expired",
+    stage: "expired",
+    payment_status: "unpaid",
+    refund_status: "pending",
+  });
+
+  assert.equal(response.status, "expired");
+  assert.equal(response.stage, "expired");
+  assert.equal(response.payment_status, "unpaid");
+  assert.equal(response.refund_status, "pending");
+});
+
+test("keeps free customer confirmation and paid customer pending payment distinct", () => {
+  const freeCustomerBooking = normalizeServiceBookingDetailResponse({
+    ...bookingDetail("customer-free"),
+    created_by_role: "customer",
+    status: "confirmed",
+    stage: "confirmed",
+    payment_status: "not_required",
+  });
+  const paidCustomerBooking = normalizeServiceBookingDetailResponse({
+    ...bookingDetail("customer-paid"),
+    created_by_role: "customer",
+    status: "pending",
+    stage: "pending_payment",
+    payment_status: "unpaid",
+    hold_expires_at: "2026-11-26T12:00:00Z",
+  });
+
+  assert.equal(freeCustomerBooking.status, "confirmed");
+  assert.equal(freeCustomerBooking.payment_status, "not_required");
+  assert.equal(paidCustomerBooking.status, "pending");
+  assert.equal(paidCustomerBooking.stage, "pending_payment");
+  assert.equal(paidCustomerBooking.payment_status, "unpaid");
 });
 
 test("preserves the confirmed backend history entry for Enterprise booking details", () => {

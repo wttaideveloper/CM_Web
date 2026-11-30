@@ -101,7 +101,10 @@ function toEnterpriseList(data: EnterpriseDto[] | { items?: EnterpriseDto[] } | 
 export function mapServiceToListItem(
   service: ServiceDto,
   enterpriseNameMap: Record<string, string>,
+  serviceBookingsCountMap?: Readonly<Record<string, number>>,
 ): ServiceListItem {
+  const hasBookingCount = serviceBookingsCountMap !== undefined
+    && Object.prototype.hasOwnProperty.call(serviceBookingsCountMap, service.id);
   return {
     id: service.id,
     enterpriseId: service.enterprise_id,
@@ -117,7 +120,7 @@ export function mapServiceToListItem(
         ? "Inactive"
         : "Active",
     enterprise: enterpriseNameMap[service.enterprise_id] || "Unknown Enterprise",
-    bookings: "—",
+    bookings: hasBookingCount ? String(serviceBookingsCountMap[service.id]) : "—",
     rating: typeof service.rating === "number" && Number.isFinite(service.rating) ? service.rating : null,
     reviewsCount: typeof service.reviews_count === "number" ? service.reviews_count : undefined,
     bannerImage: service.banner_image ?? null,
@@ -132,6 +135,8 @@ export default function ServicesListScreen({
   bookingManagementHref,
   enterpriseName,
   enterprisesLoader = getEnterprises,
+  serviceApiBase,
+  serviceBookingsCountLoader,
   readOnly = false,
 }: ServicesListScreenProps = {}) {
   const [search, setSearch] = useState("");
@@ -155,6 +160,7 @@ export default function ServicesListScreen({
       enterprise_id: enterpriseFilterId ?? enterpriseId,
       category,
       status,
+      serviceApiBase,
       page,
       page_size: SERVICE_PAGE_SIZE,
     }],
@@ -165,7 +171,7 @@ export default function ServicesListScreen({
       status: status || undefined,
       page,
       page_size: SERVICE_PAGE_SIZE,
-    }, signal),
+    }, signal, serviceApiBase),
     staleTime: 30_000,
     retry: 1,
   });
@@ -185,14 +191,28 @@ export default function ServicesListScreen({
     [enterpriseQuery.data],
   );
 
+  const serviceIds = useMemo(
+    () => (serviceQuery.data?.items ?? []).map((service) => service.id),
+    [serviceQuery.data?.items],
+  );
+
+  const serviceBookingsQuery = useQuery({
+    queryKey: ["services", "booking-counts", serviceIds],
+    queryFn: ({ signal }) => serviceBookingsCountLoader?.(serviceIds, signal) ?? Promise.resolve({}),
+    enabled: Boolean(serviceBookingsCountLoader && serviceIds.length > 0),
+    staleTime: 15_000,
+    retry: 1,
+  });
+
   const services = useMemo<ServiceListItem[]>(
     () => (serviceQuery.data?.items ?? []).map((service) => mapServiceToListItem(
       service,
       enterpriseName
         ? { [service.enterprise_id]: enterpriseName }
         : enterpriseNameMap,
+      serviceBookingsQuery.data,
     )),
-    [enterpriseName, enterpriseNameMap, serviceQuery.data?.items],
+    [enterpriseName, enterpriseNameMap, serviceBookingsQuery.data, serviceQuery.data?.items],
   );
 
   const pagination = serviceQuery.data?.pagination;

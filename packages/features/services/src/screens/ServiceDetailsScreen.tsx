@@ -9,11 +9,14 @@ import { getEnterprises, getLocationById, type EnterpriseDto, type EnterpriseLoc
 import { formatCurrency } from "@ihp/shared";
 
 import { activateService, deactivateService, getServiceById } from "../services/service.service";
+import { getServiceBookingSettings, type ServiceBookingSettings } from "../service-booking-operations.service";
+import { formatCancellationRulesSummary } from "../service-validation";
 import type { ServiceDto } from "../types/service.types";
 import type { ServiceDetailsScreenProps } from "../types/service-screen-config.types";
 import { ServiceAvailabilitySchedule } from "./ServiceAvailabilitySchedule";
 import { ServiceBannerImage } from "./ServiceBannerImage";
 import { ServiceReviewsSummary } from "./ServiceReviewsSummary";
+import { formatServiceApprovalState } from "../service-approval";
 import { serviceMediaCopy } from "../service-media-copy.en";
 
 function resolveEnterpriseName(enterprise: EnterpriseDto) {
@@ -44,6 +47,12 @@ function formatMaybeNumber(value: number | undefined, suffix = "") {
   return `${value}${suffix}`;
 }
 
+function formatBookingLimit(value: number | null | undefined, unit: string, defaultValue: number) {
+  return value === null || value === undefined
+    ? `${defaultValue} ${unit} (platform default)`
+    : `${value} ${unit} (configured)`;
+}
+
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
@@ -59,11 +68,15 @@ export default function ServiceDetailsScreen({
   editHrefBase = "/services",
   enterprisesLoader = getEnterprises,
   enterpriseLocationLoader = getLocationById,
+  serviceApiBase,
   readOnly = false,
   blogsTab,
 }: ServiceDetailsScreenProps = {}) {
   const params = useParams<{ id: string }>();
+  const showLegacyBookingApprovalSetting = serviceApiBase?.startsWith("/api/platform-super-admin") === true;
   const [service, setService] = useState<ServiceDto | null>(null);
+  const [bookingSettings, setBookingSettings] = useState<ServiceBookingSettings | null>(null);
+  const [bookingSettingsError, setBookingSettingsError] = useState<string | null>(null);
   const [enterpriseMap, setEnterpriseMap] = useState<Record<string, EnterpriseDto>>({});
   const [locationSummary, setLocationSummary] = useState("Not provided");
   const [dynamicAttributes, setDynamicAttributes] = useState<DynamicAttributeDto[]>([]);
@@ -88,7 +101,7 @@ export default function ServiceDetailsScreen({
       setAccessDenied(null);
 
       const [serviceData, enterpriseData] = await Promise.all([
-        getServiceById(params.id),
+        getServiceById(params.id, serviceApiBase),
         enterprisesLoader(),
       ]);
 
@@ -110,6 +123,8 @@ export default function ServiceDetailsScreen({
       }, {});
 
       setService(serviceData);
+      setBookingSettings(null);
+      setBookingSettingsError(null);
       setEnterpriseMap(nextEnterpriseMap);
       setDynamicAttributes([]);
       setAttributesError(null);
@@ -117,6 +132,20 @@ export default function ServiceDetailsScreen({
       setLocationError(null);
       const serviceLocationId = serviceData.location_id?.trim();
       setIsLoadingLocation(Boolean(serviceLocationId));
+
+      try {
+        setBookingSettings(await getServiceBookingSettings(
+          serviceData.id,
+          undefined,
+          serviceApiBase?.replace(/\/services\/?$/, ""),
+        ));
+      } catch (settingsError) {
+        setBookingSettingsError(
+          settingsError instanceof Error
+            ? settingsError.message
+            : "Booking settings are not available for this Service.",
+        );
+      }
 
       if (serviceLocationId) {
         void (async () => {
@@ -144,6 +173,8 @@ export default function ServiceDetailsScreen({
     } catch (fetchError) {
       setError(fetchError instanceof Error ? fetchError.message : "Unable to load service.");
       setService(null);
+      setBookingSettings(null);
+      setBookingSettingsError(null);
       setEnterpriseMap({});
       setLocationSummary("Not provided");
       setLocationError(null);
@@ -180,7 +211,7 @@ export default function ServiceDetailsScreen({
 
     try {
       setIsTogglingStatus(true);
-      const updatedService = await deactivateService(service.id);
+      const updatedService = await deactivateService(service.id, serviceApiBase);
       setService(updatedService);
     } catch {
       window.alert("Unable to deactivate service.");
@@ -200,7 +231,7 @@ export default function ServiceDetailsScreen({
 
     try {
       setIsTogglingStatus(true);
-      const updatedService = await activateService(service.id);
+      const updatedService = await activateService(service.id, serviceApiBase);
       setService(updatedService);
     } catch {
       window.alert("Unable to activate service.");
@@ -276,6 +307,19 @@ export default function ServiceDetailsScreen({
       : locationSummary;
   const serviceStatus = service.service_status === false ? "Inactive" : "Active";
   const availabilityStatus = service.availability_status === false ? "Unavailable" : "Available";
+  const deliveryModes = bookingSettings?.delivery_modes.length
+    ? bookingSettings.delivery_modes
+    : service.delivery_modes ?? [];
+  const deliveryModeLabel = deliveryModes.length > 0
+    ? deliveryModes.map((mode) => mode.replace("_", " ")).join(", ")
+    : service.delivery_format || "N/A";
+  const cancellationSummary = bookingSettings?.cancellation_policy_summary ||
+    (bookingSettings ? formatCancellationRulesSummary(bookingSettings.cancellation_rules) : null) ||
+    service.cancellation_policy_summary ||
+    service.cancellation_policy ||
+    "N/A";
+  const needsMeetingLink = deliveryModes.includes("virtual") || deliveryModes.includes("hybrid");
+  const blockedPeriods = Array.isArray(service.blocked_periods) ? service.blocked_periods : [];
 
   return (
     <>
@@ -377,7 +421,7 @@ export default function ServiceDetailsScreen({
             value={formatMaybeNumber(service.max_participants)}
           />
           <DetailRow label="Provider / Instructor" value={service.provider_name || "N/A"} />
-          <DetailRow label="Delivery Format" value={service.delivery_format || "N/A"} />
+          <DetailRow label="Delivery Mode" value={deliveryModeLabel} />
           <DetailRow
             label="Package Price"
             value={
@@ -387,7 +431,44 @@ export default function ServiceDetailsScreen({
             }
           />
           <DetailRow label="Currency" value={service.currency || "N/A"} />
-          <DetailRow label="Cancellation Policy" value={service.cancellation_policy || "N/A"} />
+          <DetailRow label="Minimum booking notice" value={formatBookingLimit(service.min_notice_minutes, "minutes", 60)} />
+          <DetailRow label="Maximum advance booking" value={formatBookingLimit(service.max_advance_days, "days", 60)} />
+          {service.venue_instructions ? <DetailRow label="Venue Instructions" value={service.venue_instructions} /> : null}
+          <DetailRow label="Cancellation Policy" value={cancellationSummary} />
+          {showLegacyBookingApprovalSetting ? <DetailRow
+            label="Booking Approval"
+            value={formatServiceApprovalState(bookingSettings?.requires_approval ?? null)}
+          /> : null}
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
+          <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Blocked Periods</p>
+          {blockedPeriods.length === 0 ? (
+            <p className="mt-2 text-sm text-[#52736a]">No blocked periods</p>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {blockedPeriods.map((period, index) => (
+                <div key={`${period.start_date}-${period.start_time}-${index}`} className="rounded-xl border border-[#edf3f0] bg-white p-3 text-sm">
+                  <p className="font-semibold text-[#06201c]">{period.start_date} to {period.end_date} · {period.start_time}–{period.end_time}</p>
+                  {typeof period.reason === "string" && period.reason.length > 0 ? <p className="mt-1 whitespace-pre-wrap text-[#52736a]">{period.reason}</p> : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
+          <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Meeting configuration</p>
+          {bookingSettingsError ? (
+            <p className="mt-2 text-sm text-[#52736a]">Meeting configuration could not be loaded for this authorized view.</p>
+          ) : needsMeetingLink ? (
+            <p className={`mt-2 text-sm font-semibold ${bookingSettings?.meeting_url ? "text-[#16825b]" : "text-[#b7791f]"}`}>
+              {bookingSettings?.meeting_url ? "Manual meeting link configured" : "Meeting link not configured"}
+            </p>
+          ) : (
+            <p className="mt-2 text-sm text-[#52736a]">No virtual meeting configuration required.</p>
+          )}
+          {needsMeetingLink ? <p className="mt-1 text-xs text-[#52736a]">Meeting credentials are limited to authorized configuration surfaces and are not displayed here.</p> : null}
         </div>
 
         <div className="mt-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">

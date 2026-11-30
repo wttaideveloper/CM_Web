@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { getServicesPage } from "../services/service.service";
@@ -22,6 +22,7 @@ import {
   formatServiceBookingSlotReason,
   formatServiceBookingSlotTime,
   formatServiceBookingTimezoneLabel,
+  isEnterpriseManualBookingAllowed,
   validateServiceBookingParticipants,
 } from "../service-booking-operations.models";
 import { serviceBookingCopy } from "../service-booking-copy.en";
@@ -29,6 +30,7 @@ import { serviceBookingCopy } from "../service-booking-copy.en";
 type Props = {
   enterpriseId: string;
   onBookingCreated: (bookingId: string) => void;
+  enabled?: boolean;
 };
 
 const servicePageSize = 20;
@@ -67,7 +69,7 @@ function settingsSummary(settings: ServiceBookingSettings | undefined): string {
   return `${settings.booking_enabled ? serviceBookingCopy.yes : serviceBookingCopy.no} · ${settings.time_zone}`;
 }
 
-export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingCreated }: Props) {
+export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingCreated, enabled = true }: Props) {
   const queryClient = useQueryClient();
   const [serviceSearch, setServiceSearch] = useState("");
   const [serviceId, setServiceId] = useState("");
@@ -84,7 +86,7 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
   const servicesQuery = useQuery({
     queryKey: ["enterprise-bookable-services", enterpriseId, serviceSearch.trim()],
     queryFn: ({ signal }) => getServicesPage({ enterprise_id: enterpriseId, status: "active", search: serviceSearch, page: 1, page_size: servicePageSize }, signal),
-    enabled: Boolean(enterpriseId),
+    enabled: Boolean(enabled && enterpriseId),
     staleTime: 30_000,
     retry: false,
   });
@@ -97,7 +99,7 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
   const settingsQuery = useQuery({
     queryKey: ["service-booking-settings", serviceId],
     queryFn: ({ signal }) => getServiceBookingSettings(serviceId, signal),
-    enabled: Boolean(serviceId),
+    enabled: Boolean(enabled && serviceId),
     retry: false,
   });
   const settings = settingsQuery.data;
@@ -114,7 +116,7 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
       providerId: settings?.provider_user_id ?? undefined,
       timezone: settings?.time_zone,
     }, signal),
-    enabled: Boolean(serviceId && date && !settingsQuery.isPending && !settingsQuery.isError),
+    enabled: Boolean(enabled && serviceId && date && !settingsQuery.isPending && !settingsQuery.isError),
     retry: false,
   });
   const slotDay = slotsQuery.data?.days.find((day) => day.date === date);
@@ -138,7 +140,7 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
             ? serviceBookingCopy.participantsCapacity
             : "";
   const price = getServicePrice(selectedService);
-  const isFreeService = price === 0;
+  const isFreeService = isEnterpriseManualBookingAllowed(price);
 
   useEffect(() => {
     // Participants are form state tied to backend availability; reset them whenever the authoritative slot context changes.
@@ -150,13 +152,28 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
     mutationFn: (payload: CreateServiceBookingPayload) => createEnterpriseServiceBooking(payload, createIdempotencyKey()),
     retry: false,
     onSuccess: (booking) => {
+      const createdServiceId = serviceId;
       setSuccessMessage(serviceBookingCopy.bookingCreatedWithStatus.replace("{{id}}", booking.id).replace("{{status}}", booking.status));
+      setServiceSearch("");
+      setServiceId("");
+      setDate(today());
+      setDeliveryMode("");
       setSelectedSlotKey("");
+      setCustomerName("");
+      setCustomerEmail("");
+      setCustomerPhone("");
+      setParticipants("1");
+      setNotes("");
       void queryClient.invalidateQueries({ queryKey: ["enterprise-service-bookings", enterpriseId] });
-      void queryClient.invalidateQueries({ queryKey: ["service-booking-slots", serviceId] });
+      void queryClient.invalidateQueries({ queryKey: ["service-booking-slots", createdServiceId] });
       onBookingCreated(booking.id);
     },
   });
+
+  const clearTransientSubmissionState = () => {
+    bookingMutation.reset();
+    setSuccessMessage("");
+  };
 
   const formBlockedReason = !selectedService
     ? serviceBookingCopy.chooseService
@@ -202,8 +219,8 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <label className="block">
           <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.chooseService}</span>
-          <input aria-label={serviceBookingCopy.serviceSearchPlaceholder} value={serviceSearch} onChange={(event) => setServiceSearch(event.target.value)} placeholder={serviceBookingCopy.serviceSearchPlaceholder} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" />
-          <select value={serviceId} onChange={(event) => { setServiceId(event.target.value); setDeliveryMode(""); setSelectedSlotKey(""); setParticipants("1"); setSuccessMessage(""); }} className="mt-2 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm">
+          <input aria-label={serviceBookingCopy.serviceSearchPlaceholder} value={serviceSearch} onChange={(event) => { clearTransientSubmissionState(); setServiceSearch(event.target.value); }} placeholder={serviceBookingCopy.serviceSearchPlaceholder} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" />
+          <select value={serviceId} onChange={(event) => { clearTransientSubmissionState(); setServiceId(event.target.value); setDeliveryMode(""); setSelectedSlotKey(""); setParticipants("1"); }} className="mt-2 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm">
             <option value="">{servicesQuery.isPending ? serviceBookingCopy.loadingServices : serviceBookingCopy.chooseService}</option>
             {services.map((service) => <option key={service.id} value={service.id}>{service.service_name}</option>)}
           </select>
@@ -212,7 +229,7 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
         </label>
         <label className="block">
           <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.chooseDate}</span>
-          <input type="date" value={date} onChange={(event) => { setDate(event.target.value); setSelectedSlotKey(""); setParticipants("1"); }} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" />
+          <input type="date" value={date} onChange={(event) => { clearTransientSubmissionState(); setDate(event.target.value); setSelectedSlotKey(""); setParticipants("1"); }} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" />
         </label>
       </div>
 
@@ -223,7 +240,7 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
       {settings && settings.delivery_modes.length > 0 ? (
         <label className="mt-4 block max-w-md">
           <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.chooseDeliveryMode}</span>
-          <select value={effectiveDeliveryMode} onChange={(event) => setDeliveryMode(event.target.value as ServiceBookingDeliveryMode)} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm">
+          <select value={effectiveDeliveryMode} onChange={(event) => { clearTransientSubmissionState(); setDeliveryMode(event.target.value as ServiceBookingDeliveryMode); }} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm">
             <option value="">{serviceBookingCopy.chooseDeliveryMode}</option>
             {settings.delivery_modes.map((mode) => <option key={mode} value={mode}>{mode.replace("_", " ")}</option>)}
           </select>
@@ -241,7 +258,7 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
         <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {slots.map((slot) => {
             const key = `${date}:${slot.starts_at}`;
-            return <button key={key} type="button" aria-pressed={selectedSlotKey === key} aria-label={`${formatSlotTime(slot, slotsQuery.data?.time_zone ?? settings?.time_zone ?? "UTC")}, ${slot.available ? `${slot.available_seats} of ${slot.capacity} seats available` : formatServiceBookingSlotReason(slot.reason)}`} disabled={!slot.available || !slotsQuery.data?.bookable} onClick={() => { setSelectedSlotKey(key); setParticipants("1"); }} className={`rounded-xl border p-3 text-left text-sm ${selectedSlotKey === key ? "border-[#1f6a58] bg-[#f1faf5]" : "border-[#d7e5df]"} disabled:cursor-not-allowed disabled:opacity-50`}>
+            return <button key={key} type="button" aria-pressed={selectedSlotKey === key} aria-label={`${formatSlotTime(slot, slotsQuery.data?.time_zone ?? settings?.time_zone ?? "UTC")}, ${slot.available ? `${slot.available_seats} of ${slot.capacity} seats available` : formatServiceBookingSlotReason(slot.reason)}`} disabled={!slot.available || !slotsQuery.data?.bookable} onClick={() => { clearTransientSubmissionState(); setSelectedSlotKey(key); setParticipants("1"); }} className={`rounded-xl border p-3 text-left text-sm ${selectedSlotKey === key ? "border-[#1f6a58] bg-[#f1faf5]" : "border-[#d7e5df]"} disabled:cursor-not-allowed disabled:opacity-50`}>
               <span className="block font-semibold text-[#06201c]">{formatSlotTime(slot, slotsQuery.data?.time_zone ?? settings?.time_zone ?? "UTC")}</span>
               <span className="mt-1 block text-xs text-[#52736a]">{slot.available ? serviceBookingCopy.availableSeats.replace("{{available}}", String(slot.available_seats)).replace("{{capacity}}", String(slot.capacity)) : formatServiceBookingSlotReason(slot.reason)}</span>
             </button>;
@@ -251,22 +268,21 @@ export default function ServiceBookingOperationsPanel({ enterpriseId, onBookingC
 
       <form onSubmit={submit} className="mt-5 grid gap-4 border-t border-[#edf3f0] pt-5">
         <div className="grid gap-4 sm:grid-cols-2">
-          <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.chooseCustomerName}</span><input required value={customerName} onChange={(event) => setCustomerName(event.target.value)} placeholder={serviceBookingCopy.customerNamePlaceholder} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" /></label>
-          <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.customerEmail}</span><input type="email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" /></label>
-          <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.customerPhone}</span><input value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" /></label>
+          <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.chooseCustomerName}</span><input required value={customerName} onChange={(event) => { clearTransientSubmissionState(); setCustomerName(event.target.value); }} placeholder={serviceBookingCopy.customerNamePlaceholder} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" /></label>
+          <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.customerEmail}</span><input type="email" value={customerEmail} onChange={(event) => { clearTransientSubmissionState(); setCustomerEmail(event.target.value); }} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" /></label>
+          <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.customerPhone}</span><input value={customerPhone} onChange={(event) => { clearTransientSubmissionState(); setCustomerPhone(event.target.value); }} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm" /></label>
           <label>
             <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.participants}</span>
             {singleSeatService ? (
               <span className="mt-1.5 flex h-10 items-center rounded-xl border border-[#d7e5df] bg-[#f8fbf9] px-3 text-sm text-[#52736a]">1</span>
             ) : (
-              <input type="number" min="1" max={selectedSlot?.available_seats || undefined} step="1" value={participants} disabled={!selectedSlot || !selectedSlot.available || bookingMutation.isPending} onChange={(event) => setParticipants(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm disabled:cursor-not-allowed disabled:bg-[#f8fbf9]" />
+              <input type="number" min="1" max={selectedSlot?.available_seats || undefined} step="1" value={participants} disabled={!selectedSlot || !selectedSlot.available || bookingMutation.isPending} onChange={(event) => { clearTransientSubmissionState(); setParticipants(event.target.value); }} className="mt-1.5 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm disabled:cursor-not-allowed disabled:bg-[#f8fbf9]" />
             )}
             <span className="mt-1 block text-xs text-[#52736a]">{singleSeatService ? serviceBookingCopy.participantsSingleSeat : selectedSlot ? `Maximum: ${selectedSlot.available_seats}` : serviceBookingCopy.selectSlot}</span>
           </label>
         </div>
-        <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.notes}</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={serviceBookingCopy.notesPlaceholder} className="mt-1.5 min-h-20 w-full rounded-xl border border-[#d7e5df] px-3 py-2 text-sm" /></label>
-        {settings?.requires_approval ? <p className="text-xs text-[#805900]">{serviceBookingCopy.approvalNotice}</p> : null}
-        {formBlockedReason ? <p className="text-sm text-[#8f3b2f]" role="alert">{formBlockedReason}</p> : null}
+        <label><span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.notes}</span><textarea value={notes} onChange={(event) => { clearTransientSubmissionState(); setNotes(event.target.value); }} placeholder={serviceBookingCopy.notesPlaceholder} className="mt-1.5 min-h-20 w-full rounded-xl border border-[#d7e5df] px-3 py-2 text-sm" /></label>
+        {formBlockedReason && !successMessage ? <p className="text-sm text-[#8f3b2f]" role="alert">{formBlockedReason}</p> : null}
         {bookingMutation.isError ? <p className="text-sm text-[#8f3b2f]" role="alert">{serviceBookingCreationErrorMessage(bookingMutation.error)}</p> : null}
         {successMessage ? <p className="text-sm text-[#1f6a58]" role="status">{successMessage}</p> : null}
         <div className="flex flex-col gap-3 rounded-xl bg-[#f8fbf9] p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -285,7 +301,6 @@ function InlineError({ onRetry }: { onRetry: () => void }) {
 function SettingsSummary({ settings }: { settings: ServiceBookingSettings }) {
   return <div className="mt-4 grid gap-2 rounded-xl bg-[#f8fbf9] p-4 text-xs text-[#52736a] sm:grid-cols-2">
     <span>{serviceBookingCopy.bookingEnabled}: {settings.booking_enabled ? serviceBookingCopy.yes : serviceBookingCopy.no}</span>
-    <span>{serviceBookingCopy.requiresApproval}: {settings.requires_approval ? serviceBookingCopy.yes : serviceBookingCopy.no}</span>
     <span>{serviceBookingCopy.provider}: {settings.provider_name ?? serviceBookingCopy.noValue}</span>
     <span>{serviceBookingCopy.timezone}: {settings.time_zone}</span>
     {settings.venue_instructions ? <span className="sm:col-span-2">{serviceBookingCopy.venueInstructions}: {settings.venue_instructions}</span> : null}

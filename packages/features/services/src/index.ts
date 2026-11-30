@@ -9,8 +9,10 @@ export { default as ProviderSchedulePanel } from "./screens/ProviderSchedulePane
 export { default as ProviderBookingsPanel } from "./screens/ProviderBookingsPanel";
 export { default as ProviderBookingDetailsPanel } from "./screens/ProviderBookingDetailsPanel";
 export { default as ProviderSessionActionsPanel } from "./screens/ProviderSessionActionsPanel";
+export { ServiceBookingReschedulingPanel } from "./screens/ServiceBookingReschedulingPanel";
 export * from "./service-booking.service";
 export * from "./service-booking-operations.service";
+export * from "./service-availability-impact.service";
 export * from "./services/service.service";
 export * from "./service-media";
 export * from "./service-media-copy.en";

@@ -9,6 +9,7 @@ import {
   formatServiceBookingAppointment,
   getServiceBookingPageSummary,
   getServiceBookingStatusLabel,
+  serviceBookingPaymentStatusFilters,
   serviceBookingColumnKeys,
   serviceBookingStatusFilters,
   readServiceBookingIdQueryParam,
@@ -21,6 +22,8 @@ import {
   ServiceBookingApiError,
   type ServiceBookingListItem,
 } from "../service-booking.service";
+import { getServicesPage } from "../services/service.service";
+import type { ServiceDto } from "../types/service.types";
 import { serviceBookingCopy } from "../service-booking-copy.en";
 import { ServiceBookingActionControls } from "./ServiceBookingActionControls";
 import { ServiceBookingCancellationRequestsPanel } from "./ServiceBookingCancellationRequestsPanel";
@@ -28,6 +31,24 @@ import { ServiceBookingDetailsPanel } from "./ServiceBookingDetailsPanel";
 import ServiceBookingOperationsPanel from "./ServiceBookingOperationsPanel";
 
 const SEARCH_DEBOUNCE_MS = 300;
+
+type ServiceBookingManagementTab = "bookings" | "cancellations" | "manual";
+
+const SERVICE_BOOKING_TABS: readonly ServiceBookingManagementTab[] = ["bookings", "cancellations", "manual"];
+const SERVICE_FILTER_PAGE_SIZE = 100;
+
+function readServiceBookingManagementTab(value: string | null): ServiceBookingManagementTab {
+  return value === "cancellations" || value === "manual" ? value : "bookings";
+}
+
+async function getEnterpriseServiceFilterOptions(enterpriseId: string, signal?: AbortSignal): Promise<ServiceDto[]> {
+  const firstPage = await getServicesPage({ enterprise_id: enterpriseId, status: "active", page: 1, page_size: SERVICE_FILTER_PAGE_SIZE }, signal);
+  const pages = [firstPage];
+  for (let page = 2; page <= firstPage.pagination.total_pages; page += 1) {
+    pages.push(await getServicesPage({ enterprise_id: enterpriseId, status: "active", page, page_size: SERVICE_FILTER_PAGE_SIZE }, signal));
+  }
+  return pages.flatMap((page) => page.items).filter((service) => service.enterprise_id === enterpriseId);
+}
 
 type ServiceBookingManagementScreenProps = {
   enterpriseId: string;
@@ -42,18 +63,30 @@ export default function ServiceBookingManagementScreen({
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<ServiceBookingStatusFilter>("all");
+  const [serviceFilter, setServiceFilter] = useState("");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [page, setPage] = useState(1);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const detailsSectionRef = useRef<HTMLElement | null>(null);
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const tabFromUrl = readServiceBookingManagementTab(searchParams.get("tab"));
+  const [activeTab, setActiveTab] = useState<ServiceBookingManagementTab>(tabFromUrl);
   const requestedBookingId = readServiceBookingIdQueryParam(searchParams.get("booking_id"));
   const hasInvalidBookingLink = searchParams.get("booking_id") !== null && requestedBookingId === null;
 
   useEffect(() => {
-    setSelectedBookingId(requestedBookingId);
+    const frameId = window.requestAnimationFrame(() => setSelectedBookingId(requestedBookingId));
+    return () => window.cancelAnimationFrame(frameId);
   }, [requestedBookingId]);
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(() => setActiveTab(tabFromUrl));
+    return () => window.cancelAnimationFrame(frameId);
+  }, [tabFromUrl]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => setDebouncedSearch(search), SEARCH_DEBOUNCE_MS);
@@ -70,28 +103,46 @@ export default function ServiceBookingManagementScreen({
     return () => window.cancelAnimationFrame(frameId);
   }, [selectedBookingId]);
 
+  const dateRangeInvalid = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+
   const request = useMemo(
     () => ({
       enterpriseId,
       search: debouncedSearch,
       statusFilter,
+      serviceId: serviceFilter || undefined,
+      paymentStatus: paymentStatusFilter || undefined,
+      dateFrom: dateRangeInvalid ? undefined : dateFrom || undefined,
+      dateTo: dateRangeInvalid ? undefined : dateTo || undefined,
       page,
       pageSize: SERVICE_BOOKING_PAGE_SIZE,
     }),
-    [debouncedSearch, enterpriseId, page, statusFilter],
+    [dateFrom, dateRangeInvalid, dateTo, debouncedSearch, enterpriseId, page, paymentStatusFilter, serviceFilter, statusFilter],
   );
 
   const bookingsQuery = useQuery({
     queryKey: enterpriseServiceBookingsQueryKey(request),
     queryFn: ({ signal }) => getEnterpriseServiceBookings(request, signal),
-    enabled: Boolean(enterpriseId),
+    enabled: Boolean(enterpriseId && activeTab === "bookings" && !dateRangeInvalid),
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     retry: (failureCount, error) =>
       !(error instanceof ServiceBookingApiError && [401, 403, 404, 422].includes(error.status)) && failureCount < 1,
   });
 
-  const hasFilters = search.trim().length > 0 || statusFilter !== "all";
+  const serviceOptionsQuery = useQuery({
+    queryKey: ["enterprise-service-booking-filter-services", enterpriseId],
+    queryFn: ({ signal }) => getEnterpriseServiceFilterOptions(enterpriseId, signal),
+    enabled: Boolean(enterpriseId && activeTab === "bookings"),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const serviceOptions = useMemo(
+    () => [...(serviceOptionsQuery.data ?? [])].sort((left, right) => left.service_name.localeCompare(right.service_name)),
+    [serviceOptionsQuery.data],
+  );
+
+  const hasFilters = search.trim().length > 0 || statusFilter !== "all" || Boolean(serviceFilter) || Boolean(paymentStatusFilter) || Boolean(dateFrom) || Boolean(dateTo);
   const data = bookingsQuery.data;
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   const currentPage = data?.page ?? page;
@@ -108,6 +159,42 @@ export default function ServiceBookingManagementScreen({
     setSelectedBookingId(null);
   };
 
+  const updateServiceFilter = (value: string) => {
+    setServiceFilter(value);
+    setPage(1);
+    setSelectedBookingId(null);
+  };
+
+  const updatePaymentStatusFilter = (value: string) => {
+    setPaymentStatusFilter(value);
+    setPage(1);
+    setSelectedBookingId(null);
+  };
+
+  const updateDateFrom = (value: string) => {
+    setDateFrom(value);
+    setPage(1);
+    setSelectedBookingId(null);
+  };
+
+  const updateDateTo = (value: string) => {
+    setDateTo(value);
+    setPage(1);
+    setSelectedBookingId(null);
+  };
+
+  const clearFilters = () => {
+    setSearch("");
+    setDebouncedSearch("");
+    setStatusFilter("all");
+    setServiceFilter("");
+    setPaymentStatusFilter("");
+    setDateFrom("");
+    setDateTo("");
+    setPage(1);
+    setSelectedBookingId(null);
+  };
+
   const clearBookingSelection = () => {
     setSelectedBookingId(null);
     if (searchParams.get("booking_id") === null) return;
@@ -116,6 +203,13 @@ export default function ServiceBookingManagementScreen({
     nextSearchParams.delete("booking_id");
     const nextUrl = nextSearchParams.toString() ? `${pathname}?${nextSearchParams.toString()}` : pathname;
     router.replace(nextUrl, { scroll: false });
+  };
+
+  const selectTab = (tab: ServiceBookingManagementTab) => {
+    setActiveTab(tab);
+    const nextSearchParams = new URLSearchParams(searchParams.toString());
+    nextSearchParams.set("tab", tab);
+    router.replace(`${pathname}?${nextSearchParams.toString()}`, { scroll: false });
   };
 
   return (
@@ -136,12 +230,31 @@ export default function ServiceBookingManagementScreen({
       ) : null}
 
       <section className="rounded-2xl border border-[#e8d9a8] bg-[#fffaf0] p-4" role="status">
-        <p className="text-sm font-bold text-[#805900]">{serviceBookingCopy.integrationPending}</p>
+        <p className="text-sm font-bold text-[#805900]">{serviceBookingCopy.lifecycleNotice}</p>
       </section>
 
+      <div role="tablist" aria-label="Service booking management" className="flex flex-wrap gap-1 rounded-2xl border border-[#e1ebe6] bg-white p-1 shadow-sm">
+        {SERVICE_BOOKING_TABS.map((tab) => (
+          <button
+            key={tab}
+            id={`service-booking-tab-${tab}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab}
+            aria-controls={`service-booking-tabpanel-${tab}`}
+            tabIndex={activeTab === tab ? 0 : -1}
+            onClick={() => selectTab(tab)}
+            className={`rounded-xl px-4 py-2.5 text-sm font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] ${activeTab === tab ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a] hover:bg-[#f4faf7]"}`}
+          >
+            {serviceBookingCopy.tabs[tab]}
+          </button>
+        ))}
+      </div>
+
+      <div id="service-booking-tabpanel-bookings" role="tabpanel" aria-labelledby="service-booking-tab-bookings" hidden={activeTab !== "bookings"} className="space-y-5">
       <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-label="Booking filters">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <label className="block w-full lg:max-w-md">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+          <label className="block sm:col-span-2 xl:col-span-2">
             <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.searchLabel}</span>
             <input
               type="search"
@@ -151,7 +264,7 @@ export default function ServiceBookingManagementScreen({
               className="mt-1.5 h-11 w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58]"
             />
           </label>
-          <label className="block w-full lg:max-w-xs">
+          <label className="block">
             <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.statusLabel}</span>
             <select
               value={statusFilter}
@@ -163,17 +276,74 @@ export default function ServiceBookingManagementScreen({
               ))}
             </select>
           </label>
+          <label className="block">
+            <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.serviceFilterLabel}</span>
+            <select
+              value={serviceFilter}
+              onChange={(event) => updateServiceFilter(event.target.value)}
+              disabled={serviceOptionsQuery.isPending || serviceOptionsQuery.isError}
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 text-sm text-[#06201c] outline-none focus:border-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <option value="">{serviceOptionsQuery.isPending ? serviceBookingCopy.serviceOptionsLoading : serviceBookingCopy.allServices}</option>
+              {serviceOptions.map((service) => <option key={service.id} value={service.id}>{service.service_name}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.paymentStatusLabel}</span>
+            <select
+              value={paymentStatusFilter}
+              onChange={(event) => updatePaymentStatusFilter(event.target.value)}
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 text-sm text-[#06201c] outline-none focus:border-[#1f6a58]"
+            >
+              <option value="">{serviceBookingCopy.allPaymentStatuses}</option>
+              {serviceBookingPaymentStatusFilters.map((status) => <option key={status} value={status}>{formatServiceBookingEnum(status)}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.dateFromLabel}</span>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(event) => updateDateFrom(event.target.value)}
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 text-sm text-[#06201c] outline-none focus:border-[#1f6a58]"
+            />
+          </label>
+          <label className="block">
+            <span className="text-sm font-bold text-[#06201c]">{serviceBookingCopy.dateToLabel}</span>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(event) => updateDateTo(event.target.value)}
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 text-sm text-[#06201c] outline-none focus:border-[#1f6a58]"
+            />
+          </label>
         </div>
-        <p className="mt-3 text-xs text-[#7f9d94]">
-          {hasFilters ? serviceBookingCopy.filtersApplied : serviceBookingCopy.filtersConnected}
-        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          {dateRangeInvalid ? (
+            <p role="alert" className="text-xs font-semibold text-[#8f3b2f]">{serviceBookingCopy.dateRangeInvalid}</p>
+          ) : serviceOptionsQuery.isError ? (
+            <p role="alert" className="text-xs font-semibold text-[#8f3b2f]">{serviceBookingCopy.serviceOptionsError}</p>
+          ) : (
+            <p className="text-xs text-[#7f9d94]">{hasFilters ? serviceBookingCopy.filtersApplied : serviceBookingCopy.filtersConnected}</p>
+          )}
+          <button
+            type="button"
+            onClick={clearFilters}
+            disabled={!hasFilters}
+            className="rounded-lg border border-[#cbded5] px-3 py-2 text-xs font-bold text-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {serviceBookingCopy.clearFilters}
+          </button>
+        </div>
       </section>
 
       <section className="overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-sm" aria-labelledby="service-booking-table-title">
         <div className="flex flex-col gap-2 border-b border-[#edf3f0] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <h3 id="service-booking-table-title" className="text-base font-bold text-[#06201c]">Bookings</h3>
           <span className="text-sm text-[#52736a]">
-            {data
+            {dateRangeInvalid
+              ? serviceBookingCopy.dateRangeInvalid
+              : data
               ? `${getServiceBookingPageSummary(currentPage, data.total, data.page_size)} · ${serviceBookingCopy.recordsTotal.replace("{{total}}", String(data.total))}`
               : bookingsQuery.isError ? serviceBookingCopy.loadError : serviceBookingCopy.loading}
           </span>
@@ -199,7 +369,7 @@ export default function ServiceBookingManagementScreen({
                   </td>
                 </tr>
               ) : null}
-              {data && data.items.length === 0 ? (
+              {data && !dateRangeInvalid && data.items.length === 0 ? (
                 <tr>
                   <td colSpan={serviceBookingColumnKeys.length} className="px-5 py-14 text-center">
                     <p className="text-base font-bold text-[#06201c]">
@@ -211,14 +381,14 @@ export default function ServiceBookingManagementScreen({
                   </td>
                 </tr>
               ) : null}
-              {data?.items.map((booking) => (
+              {!dateRangeInvalid ? data?.items.map((booking) => (
                 <BookingRow
                   key={booking.id}
                   booking={booking}
                   isSelected={selectedBookingId === booking.id}
                   onSelect={() => setSelectedBookingId(booking.id)}
                 />
-              ))}
+              )) : null}
             </tbody>
           </table>
         </div>
@@ -229,7 +399,7 @@ export default function ServiceBookingManagementScreen({
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={currentPage <= 1 || bookingsQuery.isFetching || !data}
+              disabled={dateRangeInvalid || currentPage <= 1 || bookingsQuery.isFetching || !data}
               onClick={() => {
                 setSelectedBookingId(null);
                 setPage((current) => Math.max(1, current - 1));
@@ -240,7 +410,7 @@ export default function ServiceBookingManagementScreen({
             </button>
             <button
               type="button"
-              disabled={currentPage >= totalPages || bookingsQuery.isFetching || !data}
+              disabled={dateRangeInvalid || currentPage >= totalPages || bookingsQuery.isFetching || !data}
               onClick={() => {
                 setSelectedBookingId(null);
                 setPage((current) => current + 1);
@@ -253,19 +423,42 @@ export default function ServiceBookingManagementScreen({
         </div>
       </section>
 
-      <div className="grid gap-5 xl:grid-cols-[1.25fr_0.75fr]">
-        <ServiceBookingDetailsPanel
-          bookingId={selectedBookingId}
-          onClearSelection={clearBookingSelection}
-          sectionRef={detailsSectionRef}
-        />
-        <ServiceBookingActionControls key={selectedBookingId ?? "no-booking"} bookingId={selectedBookingId} />
+      {selectedBookingId ? (
+        <div className="space-y-5">
+          <ServiceBookingActionControls
+            key={selectedBookingId}
+            bookingId={selectedBookingId}
+            enabled={activeTab === "bookings"}
+            onReviewCancellation={() => selectTab("cancellations")}
+          />
+          <ServiceBookingDetailsPanel
+            bookingId={selectedBookingId}
+            enabled={activeTab === "bookings"}
+            onClearSelection={clearBookingSelection}
+            sectionRef={detailsSectionRef}
+          />
+        </div>
+      ) : null}
       </div>
+
+      <div id="service-booking-tabpanel-cancellations" role="tabpanel" aria-labelledby="service-booking-tab-cancellations" hidden={activeTab !== "cancellations"}>
+        <ServiceBookingCancellationRequestsPanel
+          enterpriseId={enterpriseId}
+          enabled={activeTab === "cancellations"}
+          onOpenBooking={(bookingId) => {
+            setSelectedBookingId(bookingId);
+            selectTab("bookings");
+          }}
+        />
+      </div>
+
+      <div id="service-booking-tabpanel-manual" role="tabpanel" aria-labelledby="service-booking-tab-manual" hidden={activeTab !== "manual"}>
       <ServiceBookingOperationsPanel
         enterpriseId={enterpriseId}
+        enabled={activeTab === "manual"}
         onBookingCreated={(bookingId) => setSelectedBookingId(bookingId)}
       />
-      <ServiceBookingCancellationRequestsPanel enterpriseId={enterpriseId} onOpenBooking={setSelectedBookingId} />
+      </div>
     </div>
   );
 }

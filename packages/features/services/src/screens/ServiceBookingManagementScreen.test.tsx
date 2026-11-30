@@ -22,12 +22,21 @@ vi.mock("next/navigation", () => ({
 vi.mock("../service-booking.service", () => ({
   SERVICE_BOOKING_PAGE_SIZE: 10,
   ServiceBookingApiError: class ServiceBookingApiError extends Error {},
-  enterpriseServiceBookingsQueryKey: (request: { enterpriseId: string; page: number }) => [
+  enterpriseServiceBookingsQueryKey: (request: { enterpriseId: string; page: number; search?: string; statusFilter?: string; serviceId?: string; paymentStatus?: string; dateFrom?: string; dateTo?: string }) => [
     "enterprise-service-bookings",
     request.enterpriseId,
+    request.search,
+    request.statusFilter,
+    request.serviceId,
+    request.paymentStatus,
+    request.dateFrom,
+    request.dateTo,
     request.page,
   ],
   getEnterpriseServiceBookings: vi.fn(),
+}));
+vi.mock("../services/service.service", () => ({
+  getServicesPage: vi.fn(async () => ({ items: [], pagination: { total_pages: 1 } })),
 }));
 vi.mock("./ServiceBookingDetailsPanel", () => ({
   ServiceBookingDetailsPanel: ({
@@ -127,14 +136,16 @@ beforeEach(() => {
     return 1;
   }) as typeof window.requestAnimationFrame;
   window.cancelAnimationFrame = vi.fn();
-  vi.mocked(useQuery).mockReturnValue({
-    data: { items: bookings, total: bookings.length, page: 1, page_size: 10 },
-    error: null,
-    isError: false,
-    isFetching: false,
-    isPending: false,
-    refetch: vi.fn(),
-  } as never);
+  vi.mocked(useQuery).mockImplementation(((options: { queryKey: readonly unknown[] }) => options.queryKey[0] === "enterprise-service-booking-filter-services"
+    ? { data: [{ id: "service-1", service_name: "Mind-Free Therapy", enterprise_id: "enterprise-1" }], error: null, isError: false, isFetching: false, isPending: false, refetch: vi.fn() }
+    : {
+      data: { items: bookings, total: bookings.length, page: 1, page_size: 10 },
+      error: null,
+      isError: false,
+      isFetching: false,
+      isPending: false,
+      refetch: vi.fn(),
+    }) as never);
 });
 
 afterEach(() => {
@@ -158,18 +169,58 @@ async function renderScreen() {
 }
 
 describe("Service Booking Management details placement", () => {
+  it("defaults to Bookings and exposes the three URL-synchronized tabs", async () => {
+    await renderScreen();
+
+    const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []) as HTMLButtonElement[];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Bookings", "Cancellations", "Manual Booking"]);
+    expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-bookings"]')?.hasAttribute("hidden")).toBe(false);
+    expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-cancellations"]')?.hasAttribute("hidden")).toBe(true);
+    expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-manual"]')?.hasAttribute("hidden")).toBe(true);
+
+    await act(async () => {
+      tabs[1]?.click();
+    });
+    expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-cancellations"]')?.hasAttribute("hidden")).toBe(false);
+    expect(navigation.replace).toHaveBeenCalledWith("/admin/services/bookings?tab=cancellations", { scroll: false });
+
+    await act(async () => {
+      tabs[2]?.click();
+    });
+    expect(tabs[2]?.getAttribute("aria-selected")).toBe("true");
+    expect(navigation.replace).toHaveBeenLastCalledWith("/admin/services/bookings?tab=manual", { scroll: false });
+  });
+
+  it("falls back to Bookings for an unknown tab and preserves unrelated query parameters", async () => {
+    navigation.search = "tab=unknown&booking_id=booking-1&keep=1";
+    await renderScreen();
+
+    const bookingsTab = container?.querySelector('#service-booking-tab-bookings');
+    expect(bookingsTab?.getAttribute("aria-selected")).toBe("true");
+    const manualTab = container?.querySelector('#service-booking-tab-manual') as HTMLButtonElement;
+    await act(async () => {
+      manualTab.click();
+    });
+    expect(navigation.replace).toHaveBeenCalledWith("/admin/services/bookings?tab=manual&booking_id=booking-1&keep=1", { scroll: false });
+  });
+
   it("places details below pagination, scrolls on consecutive selections, and closes without resetting the list", async () => {
     await renderScreen();
 
     const listing = container?.querySelector("[aria-labelledby='service-booking-table-title']");
-    const details = container?.querySelector("[aria-label='booking-details']");
-    expect(listing?.compareDocumentPosition(details as Node) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(details?.compareDocumentPosition(container?.querySelector("[aria-label='manual-booking']") as Node) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(container?.querySelector("[aria-label='booking-details']")).toBeNull();
 
     const viewButtons = Array.from(container?.querySelectorAll("tbody button") ?? []);
     await act(async () => {
       (viewButtons[0] as HTMLButtonElement).click();
     });
+    const details = container?.querySelector("[aria-label='booking-details']");
+    const actions = container?.querySelector("[aria-label='booking-actions']");
+    expect(listing?.compareDocumentPosition(details as Node) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(actions?.compareDocumentPosition(details as Node) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(details?.compareDocumentPosition(container?.querySelector("[aria-label='manual-booking']") as Node) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(container?.querySelector("[data-testid='selected-booking']")?.textContent).toBe("booking-1");
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
 
@@ -193,5 +244,53 @@ describe("Service Booking Management details placement", () => {
 
     expect(container?.querySelector("[data-testid='selected-booking']")?.textContent).toBe("booking-outside-page");
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+
+  it("serializes the supported filters, validates dates, resets pagination, and preserves filters across tabs", async () => {
+    await renderScreen();
+
+    const selects = Array.from(container?.querySelectorAll("select") ?? []) as HTMLSelectElement[];
+    const dateInputs = Array.from(container?.querySelectorAll('input[type="date"]') ?? []) as HTMLInputElement[];
+    expect(selects).toHaveLength(3);
+    Object.defineProperty(selects[1], "value", { value: "service-1", configurable: true });
+    await act(async () => selects[1]?.dispatchEvent(new Event("change", { bubbles: true })));
+    Object.defineProperty(selects[2], "value", { value: "paid", configurable: true });
+    await act(async () => selects[2]?.dispatchEvent(new Event("change", { bubbles: true })));
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setInputValue?.call(dateInputs[0], "2026-11-01");
+      dateInputs[0]?.dispatchEvent(new Event("change", { bubbles: true }));
+      setInputValue?.call(dateInputs[1], "2026-11-30");
+      dateInputs[1]?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const bookingQuery = vi.mocked(useQuery).mock.calls.map(([options]) => options as { queryKey: readonly unknown[]; enabled?: boolean })
+      .filter((options) => options.queryKey[0] === "enterprise-service-bookings").at(-1);
+    expect(bookingQuery?.queryKey).toContain("service-1");
+    expect(bookingQuery?.queryKey).toContain("paid");
+    expect(bookingQuery?.queryKey).toContain("2026-11-01");
+    expect(bookingQuery?.queryKey).toContain("2026-11-30");
+    expect(bookingQuery?.enabled).toBe(true);
+
+    await act(async () => {
+      setInputValue?.call(dateInputs[0], "2026-12-01");
+      dateInputs[0]?.dispatchEvent(new Event("change", { bubbles: true }));
+      setInputValue?.call(dateInputs[1], "2026-11-30");
+      dateInputs[1]?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container?.textContent).toContain("Date from must be on or before Date to.");
+    const invalidBookingQuery = vi.mocked(useQuery).mock.calls.map(([options]) => options as { queryKey: readonly unknown[]; enabled?: boolean })
+      .filter((options) => options.queryKey[0] === "enterprise-service-bookings").at(-1);
+    expect(invalidBookingQuery?.enabled).toBe(false);
+
+    const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []) as HTMLButtonElement[];
+    await act(async () => tabs[2]?.click());
+    await act(async () => tabs[0]?.click());
+    expect((container?.querySelectorAll("select")[1] as HTMLSelectElement).value).toBe("service-1");
+    expect((container?.querySelectorAll("select")[2] as HTMLSelectElement).value).toBe("paid");
+
+    const clear = Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Clear filters") as HTMLButtonElement;
+    expect(clear).not.toBeUndefined();
+    expect(clear.disabled).toBe(false);
   });
 });

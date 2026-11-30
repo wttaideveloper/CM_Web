@@ -52,6 +52,27 @@ test("normalizes generated availability while preserving configured weekly sched
   assert.deepEqual(normalized.availability, [{ day: "Monday", date: "2026-06-22", slots: ["09:00-10:00"] }]);
 });
 
+test("preserves nullable advanced availability fields and blocked-period data", () => {
+  const blockedPeriods = [{
+    start_date: "2026-11-29",
+    end_date: "2026-11-29",
+    start_time: "09:00",
+    end_time: "17:00",
+    reason: null,
+    backend_reference: "preserve-me",
+  }];
+  const normalized = normalizeServiceDetailResponse({
+    service_name: "Wellness consultation",
+    min_notice_minutes: null,
+    max_advance_days: 30,
+    blocked_periods: blockedPeriods,
+  });
+
+  assert.equal(normalized.min_notice_minutes, null);
+  assert.equal(normalized.max_advance_days, 30);
+  assert.deepEqual(normalized.blocked_periods, blockedPeriods);
+});
+
 test("preserves a valid persisted Service banner path during detail normalization", () => {
   const normalized = normalizeServiceDetailResponse({
     service_name: "Yoga class",

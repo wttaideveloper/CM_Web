@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode, Ref } from "react";
+import React, { type ReactNode, type Ref } from "react";
+import { formatCurrency } from "@ihp/shared";
 
 import { formatServiceBookingAppointment, formatServiceBookingEnum } from "../service-booking-management";
 import {
@@ -12,28 +13,34 @@ import {
   ServiceBookingApiError,
 } from "../service-booking.service";
 import { serviceBookingCopy } from "../service-booking-copy.en";
+import { ServiceBookingReschedulingPanel } from "./ServiceBookingReschedulingPanel";
 
 type ServiceBookingDetailsPanelProps = {
   bookingId: string | null;
   onClearSelection: () => void;
+  enabled?: boolean;
   sectionRef?: Ref<HTMLElement>;
+  /** Provider surfaces use the viewer's browser-local timezone; Enterprise keeps its existing display. */
+  displayTimeZone?: string | null;
+  variant?: "enterprise" | "provider";
+  renderProviderActions?: (booking: ServiceBookingDetail) => ReactNode;
 };
 
 const VENUE_FIELDS = ["name", "line1", "line2", "city", "state", "postal_code", "country", "lat", "lng", "phone", "instructions"] as const;
 const MEETING_FIELDS = ["provider", "joins_at", "available", "url", "passcode", "instructions"] as const;
 
 /** Loads and renders one read-only Enterprise Service Booking detail and its history. */
-export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, sectionRef }: ServiceBookingDetailsPanelProps) {
+export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enabled = true, sectionRef, displayTimeZone, variant = "enterprise", renderProviderActions }: ServiceBookingDetailsPanelProps) {
   const detailQuery = useQuery({
     queryKey: ["enterprise-service-booking-detail", bookingId],
     queryFn: ({ signal }) => getServiceBookingDetail(bookingId ?? "", signal),
-    enabled: Boolean(bookingId),
+    enabled: Boolean(enabled && bookingId),
     staleTime: 15_000,
     retry: retryRead,
   });
 
   const isCurrentDetail = Boolean(bookingId && detailQuery.data?.id === bookingId);
-  const historyEndpointEnabled = Boolean(isCurrentDetail && detailQuery.data?.history === undefined);
+  const historyEndpointEnabled = Boolean(enabled && isCurrentDetail && detailQuery.data?.history === undefined);
   const historyQuery = useQuery({
     queryKey: ["enterprise-service-booking-history", bookingId],
     queryFn: ({ signal }) => getServiceBookingHistory(bookingId ?? "", signal),
@@ -47,7 +54,7 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, sectio
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 id="service-booking-details-title" className="text-base font-bold text-[#06201c]">{serviceBookingCopy.detailsTitle}</h3>
-          {bookingId ? <p className="mt-1 break-all font-mono text-xs text-[#52736a]">{bookingId}</p> : null}
+          {bookingId && variant === "enterprise" ? <p className="mt-1 break-all font-mono text-xs text-[#52736a]">{bookingId}</p> : null}
         </div>
         {bookingId ? <button type="button" onClick={onClearSelection} className="rounded-lg border border-[#d7e5df] px-3 py-2 text-sm font-semibold text-[#31594d]">{serviceBookingCopy.closeDetails}</button> : null}
       </div>
@@ -62,6 +69,10 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, sectio
           historyLoading={historyEndpointEnabled && historyQuery.isPending}
           historyError={historyEndpointEnabled ? historyQuery.error : null}
           onRetryHistory={() => void historyQuery.refetch()}
+          displayTimeZone={displayTimeZone}
+          variant={variant}
+          reschedulingEnabled={Boolean(enabled && variant === "enterprise")}
+          renderProviderActions={renderProviderActions}
         />
       ) : null}
     </section>
@@ -93,29 +104,41 @@ function BookingDetailsContent({
   historyLoading,
   historyError,
   onRetryHistory,
+  displayTimeZone,
+  variant,
+  reschedulingEnabled,
+  renderProviderActions,
 }: {
   booking: ServiceBookingDetail;
   history: ServiceBookingHistoryItem[];
   historyLoading: boolean;
   historyError: unknown;
   onRetryHistory: () => void;
+  displayTimeZone?: string | null;
+  variant: "enterprise" | "provider";
+  reschedulingEnabled: boolean;
+  renderProviderActions?: (booking: ServiceBookingDetail) => ReactNode;
 }) {
+  if (variant === "provider") {
+    return <ProviderBookingDetailsContent booking={booking} history={history} historyLoading={historyLoading} historyError={historyError} onRetryHistory={onRetryHistory} displayTimeZone={displayTimeZone} renderProviderActions={renderProviderActions} />;
+  }
+
   return (
     <div className="mt-4 space-y-5">
       <DetailSection title={serviceBookingCopy.section.activity}>
         {historyLoading ? <p role="status" className="text-sm text-[#52736a]">{serviceBookingCopy.historyLoading}</p> : null}
         {historyError ? <ReadError error={historyError} fallback={serviceBookingCopy.historyError} onRetry={onRetryHistory} /> : null}
         {!historyLoading && !historyError && history.length === 0 ? <p className="text-sm text-[#52736a]">{serviceBookingCopy.noHistory}</p> : null}
-        {!historyLoading && !historyError && history.length > 0 ? <HistoryList history={history} timeZone={booking.timezone} /> : null}
+        {!historyLoading && !historyError && history.length > 0 ? <HistoryList history={history} timeZone={displayTimeZone === undefined ? booking.timezone : displayTimeZone} /> : null}
       </DetailSection>
 
       <DetailSection title={serviceBookingCopy.section.appointment}>
         <DetailGrid fields={[
           ["Status", formatServiceBookingEnum(booking.status)],
-          ["Appointment", formatServiceBookingAppointment(booking.starts_at, booking.ends_at, booking.timezone)],
+          ["Appointment", formatServiceBookingAppointment(booking.starts_at, booking.ends_at, booking.timezone, displayTimeZone)],
           ["Created", formatDateTime(booking.created_at)],
-          ["Starts", formatDateTime(booking.starts_at, booking.timezone)],
-          ["Ends", formatDateTime(booking.ends_at, booking.timezone)],
+          ["Starts", formatDateTime(booking.starts_at, displayTimeZone === undefined ? booking.timezone : displayTimeZone)],
+          ["Ends", formatDateTime(booking.ends_at, displayTimeZone === undefined ? booking.timezone : displayTimeZone)],
           ["Duration", `${booking.duration_minutes} minutes`],
           ["Timezone", booking.timezone],
           ["Hold expires", formatDateTime(booking.hold_expires_at)],
@@ -168,6 +191,12 @@ function BookingDetailsContent({
 
       <DetailSection title={serviceBookingCopy.section.status}>
         <DetailGrid fields={[
+          ["Booking reference", booking.reference],
+          ["Source", booking.source ? formatServiceBookingEnum(booking.source) : null],
+          ["Booking status", formatServiceBookingEnum(booking.status)],
+          ["Stage", booking.stage ? formatServiceBookingEnum(booking.stage) : null],
+          ["Payment status", formatServiceBookingEnum(booking.payment_status)],
+          ["Refund status", booking.refund_status ? formatServiceBookingEnum(booking.refund_status) : null],
           ["Allowed statuses", booking.allowed_statuses?.map(formatServiceBookingEnum).join(", ")],
           ["Created by", booking.created_by_role ? formatServiceBookingEnum(booking.created_by_role) : null],
           ["Can reschedule", booking.can_reschedule ? serviceBookingCopy.yes : serviceBookingCopy.no],
@@ -175,6 +204,113 @@ function BookingDetailsContent({
         ]} />
       </DetailSection>
 
+      <ServiceBookingReschedulingPanel booking={booking} enabled={reschedulingEnabled} />
+
+    </div>
+  );
+}
+
+function ProviderBookingDetailsContent({
+  booking,
+  history,
+  historyLoading,
+  historyError,
+  onRetryHistory,
+  displayTimeZone,
+  renderProviderActions,
+}: {
+  booking: ServiceBookingDetail;
+  history: ServiceBookingHistoryItem[];
+  historyLoading: boolean;
+  historyError: unknown;
+  onRetryHistory: () => void;
+  displayTimeZone?: string | null;
+  renderProviderActions?: (booking: ServiceBookingDetail) => ReactNode;
+}) {
+  const displayZone = displayTimeZone === undefined ? booking.timezone : displayTimeZone;
+  const customerName = booking.customer.name || booking.customer.email;
+
+  return (
+    <div className="mt-4 space-y-4">
+      <div className="rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="text-lg font-bold text-[#06201c]">{booking.service_name}</h4>
+            {customerName ? <p className="mt-1 text-sm font-semibold text-[#31594d]">{customerName}</p> : null}
+            <p className="mt-1 text-sm text-[#52736a]">{formatServiceBookingAppointment(booking.starts_at, booking.ends_at, booking.timezone, displayTimeZone)}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <span className="rounded-full bg-[#e8f6ee] px-2.5 py-1 text-xs font-bold text-[#16825b]">{formatServiceBookingEnum(booking.status)}</span>
+            <span className="rounded-full bg-[#eef4ff] px-2.5 py-1 text-xs font-bold text-[#315ea8]">{formatServiceBookingEnum(booking.payment_status)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <DetailSection title={serviceBookingCopy.section.appointment}>
+          <DetailGrid hideEmpty fields={[
+            ["Starts", formatDateTime(booking.starts_at, displayZone)],
+            ["Ends", formatDateTime(booking.ends_at, displayZone)],
+            ["Duration", `${booking.duration_minutes} minutes`],
+            ["Timezone", booking.timezone],
+          ]} />
+        </DetailSection>
+
+        <DetailSection title={serviceBookingCopy.section.customer}>
+          <DetailGrid hideEmpty fields={[
+            ["Name", booking.customer.name],
+            ["Email", booking.customer.email],
+            ["Phone", booking.customer.phone],
+          ]} />
+        </DetailSection>
+
+        <DetailSection title={serviceBookingCopy.section.service}>
+          <DetailGrid hideEmpty fields={[
+            ["Service", booking.service_name],
+            ["Enterprise", booking.enterprise_name || booking.enterprise_id],
+            ["Assigned Provider", booking.provider_name || booking.provider_id],
+          ]} />
+        </DetailSection>
+
+        <DetailSection title={serviceBookingCopy.section.payment}>
+          <DetailGrid hideEmpty fields={[
+            ["Amount", formatCurrency(booking.amount, booking.currency ?? undefined)],
+            ["Payment status", formatServiceBookingEnum(booking.payment_status)],
+            ["Payment ID", booking.payment_id],
+          ]} />
+        </DetailSection>
+      </div>
+
+      <DetailSection title={serviceBookingCopy.section.delivery}>
+        <p className="text-sm font-semibold text-[#06201c]">{formatServiceBookingEnum(booking.delivery_mode)}</p>
+        {booking.delivery_mode === "in_person" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.venue} fields={VENUE_FIELDS} emptyLabel={serviceBookingCopy.noVenueDetails} showEmpty={false} className="mt-3" /> : null}
+        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.meeting} fields={MEETING_FIELDS} emptyLabel={serviceBookingCopy.noMeetingDetails} showEmpty={false} className="mt-3" /> : null}
+      </DetailSection>
+
+      <DetailSection title={serviceBookingCopy.section.activity}>
+        {historyLoading ? <p role="status" className="text-sm text-[#52736a]">{serviceBookingCopy.historyLoading}</p> : null}
+        {historyError ? <ReadError error={historyError} fallback={serviceBookingCopy.historyError} onRetry={onRetryHistory} /> : null}
+        {!historyLoading && !historyError && history.length === 0 ? <p className="text-sm text-[#52736a]">{serviceBookingCopy.noHistory}</p> : null}
+        {!historyLoading && !historyError && history.length > 0 ? <HistoryList history={history} timeZone={displayZone} compact /> : null}
+      </DetailSection>
+
+      <details className="rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-3">
+        <summary className="cursor-pointer text-sm font-bold text-[#31594d]">Additional information</summary>
+        <div className="mt-3 space-y-3">
+          <DetailGrid hideEmpty fields={[
+            ["Booking ID", booking.id],
+            ["Service ID", booking.service_id],
+            ["Provider ID", booking.provider_id],
+            ["Customer ID", booking.customer.user_id],
+            ["Created", formatDateTime(booking.created_at, displayZone)],
+            ["Notes", booking.notes],
+          ]} />
+          <RecordFields value={booking.venue} fields={booking.venue ? Object.keys(booking.venue) : []} emptyLabel={serviceBookingCopy.noVenueDetails} showEmpty={false} />
+          <RecordFields value={booking.meeting} fields={booking.meeting ? Object.keys(booking.meeting) : []} emptyLabel={serviceBookingCopy.noMeetingDetails} showEmpty={false} />
+        </div>
+      </details>
+
+      {renderProviderActions?.(booking)}
     </div>
   );
 }
@@ -183,11 +319,12 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
   return <section className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4"><h4 className="text-xs font-bold uppercase tracking-[0.1em] text-[#7f9d94]">{title}</h4><div className="mt-3">{children}</div></section>;
 }
 
-function DetailGrid({ fields, className = "" }: { fields: readonly [string, string | number | null | undefined][]; className?: string }) {
-  return <dl className={`grid gap-x-4 gap-y-3 sm:grid-cols-2 ${className}`}>{fields.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs font-semibold text-[#52736a]">{label}</dt><dd className="mt-1 break-words text-sm text-[#06201c]">{value === null || value === undefined || value === "" ? serviceBookingCopy.noValue : String(value)}</dd></div>)}</dl>;
+function DetailGrid({ fields, className = "", hideEmpty = false }: { fields: readonly [string, string | number | null | undefined][]; className?: string; hideEmpty?: boolean }) {
+  const visibleFields = hideEmpty ? fields.filter(([, value]) => value !== null && value !== undefined && value !== "") : fields;
+  return visibleFields.length > 0 ? <dl className={`grid gap-x-4 gap-y-3 sm:grid-cols-2 ${className}`}>{visibleFields.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs font-semibold text-[#52736a]">{label}</dt><dd className="mt-1 break-words text-sm text-[#06201c]">{value === null || value === undefined || value === "" ? serviceBookingCopy.noValue : String(value)}</dd></div>)}</dl> : null;
 }
 
-function RecordFields({ value, fields, emptyLabel, className = "" }: { value: Record<string, unknown> | null; fields: readonly string[]; emptyLabel: string; className?: string }) {
+function RecordFields({ value, fields, emptyLabel, className = "", showEmpty = true }: { value: Record<string, unknown> | null; fields: readonly string[]; emptyLabel: string; className?: string; showEmpty?: boolean }) {
   const displayFields = fields.flatMap((key) => {
     const fieldValue = value?.[key];
     if (typeof fieldValue !== "string" && typeof fieldValue !== "number" && typeof fieldValue !== "boolean") return [];
@@ -197,14 +334,17 @@ function RecordFields({ value, fields, emptyLabel, className = "" }: { value: Re
     return [[formatServiceBookingEnum(key), displayValue === "" ? serviceBookingCopy.noValue : displayValue] as [string, string | number]];
   });
 
-  return displayFields.length > 0 ? <DetailGrid fields={displayFields} className={className} /> : <p className={`text-sm text-[#52736a] ${className}`}>{emptyLabel}</p>;
+  return displayFields.length > 0 ? <DetailGrid fields={displayFields} className={className} /> : showEmpty ? <p className={`text-sm text-[#52736a] ${className}`}>{emptyLabel}</p> : null;
 }
 
-function HistoryList({ history, timeZone }: { history: ServiceBookingHistoryItem[]; timeZone: string }) {
+function HistoryList({ history, timeZone, compact = false }: { history: ServiceBookingHistoryItem[]; timeZone: string | null; compact?: boolean }) {
+  if (compact) {
+    return <ol className="space-y-2">{history.map((entry, index) => <li key={`${entry.at ?? "entry"}-${index}`} className="border-l-2 border-[#b6dfce] pl-3"><div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><p className="text-sm font-semibold text-[#06201c]">{formatServiceBookingEnum(entry.action)}</p>{entry.at ? <time className="text-xs text-[#7f9d94]">{formatDateTime(entry.at, timeZone)}</time> : null}</div>{entry.from_status || entry.to_status ? <p className="mt-0.5 text-xs text-[#52736a]">{entry.from_status ? formatServiceBookingEnum(entry.from_status) : "New"} → {entry.to_status ? formatServiceBookingEnum(entry.to_status) : "Updated"}</p> : null}{entry.actor_name || entry.actor_role ? <p className="mt-0.5 text-xs text-[#52736a]">Actor: {entry.actor_name || entry.actor_role}</p> : null}{entry.reason ? <p className="mt-1 text-xs text-[#31594d]">{entry.reason}</p> : null}</li>)}</ol>;
+  }
   return <ol className="space-y-3">{history.map((entry, index) => <li key={`${entry.at ?? "entry"}-${index}`} className="rounded-xl border border-[#e1ebe6] bg-white p-3"><p className="text-sm font-semibold text-[#06201c]">{formatServiceBookingEnum(entry.action)}</p><DetailGrid fields={[["From", entry.from_status ? formatServiceBookingEnum(entry.from_status) : null], ["To", entry.to_status ? formatServiceBookingEnum(entry.to_status) : null], ["Actor", entry.actor_name || entry.actor_role], ["When", formatDateTime(entry.at, timeZone)], ["Reason", entry.reason]]} className="mt-2" /></li>)}</ol>;
 }
 
-function formatDateTime(value: string | null | undefined, timeZone?: string): string | null {
+function formatDateTime(value: string | null | undefined, timeZone?: string | null): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;

@@ -14,18 +14,46 @@ import {
 import { getEnterpriseLocations, type EnterpriseLocationDto } from "@ihp/enterprises";
 
 import { getServiceById, updateService } from "../services/service.service";
+import { getServiceBookingSettings, type ServiceBookingSettings } from "../service-booking-operations.service";
+import {
+  buildServiceAvailabilityImpactChange,
+  getServiceAvailabilityImpact,
+  serviceAvailabilityImpactChangeKey,
+  serviceAvailabilityImpactErrorMessage,
+  type ServiceAvailabilityImpactResponse,
+} from "../service-availability-impact.service";
 import { SERVICE_CATEGORY_OPTIONS } from "../constants/service-category-options";
 import {
   buildServiceAvailabilitySchedule,
+  cancellationRulesDraftFromRules,
+  createEmptyCancellationRulesDraft,
+  formatCancellationRulesSummary,
+  hasServiceAvailabilityScheduleChanged,
   parseOptionalMaxParticipants,
+  buildServiceBlockedPeriods,
+  blockedPeriodDraftsFromPeriods,
+  createEmptyBlockedPeriodDraft,
+  validateOptionalNonNegativeInteger,
+  parseNullableNonNegativeInteger,
+  validateServiceBlockedPeriods,
+  validateCancellationRules,
   validateMaxParticipants,
+  validateMeetingInstructions,
+  validateMeetingProvider,
+  validateMeetingUrl,
+  validateServiceDeliveryMode,
+  validateServiceDuration,
+  validateServicePrice,
   validateServiceSchedule,
   type ServiceScheduleDraft,
+  type ServiceBlockedPeriodDraft,
+  type ServiceCancellationRulesDraft,
 } from "../service-validation";
 import { buildServiceBannerUpdatePayload } from "../service-media";
 import { serviceMediaCopy } from "../service-media-copy.en";
+import { buildServiceApprovalUpdatePayload, canEditServiceApproval, formatServiceApprovalState, serviceApprovalCopy } from "../service-approval";
 import { ServiceBannerImageField } from "./ServiceBannerImageField";
-import type { AvailabilityScheduleItem, ServiceDto } from "../types/service.types";
+import type { AvailabilityScheduleItem, ServiceBlockedPeriod, ServiceDeliveryMode, ServiceDto } from "../types/service.types";
 import type {
   ServiceEditScreenProps,
   ServiceProviderOption,
@@ -90,7 +118,7 @@ function generateHourlyTimeOptions() {
 
 const deliveryFormatOptions = [
   { value: "in_person", label: "In-person" },
-  { value: "virtual", label: "Virtual (Zoom)" },
+  { value: "virtual", label: "Virtual" },
   { value: "hybrid", label: "Hybrid" },
 ];
 
@@ -98,12 +126,6 @@ const currencyOptions = [
   { value: "USD", label: "USD ($)" },
   { value: "INR", label: "INR (₹)" },
   { value: "EUR", label: "EUR (€)" },
-];
-
-const cancellationPolicyOptions = [
-  { value: "24-hour cancellation required", label: "Flexible - full refund 24hrs before" },
-  { value: "Reschedule only", label: "Moderate - reschedule only" },
-  { value: "No refund", label: "Strict - no refund" },
 ];
 
 const timeOptions = generateHourlyTimeOptions();
@@ -129,6 +151,13 @@ function resolveOptionValue(value: string | undefined, options: { value: string;
   );
 
   return match?.value ?? value.trim();
+}
+
+function resolveDeliveryMode(settings: ServiceBookingSettings, legacyValue?: string | null): ServiceDeliveryMode | "" {
+  const configured = settings.delivery_modes.find((mode) => mode === "in_person" || mode === "virtual" || mode === "hybrid");
+  if (configured) return configured;
+  const normalizedLegacy = resolveOptionValue(legacyValue ?? "", deliveryFormatOptions);
+  return normalizedLegacy as ServiceDeliveryMode | "";
 }
 
 function hasCategoryOption(value: string) {
@@ -201,23 +230,46 @@ export default function ServiceEditScreen({
   detailHrefBase = "/services",
   providerOptionsLoader,
   enterpriseLocationsLoader = getEnterpriseLocations,
+  serviceApiBase,
+  serviceUploadsApiPath,
 }: ServiceEditScreenProps = {}) {
   const router = useRouter();
   const params = useParams<{ id: string }>();
+  const showLegacyBookingApprovalSetting = serviceApiBase?.startsWith("/api/platform-super-admin") === true;
   const [service, setService] = useState<ServiceDto | null>(null);
   const [serviceName, setServiceName] = useState("");
   const [serviceDescription, setServiceDescription] = useState("");
   const [serviceCategory, setServiceCategory] = useState("");
   const [servicePrice, setServicePrice] = useState("");
   const [duration, setDuration] = useState("");
+  const [requiresApproval, setRequiresApproval] = useState<boolean | null>(null);
   const [maxParticipants, setMaxParticipants] = useState("");
   const [providerName, setProviderName] = useState("");
   const [providerUserId, setProviderUserId] = useState("");
-  const [deliveryFormat, setDeliveryFormat] = useState("");
+  const [deliveryMode, setDeliveryMode] = useState<ServiceDeliveryMode | "">("");
+  const [venueInstructions, setVenueInstructions] = useState("");
+  const [meetingProvider, setMeetingProvider] = useState("");
+  const [meetingUrl, setMeetingUrl] = useState("");
+  const [meetingPasscode, setMeetingPasscode] = useState("");
+  const [meetingInstructions, setMeetingInstructions] = useState("");
   const [packagePrice, setPackagePrice] = useState("");
   const [currency, setCurrency] = useState("");
-  const [cancellationPolicy, setCancellationPolicy] = useState("");
+  const [cancellationRules, setCancellationRules] = useState<ServiceCancellationRulesDraft>(() => createEmptyCancellationRulesDraft());
+  const [cancellationPolicySummary, setCancellationPolicySummary] = useState<string | null>(null);
+  const [isLoadingBookingSettings, setIsLoadingBookingSettings] = useState(false);
+  const [bookingSettingsLoaded, setBookingSettingsLoaded] = useState(false);
+  const [bookingSettingsError, setBookingSettingsError] = useState<string | null>(null);
   const [weekdays, setWeekdays] = useState<WeekdaySchedule[]>(() => createInitialWeekdays());
+  const [initialAvailabilitySchedule, setInitialAvailabilitySchedule] = useState<AvailabilityScheduleItem[] | null>(null);
+  const [initialDurationMinutes, setInitialDurationMinutes] = useState<number | null>(null);
+  const [initialMaxParticipants, setInitialMaxParticipants] = useState<number | null>(null);
+  const [minNoticeMinutes, setMinNoticeMinutes] = useState("");
+  const [maxAdvanceDays, setMaxAdvanceDays] = useState("");
+  const [blockedPeriods, setBlockedPeriods] = useState<ServiceBlockedPeriodDraft[]>([]);
+  const [initialBlockedPeriods, setInitialBlockedPeriods] = useState<ServiceBlockedPeriod[] | null>(null);
+  const [availabilityImpact, setAvailabilityImpact] = useState<ServiceAvailabilityImpactResponse | null>(null);
+  const [availabilityImpactKey, setAvailabilityImpactKey] = useState<string | null>(null);
+  const [availabilityImpactError, setAvailabilityImpactError] = useState<string | null>(null);
   const [serviceStatus, setServiceStatus] = useState(true);
   const [customAttributes, setCustomAttributes] = useState<ServiceAttributeRow[]>([]);
   const [locationId, setLocationId] = useState("");
@@ -232,11 +284,46 @@ export default function ServiceEditScreen({
   const [isBannerUploading, setIsBannerUploading] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const availabilitySchedule = buildServiceAvailabilitySchedule(weekdays);
+  const scheduleChanged = hasServiceAvailabilityScheduleChanged(
+    initialAvailabilitySchedule,
+    availabilitySchedule,
+  );
+  const currentDurationMinutes = optionalNumber(duration) ?? null;
+  const currentMaxParticipants = parseOptionalMaxParticipants(maxParticipants) ?? null;
+  const currentBlockedPeriods = blockedPeriods.length === 0 && initialBlockedPeriods === null
+    ? null
+    : buildServiceBlockedPeriods(blockedPeriods);
+  const availabilityImpactChange = buildServiceAvailabilityImpactChange({
+    initialAvailability: initialAvailabilitySchedule,
+    currentAvailability: availabilitySchedule,
+    initialMaxParticipants,
+    currentMaxParticipants,
+    initialDurationMinutes,
+    currentDurationMinutes,
+    initialBlockedPeriods,
+    currentBlockedPeriods,
+  });
+  const currentAvailabilityImpactKey = serviceAvailabilityImpactChangeKey(availabilityImpactChange);
+  const hasCurrentAvailabilityImpact = Boolean(
+    currentAvailabilityImpactKey && availabilityImpactKey === currentAvailabilityImpactKey && availabilityImpact,
+  );
   const scheduleValidation = validateServiceSchedule(availabilitySchedule);
   const maxParticipantsError = validateMaxParticipants(maxParticipants);
+  const minNoticeError = validateOptionalNonNegativeInteger(minNoticeMinutes, "Minimum booking notice");
+  const maxAdvanceError = validateOptionalNonNegativeInteger(maxAdvanceDays, "Maximum advance booking period");
+  const blockedPeriodsValidation = validateServiceBlockedPeriods(blockedPeriods);
+  const servicePriceError = validateServicePrice(servicePrice);
+  const serviceDurationError = validateServiceDuration(duration);
+  const cancellationRulesValidation = validateCancellationRules(cancellationRules);
+  const deliveryModeError = validateServiceDeliveryMode(deliveryMode);
+  const meetingUrlError = validateMeetingUrl(meetingUrl);
+  const meetingProviderError = validateMeetingProvider(meetingProvider);
+  const meetingInstructionsError = validateMeetingInstructions(meetingInstructions);
+  const meetingConfigurationError = meetingUrlError || meetingProviderError || meetingInstructionsError;
 
   async function fetchLocations(enterpriseId: string, nextLocationId?: string | null) {
     if (!enterpriseId) {
@@ -274,10 +361,18 @@ export default function ServiceEditScreen({
       setError(null);
       setAccessDenied(null);
 
-      const data = await getServiceById(params.id);
+      const data = await getServiceById(params.id, serviceApiBase);
 
       if (enterpriseFilterId && data.enterprise_id !== enterpriseFilterId) {
         setService(null);
+        setInitialAvailabilitySchedule(null);
+        setInitialDurationMinutes(null);
+        setInitialMaxParticipants(null);
+        setInitialBlockedPeriods(null);
+        setBlockedPeriods([]);
+        setAvailabilityImpact(null);
+        setAvailabilityImpactKey(null);
+        setAvailabilityImpactError(null);
         setLocationOptions([]);
         setLocationId("");
         setLocationError(null);
@@ -292,19 +387,78 @@ export default function ServiceEditScreen({
       setServicePrice(String(data.service_price ?? ""));
       setDuration(String(data.duration ?? ""));
       setMaxParticipants(String(data.max_participants ?? ""));
+      setMinNoticeMinutes(data.min_notice_minutes == null ? "" : String(data.min_notice_minutes));
+      setMaxAdvanceDays(data.max_advance_days == null ? "" : String(data.max_advance_days));
+      setInitialBlockedPeriods(data.blocked_periods == null ? null : data.blocked_periods.map((period) => ({ ...period })));
+      setBlockedPeriods(blockedPeriodDraftsFromPeriods(data.blocked_periods));
+      setInitialDurationMinutes(
+        typeof data.duration === "number" && Number.isFinite(data.duration)
+          ? data.duration
+          : typeof data.duration_minutes === "number" && Number.isFinite(data.duration_minutes)
+            ? data.duration_minutes
+            : null,
+      );
+      setInitialMaxParticipants(
+        typeof data.max_participants === "number" && Number.isFinite(data.max_participants)
+          ? data.max_participants
+          : null,
+      );
+      setAvailabilityImpact(null);
+      setAvailabilityImpactKey(null);
+      setAvailabilityImpactError(null);
       setProviderName(data.provider_name || "");
       setProviderUserId(data.provider_user_id || "");
-      setDeliveryFormat(resolveOptionValue(data.delivery_format, deliveryFormatOptions));
+      setDeliveryMode((data.delivery_modes?.[0] ?? resolveOptionValue(data.delivery_format, deliveryFormatOptions)) as ServiceDeliveryMode | "");
+      setVenueInstructions(data.venue_instructions ?? "");
+      setMeetingProvider(data.meeting_provider ?? "");
+      setMeetingUrl(data.meeting_url ?? "");
+      setMeetingPasscode(data.meeting_passcode ?? "");
+      setMeetingInstructions(data.meeting_instructions ?? "");
       setPackagePrice(String(data.package_price ?? ""));
       setCurrency(resolveOptionValue(data.currency, currencyOptions));
-      setCancellationPolicy(resolveOptionValue(data.cancellation_policy, cancellationPolicyOptions));
-      setWeekdays(buildWeekdayState(data.availability_schedule));
+      setCancellationRules(cancellationRulesDraftFromRules(data.cancellation_rules));
+      setCancellationPolicySummary(data.cancellation_policy_summary ?? data.cancellation_policy ?? null);
+      setBookingSettingsLoaded(false);
+      setBookingSettingsError(null);
+      setRequiresApproval(null);
+      setIsLoadingBookingSettings(true);
+      const loadedWeekdays = buildWeekdayState(data.availability_schedule);
+      setWeekdays(loadedWeekdays);
+      setInitialAvailabilitySchedule(buildServiceAvailabilitySchedule(loadedWeekdays));
       setServiceStatus(data.service_status !== false);
       setLocationId(data.location_id ?? "");
       setOriginalBannerImage(data.banner_image ?? null);
       setBannerImage(data.banner_image ?? null);
       setLocationError(null);
       void fetchLocations(data.enterprise_id, data.location_id ?? "");
+
+      try {
+        const settings = await getServiceBookingSettings(
+          data.id,
+          undefined,
+          serviceApiBase?.replace(/\/services\/?$/, ""),
+        );
+        setRequiresApproval(settings.requires_approval ?? null);
+        setDeliveryMode(resolveDeliveryMode(settings, data.delivery_format));
+        setVenueInstructions(settings.venue_instructions ?? "");
+        setMeetingProvider(settings.meeting_provider ?? "");
+        setMeetingUrl(settings.meeting_url ?? "");
+        setMeetingPasscode(settings.meeting_passcode ?? "");
+        setMeetingInstructions(settings.meeting_instructions ?? "");
+        setCancellationRules(cancellationRulesDraftFromRules(settings.cancellation_rules));
+        setCancellationPolicySummary(settings.cancellation_policy_summary ?? settings.cancellation_policy ?? null);
+        setBookingSettingsLoaded(true);
+      } catch (settingsError) {
+        setRequiresApproval(null);
+        setBookingSettingsLoaded(false);
+        setBookingSettingsError(
+          settingsError instanceof Error
+            ? settingsError.message
+            : "Booking settings could not be loaded. Configuration editing is disabled.",
+        );
+      } finally {
+        setIsLoadingBookingSettings(false);
+      }
 
       try {
         const attributes = await getDynamicAttributes("service", data.id);
@@ -315,9 +469,21 @@ export default function ServiceEditScreen({
     } catch (fetchError) {
       setError(fetchError instanceof Error ? fetchError.message : "Unable to load service.");
       setService(null);
+      setInitialAvailabilitySchedule(null);
+      setInitialDurationMinutes(null);
+      setInitialMaxParticipants(null);
+      setInitialBlockedPeriods(null);
+      setBlockedPeriods([]);
+      setAvailabilityImpact(null);
+      setAvailabilityImpactKey(null);
+      setAvailabilityImpactError(null);
       setLocationOptions([]);
       setLocationId("");
       setLocationError(null);
+      setBookingSettingsLoaded(false);
+      setBookingSettingsError(null);
+      setRequiresApproval(null);
+      setIsLoadingBookingSettings(false);
     } finally {
       setIsLoading(false);
     }
@@ -357,40 +523,112 @@ export default function ServiceEditScreen({
     };
   }, [enterpriseFilterId, providerOptionsLoader]);
 
+  function validateServiceEditForm(): boolean {
+    setHasAttemptedSubmit(true);
+    const trimmedName = serviceName.trim();
+    const trimmedDescription = serviceDescription.trim();
+    const trimmedCategory = serviceCategory.trim();
+    const configurationValidationError = bookingSettingsLoaded
+      ? Object.values(cancellationRulesValidation.fieldErrors)[0] ||
+        deliveryModeError ||
+        meetingConfigurationError
+      : null;
+
+    if (
+      !trimmedName ||
+      !trimmedDescription ||
+      !trimmedCategory ||
+      servicePriceError ||
+      serviceDurationError ||
+      configurationValidationError ||
+      minNoticeError ||
+      maxAdvanceError ||
+      !blockedPeriodsValidation.isValid
+    ) {
+      setError(
+        servicePriceError ||
+          serviceDurationError ||
+          configurationValidationError ||
+          minNoticeError ||
+          maxAdvanceError ||
+          Object.values(blockedPeriodsValidation.fieldErrors)[0] ||
+          "Please complete all required service fields.",
+      );
+      return false;
+    }
+
+    const availabilityError = serviceStatus && !weekdays.some((day) => day.enabled)
+      ? "Enable at least one availability day before activating this service."
+      : null;
+
+    if (!scheduleValidation.isValid || maxParticipantsError || availabilityError) {
+      setError(
+        servicePriceError ||
+          serviceDurationError ||
+          maxParticipantsError ||
+          availabilityError ||
+          Object.values(scheduleValidation.fieldErrors)[0] ||
+          "Please complete the availability schedule.",
+      );
+      return false;
+    }
+
+    return true;
+  }
+
+  async function requestAvailabilityImpactPreview(force = false) {
+    if (!currentAvailabilityImpactKey || (!force && hasCurrentAvailabilityImpact) || !params.id || isSubmitting || !service || accessDenied) {
+      return;
+    }
+
+    if (isBannerUploading) {
+      setError(serviceMediaCopy.editPending);
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      setError(null);
+      setAvailabilityImpactError(null);
+      const preview = await getServiceAvailabilityImpact(
+        params.id,
+        availabilityImpactChange,
+        undefined,
+        serviceApiBase,
+      );
+      setAvailabilityImpact(preview);
+      setAvailabilityImpactKey(currentAvailabilityImpactKey);
+    } catch (previewError) {
+      setAvailabilityImpact(null);
+      setAvailabilityImpactKey(null);
+      setAvailabilityImpactError(serviceAvailabilityImpactErrorMessage(previewError));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleAvailabilityImpactPreview() {
+    if (!validateServiceEditForm()) return;
+
+    await requestAvailabilityImpactPreview(true);
+  }
+
   async function handleSave() {
+    if (!validateServiceEditForm()) return;
+
     const trimmedName = serviceName.trim();
     const trimmedDescription = serviceDescription.trim();
     const trimmedCategory = serviceCategory.trim();
     const parsedPrice = Number(servicePrice);
     const parsedDuration = Number(duration);
     const parsedMaxParticipants = parseOptionalMaxParticipants(maxParticipants);
+    const parsedMinNoticeMinutes = parseNullableNonNegativeInteger(minNoticeMinutes);
+    const parsedMaxAdvanceDays = parseNullableNonNegativeInteger(maxAdvanceDays);
     const trimmedProviderName = optionalText(providerName);
     const trimmedProviderUserId = optionalText(providerUserId);
-    const trimmedDeliveryFormat = optionalText(deliveryFormat);
     const parsedPackagePrice = optionalNumber(packagePrice);
     const trimmedCurrency = optionalText(currency);
-    const trimmedCancellationPolicy = optionalText(cancellationPolicy);
     const availabilityStatus = weekdays.some((day) => day.enabled);
-
-    if (
-      !trimmedName ||
-      !trimmedDescription ||
-      !trimmedCategory ||
-      !Number.isFinite(parsedPrice) ||
-      !Number.isFinite(parsedDuration)
-    ) {
-      setError("Please complete all required service fields.");
-      return;
-    }
-
-    if (!scheduleValidation.isValid || maxParticipantsError) {
-      setError(
-        maxParticipantsError ||
-          Object.values(scheduleValidation.fieldErrors)[0] ||
-          "Please complete the availability schedule.",
-      );
-      return;
-    }
 
     if (!params.id || isSubmitting) {
       return;
@@ -406,8 +644,15 @@ export default function ServiceEditScreen({
     }
 
     try {
-      setIsSubmitting(true);
       setError(null);
+      setAvailabilityImpactError(null);
+
+      if (currentAvailabilityImpactKey && !hasCurrentAvailabilityImpact) {
+        await requestAvailabilityImpactPreview();
+        return;
+      }
+
+      setIsSubmitting(true);
 
       await updateService(params.id, {
         enterprise_id: enterpriseFilterId ?? service.enterprise_id,
@@ -418,14 +663,32 @@ export default function ServiceEditScreen({
         duration: parsedDuration,
         availability_status: availabilityStatus,
         service_status: serviceStatus,
+        ...(showLegacyBookingApprovalSetting ? buildServiceApprovalUpdatePayload(requiresApproval, bookingSettingsLoaded) : {}),
         ...(locationId.trim() ? { location_id: locationId.trim() } : {}),
         ...(parsedMaxParticipants !== undefined ? { max_participants: parsedMaxParticipants } : {}),
+        min_notice_minutes: parsedMinNoticeMinutes === undefined ? null : parsedMinNoticeMinutes,
+        max_advance_days: parsedMaxAdvanceDays === undefined ? null : parsedMaxAdvanceDays,
+        blocked_periods: currentBlockedPeriods,
         ...(trimmedProviderName ? { provider_name: trimmedProviderName } : {}),
         ...(trimmedProviderUserId ? { provider_user_id: trimmedProviderUserId } : {}),
-        ...(trimmedDeliveryFormat ? { delivery_format: trimmedDeliveryFormat } : {}),
+        ...(bookingSettingsLoaded
+          ? {
+              delivery_modes: deliveryMode ? [deliveryMode] : [],
+              venue_instructions: deliveryMode === "in_person" || deliveryMode === "hybrid" ? optionalText(venueInstructions) ?? null : null,
+              meeting_provider: deliveryMode === "virtual" || deliveryMode === "hybrid" ? optionalText(meetingProvider) ?? null : null,
+              meeting_url: deliveryMode === "virtual" || deliveryMode === "hybrid" ? optionalText(meetingUrl) ?? null : null,
+              meeting_passcode: deliveryMode === "virtual" || deliveryMode === "hybrid" ? optionalText(meetingPasscode) ?? null : null,
+              meeting_instructions: deliveryMode === "virtual" || deliveryMode === "hybrid" ? optionalText(meetingInstructions) ?? null : null,
+              cancellation_rules: cancellationRulesValidation.rules ?? {
+                free_cancellation_hours: null,
+                refund_percent_before: null,
+                refund_percent_after: null,
+                allow_request_after_window: null,
+              },
+            }
+          : {}),
         ...(parsedPackagePrice !== undefined ? { package_price: parsedPackagePrice } : {}),
         ...(trimmedCurrency ? { currency: trimmedCurrency } : {}),
-        ...(trimmedCancellationPolicy ? { cancellation_policy: trimmedCancellationPolicy } : {}),
         ...buildServiceBannerUpdatePayload(originalBannerImage, bannerImage),
         availability_schedule: availabilitySchedule,
       });
@@ -561,7 +824,7 @@ export default function ServiceEditScreen({
             disabled={isSubmitting || isBannerUploading}
             className="inline-flex h-12 items-center rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm disabled:opacity-60"
           >
-            {isSubmitting ? "Saving..." : "Save Changes"}
+            {isSubmitting ? (currentAvailabilityImpactKey && !hasCurrentAvailabilityImpact ? "Checking impact..." : "Saving...") : "Save Changes"}
           </button>
         </div>
       </div>
@@ -615,6 +878,11 @@ export default function ServiceEditScreen({
               onChange={(event) => setServicePrice(event.target.value)}
               className={inputClass()}
             />
+            {hasAttemptedSubmit && servicePriceError ? (
+              <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">
+                {servicePriceError}
+              </p>
+            ) : null}
           </label>
 
           <label className="block">
@@ -625,6 +893,11 @@ export default function ServiceEditScreen({
               onChange={(event) => setDuration(event.target.value)}
               className={inputClass()}
             />
+            {hasAttemptedSubmit && serviceDurationError ? (
+              <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">
+                {serviceDurationError}
+              </p>
+            ) : null}
           </label>
 
           <label className="block">
@@ -650,7 +923,30 @@ export default function ServiceEditScreen({
               <option>Inactive</option>
             </select>
           </label>
-          <label className="block">
+          {showLegacyBookingApprovalSetting ? <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2">
+            <label htmlFor="service-booking-approval-edit" className={`flex items-start gap-3 ${bookingSettingsLoaded ? "cursor-pointer" : "cursor-not-allowed"}`}>
+              <input
+                id="service-booking-approval-edit"
+                type="checkbox"
+                checked={requiresApproval === true}
+                onChange={(event) => setRequiresApproval(event.target.checked)}
+                disabled={isLoadingBookingSettings || !canEditServiceApproval(requiresApproval, bookingSettingsLoaded)}
+                className="mt-1 h-4 w-4 rounded border-[#b8cec5] text-[#1f6a58] focus:ring-[#1f6a58] disabled:opacity-60"
+              />
+              <span>
+                <span className="block text-sm font-bold text-[#06201c]">{serviceApprovalCopy.label}</span>
+                <span className="mt-1 block text-xs leading-5 text-[#52736a]">{serviceApprovalCopy.description}</span>
+                <span className="mt-2 block text-xs font-semibold text-[#31594d]">
+                  Current setting: {formatServiceApprovalState(requiresApproval)}
+                </span>
+                <span className="mt-1 block text-xs leading-5 text-[#52736a]">{serviceApprovalCopy.editNote}</span>
+                {!bookingSettingsLoaded && !isLoadingBookingSettings ? (
+                  <span className="mt-1 block text-xs font-semibold text-[#b42318]">{serviceApprovalCopy.unavailable}</span>
+                ) : null}
+              </span>
+            </label>
+          </div> : null}
+          {deliveryMode !== "virtual" ? <label className="block">
             <FieldLabel>Location</FieldLabel>
             <select
               value={locationId}
@@ -674,7 +970,7 @@ export default function ServiceEditScreen({
             {locationError ? (
               <p className="mt-1.5 text-xs font-medium text-[#b42318]">{locationError}</p>
             ) : null}
-          </label>
+          </label> : null}
           <label className="block">
             <FieldLabel>Max Participants</FieldLabel>
             <input
@@ -725,20 +1021,37 @@ export default function ServiceEditScreen({
             )}
           </label>
           <label className="block">
-            <FieldLabel>Delivery Format</FieldLabel>
+            <FieldLabel>Delivery Mode</FieldLabel>
             <select
-              value={deliveryFormat}
-              onChange={(event) => setDeliveryFormat(resolveOptionValue(event.target.value, deliveryFormatOptions))}
+              value={deliveryMode}
+              onChange={(event) => setDeliveryMode(resolveOptionValue(event.target.value, deliveryFormatOptions) as ServiceDeliveryMode | "")}
               className={inputClass()}
+              disabled={isLoadingBookingSettings || !bookingSettingsLoaded}
             >
-              <option value="">Select delivery format</option>
+              <option value="">Select delivery mode</option>
               {deliveryFormatOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
               ))}
             </select>
+            {hasAttemptedSubmit && deliveryModeError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{deliveryModeError}</p> : null}
           </label>
+          {deliveryMode === "in_person" || deliveryMode === "hybrid" ? (
+            <label className="block md:col-span-2">
+              <FieldLabel>Venue Instructions</FieldLabel>
+              <textarea value={venueInstructions} onChange={(event) => setVenueInstructions(event.target.value)} disabled={!bookingSettingsLoaded} className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none focus:border-[#1f6a58] disabled:opacity-60" />
+            </label>
+          ) : null}
+          {deliveryMode === "virtual" || deliveryMode === "hybrid" ? (
+            <div className="grid gap-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2 md:grid-cols-2">
+              <label className="block"><FieldLabel>Meeting Provider</FieldLabel><input value={meetingProvider} onChange={(event) => setMeetingProvider(event.target.value)} disabled={!bookingSettingsLoaded} className={inputClass()} />{hasAttemptedSubmit && meetingProviderError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingProviderError}</p> : null}</label>
+              <label className="block"><FieldLabel>Meeting URL</FieldLabel><input value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} disabled={!bookingSettingsLoaded} className={inputClass()} type="url" />{hasAttemptedSubmit && meetingUrlError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingUrlError}</p> : null}</label>
+              <label className="block"><FieldLabel>Meeting Passcode</FieldLabel><input value={meetingPasscode} onChange={(event) => setMeetingPasscode(event.target.value)} disabled={!bookingSettingsLoaded} className={inputClass()} /></label>
+              <label className="block md:col-span-2"><FieldLabel>Meeting Instructions</FieldLabel><textarea value={meetingInstructions} onChange={(event) => setMeetingInstructions(event.target.value)} disabled={!bookingSettingsLoaded} className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none focus:border-[#1f6a58] disabled:opacity-60" />{hasAttemptedSubmit && meetingInstructionsError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingInstructionsError}</p> : null}</label>
+              {!meetingUrl.trim() ? <p className="text-xs text-[#b7791f] md:col-span-2">No meeting URL is configured. The link is entered manually and reused for bookings; saving without one is allowed.</p> : null}
+            </div>
+          ) : null}
           <label className="block">
             <FieldLabel>Package Price</FieldLabel>
             <input
@@ -763,23 +1076,19 @@ export default function ServiceEditScreen({
               ))}
             </select>
           </label>
-          <label className="block">
-            <FieldLabel>Cancellation Policy</FieldLabel>
-            <select
-              value={cancellationPolicy}
-              onChange={(event) =>
-                setCancellationPolicy(resolveOptionValue(event.target.value, cancellationPolicyOptions))
-              }
-              className={inputClass()}
-            >
-              <option value="">Select cancellation policy</option>
-              {cancellationPolicyOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2">
+            <p className="text-sm font-bold text-[#06201c]">Custom cancellation rules</p>
+            {bookingSettingsError ? <p className="mt-1 text-xs font-semibold text-[#b42318]">{bookingSettingsError} Existing configuration was not replaced.</p> : null}
+            {isLoadingBookingSettings ? <p className="mt-1 text-xs text-[#52736a]">Loading authorized cancellation and delivery settings...</p> : null}
+            <div className="mt-3 grid gap-4 md:grid-cols-2">
+              <label className="block"><FieldLabel>Free-cancellation window (hours)</FieldLabel><input type="number" min="0" max="2160" value={cancellationRules.freeCancellationHours} onChange={(event) => setCancellationRules((current) => ({ ...current, freeCancellationHours: event.target.value }))} disabled={!bookingSettingsLoaded} className={inputClass()} />{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.freeCancellationHours ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.freeCancellationHours}</p> : null}</label>
+              <label className="block"><FieldLabel>Refund before cutoff (%)</FieldLabel><input type="number" min="0" max="100" value={cancellationRules.refundPercentBefore} onChange={(event) => setCancellationRules((current) => ({ ...current, refundPercentBefore: event.target.value }))} disabled={!bookingSettingsLoaded} className={inputClass()} />{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.refundPercentBefore ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.refundPercentBefore}</p> : null}</label>
+              <label className="block"><FieldLabel>Refund after late request (%)</FieldLabel><input type="number" min="0" max="100" value={cancellationRules.refundPercentAfter} onChange={(event) => setCancellationRules((current) => ({ ...current, refundPercentAfter: event.target.value }))} disabled={!bookingSettingsLoaded} className={inputClass()} />{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.refundPercentAfter ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.refundPercentAfter}</p> : null}</label>
+              <label className="block"><FieldLabel>Allow late cancellation requests</FieldLabel><select value={cancellationRules.allowRequestAfterWindow} onChange={(event) => setCancellationRules((current) => ({ ...current, allowRequestAfterWindow: event.target.value as ServiceCancellationRulesDraft["allowRequestAfterWindow"] }))} disabled={!bookingSettingsLoaded} className={inputClass()}><option value="">Choose an option</option><option value="true">Allow</option><option value="false">Do not allow</option></select>{hasAttemptedSubmit && cancellationRulesValidation.fieldErrors.allowRequestAfterWindow ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{cancellationRulesValidation.fieldErrors.allowRequestAfterWindow}</p> : null}</label>
+            </div>
+            <p className="mt-3 text-xs text-[#52736a]">{cancellationPolicySummary || formatCancellationRulesSummary(cancellationRulesValidation.rules)}</p>
+            {cancellationRules.freeCancellationHours === "0" ? <p className="mt-1 text-xs text-[#b7791f]">A zero-hour window is preserved as entered; its cancellation behavior is determined by the backend.</p> : null}
+          </div>
         </div>
 
         <div className="mt-5">
@@ -787,8 +1096,81 @@ export default function ServiceEditScreen({
             value={bannerImage}
             onChange={setBannerImage}
             onUploadingChange={setIsBannerUploading}
+            uploadApiPath={serviceUploadsApiPath}
           />
         </div>
+
+        <section className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="advanced-availability-title">
+          <div>
+            <h3 id="advanced-availability-title" className="text-lg font-bold text-[#06201c]">Advanced availability</h3>
+            <p className="mt-1 text-sm text-[#52736a]">
+              Leave either booking limit blank to use the platform default: 60 minutes notice and 60 days advance booking.
+            </p>
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <label className="block">
+              <FieldLabel>Minimum booking notice (minutes)</FieldLabel>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={minNoticeMinutes}
+                onChange={(event) => setMinNoticeMinutes(event.target.value)}
+                className={inputClass()}
+                placeholder="Platform default (60)"
+              />
+              {hasAttemptedSubmit && minNoticeError ? <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42318]">{minNoticeError}</p> : null}
+            </label>
+            <label className="block">
+              <FieldLabel>Maximum advance booking (days)</FieldLabel>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={maxAdvanceDays}
+                onChange={(event) => setMaxAdvanceDays(event.target.value)}
+                className={inputClass()}
+                placeholder="Platform default (60)"
+              />
+              {hasAttemptedSubmit && maxAdvanceError ? <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42318]">{maxAdvanceError}</p> : null}
+            </label>
+          </div>
+
+          <div className="mt-5 border-t border-[#edf3f0] pt-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-[#06201c]">Blocked date and time ranges</h4>
+                <p className="mt-1 text-xs text-[#52736a]">Use explicit dates and times. Existing appointments are not cancelled or rescheduled automatically.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBlockedPeriods((current) => [...current, createEmptyBlockedPeriodDraft(`blocked-period-${Date.now()}`)])}
+                className="rounded-full border border-[#1f6a58] px-4 py-2 text-sm font-bold text-[#1f6a58]"
+              >
+                Add blocked period
+              </button>
+            </div>
+            {hasAttemptedSubmit && Object.values(blockedPeriodsValidation.fieldErrors).length > 0 ? (
+              <p role="alert" className="mt-3 text-xs font-semibold text-[#b42318]">Complete or remove each blocked period before saving.</p>
+            ) : null}
+            <div className="mt-3 space-y-3">
+              {blockedPeriods.length === 0 ? <p className="text-sm text-[#52736a]">No blocked periods configured.</p> : null}
+              {blockedPeriods.map((period) => (
+                <div key={period.id} className="rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-3">
+                  <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_1.5fr_auto]">
+                    <label className="block"><FieldLabel>Start date</FieldLabel><input type="date" value={period.startDate} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, startDate: event.target.value } : item))} className={inputClass()} /></label>
+                    <label className="block"><FieldLabel>End date</FieldLabel><input type="date" value={period.endDate} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, endDate: event.target.value } : item))} className={inputClass()} /></label>
+                    <label className="block"><FieldLabel>Start time</FieldLabel><input type="time" value={period.startTime} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, startTime: event.target.value } : item))} className={inputClass()} /></label>
+                    <label className="block"><FieldLabel>End time</FieldLabel><input type="time" value={period.endTime} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, endTime: event.target.value } : item))} className={inputClass()} /></label>
+                    <label className="block"><FieldLabel>Reason (optional)</FieldLabel><textarea value={period.reason} onChange={(event) => setBlockedPeriods((current) => current.map((item) => item.id === period.id ? { ...item, reason: event.target.value } : item))} className="mt-1.5 min-h-20 w-full resize-y rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58]" placeholder="Provider unavailable" /></label>
+                    <div className="flex items-end"><button type="button" onClick={() => setBlockedPeriods((current) => current.filter((item) => item.id !== period.id))} className="h-[46px] rounded-full border border-[#f3d0cb] px-4 text-sm font-semibold text-[#b42318]">Remove</button></div>
+                  </div>
+                  {hasAttemptedSubmit && blockedPeriodsValidation.fieldErrors[period.id] ? <p role="alert" className="mt-2 text-xs font-semibold text-[#b42318]">{blockedPeriodsValidation.fieldErrors[period.id]}</p> : null}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
 
         <div className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm">
           <div className="mb-4">
@@ -796,6 +1178,16 @@ export default function ServiceEditScreen({
             <p className="mt-1 text-sm text-[#52736a]">
               Set the days, hours, and slot length for this service.
             </p>
+            {scheduleChanged ? (
+              <p className="mt-2 rounded-xl border border-[#e8d9a8] bg-[#fffaf0] px-3 py-2 text-xs leading-5 text-[#805900]" role="status">
+                Changing this Service&apos;s weekly schedule may affect future booking availability. Review existing appointments if you change the schedule.
+              </p>
+            ) : null}
+            {hasAttemptedSubmit && serviceStatus && !weekdays.some((day) => day.enabled) ? (
+              <p className="mt-2 text-xs font-semibold text-[#b42318]" role="alert">
+                Enable at least one availability day before activating this service.
+              </p>
+            ) : null}
           </div>
 
           <div className="space-y-3">
@@ -898,6 +1290,53 @@ export default function ServiceEditScreen({
             ))}
           </div>
         </div>
+
+        {currentAvailabilityImpactKey ? (
+          <section className="mt-5 rounded-2xl border border-[#d7e5df] bg-[#f9fcfa] p-5" aria-labelledby="availability-impact-title">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <h3 id="availability-impact-title" className="text-lg font-bold text-[#06201c]">Booking availability impact preview</h3>
+                <p className="mt-1 text-sm text-[#52736a]">
+                  Review the backend result before saving schedule, duration, capacity or blocked-period changes. The preview does not save the Service.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleAvailabilityImpactPreview()}
+                disabled={isSubmitting}
+                className="inline-flex h-10 shrink-0 items-center justify-center rounded-full bg-[#1f6a58] px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSubmitting && !hasCurrentAvailabilityImpact ? "Checking impact..." : hasCurrentAvailabilityImpact ? "Recheck Booking Impact" : "Check Booking Impact"}
+              </button>
+            </div>
+            {availabilityImpactError ? <p role="alert" className="mt-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] px-3 py-2 text-sm font-semibold text-[#b42318]">{availabilityImpactError}</p> : null}
+            {isSubmitting && !hasCurrentAvailabilityImpact ? <p role="status" className="mt-3 text-sm text-[#52736a]">Checking affected bookings...</p> : null}
+            {!isSubmitting && !availabilityImpactError && !hasCurrentAvailabilityImpact ? <p className="mt-3 text-sm font-semibold text-[#805900]">This change needs a fresh impact preview before it can be saved.</p> : null}
+            {hasCurrentAvailabilityImpact && availabilityImpact ? (
+              <div className="mt-4 space-y-4">
+                <p className="text-sm font-bold text-[#06201c]">
+                  {availabilityImpact.affected_count} existing booking{availabilityImpact.affected_count === 1 ? "" : "s"} affected
+                </p>
+                {availabilityImpact.note ? <p className="rounded-xl bg-white px-3 py-2 text-sm text-[#31594d]">{availabilityImpact.note}</p> : null}
+                {availabilityImpact.bookings.length > 0 ? (
+                  <ul className="space-y-2">
+                    {availabilityImpact.bookings.map((booking) => (
+                      <li key={booking.id} className="rounded-xl border border-[#e1ebe6] bg-white p-3 text-sm">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <p className="font-bold text-[#06201c]">{booking.reference}</p>
+                          <span className="text-xs font-semibold text-[#52736a]">{booking.participants} participant{booking.participants === 1 ? "" : "s"}</span>
+                        </div>
+                        <p className="mt-1 text-[#31594d]">{booking.customer_name} · {booking.starts_at}</p>
+                        <p className="mt-1 text-xs text-[#52736a]">Status: {booking.status} · Stage: {booking.stage} · Payment: {booking.payment_status}</p>
+                        {booking.reasons.length > 0 ? <p className="mt-1 text-xs font-semibold text-[#805900]">Reasons: {booking.reasons.join(", ")}</p> : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
 
         <div className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
