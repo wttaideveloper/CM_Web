@@ -1,5 +1,9 @@
 import { defineConfig } from "vitest/config";
 import path from "node:path";
+import { discoverTestFiles } from "./scripts/test-discovery.mjs";
+
+const { nodeTestFiles } = discoverTestFiles(process.cwd());
+const nativeNodeTestExclusions = nodeTestFiles.map((file) => path.relative(process.cwd(), file).replaceAll(path.sep, "/"));
 
 export default defineConfig({
   test: {
@@ -9,6 +13,12 @@ export default defineConfig({
       "packages/**/src/**/*.test.tsx",
       "apps/**/src/**/*.test.ts",
       "apps/**/src/**/*.test.tsx",
+    ],
+    exclude: [
+      "**/node_modules/**",
+      "**/.git/**",
+      "**/.next/**",
+      ...nativeNodeTestExclusions,
     ],
     globals: false,
   },

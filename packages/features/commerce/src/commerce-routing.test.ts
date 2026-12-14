@@ -15,6 +15,8 @@ const commerceResources = [
 ] as const;
 
 const enterpriseRewrittenResources = commerceResources.filter((resource) => resource !== "payments");
+const isolatedChatBaseUrl = "https://chat.test.invalid/api/v1";
+const isolatedAuthBaseUrl = "https://auth.test.invalid/api/v1";
 
 async function getRewrites(configPath: string): Promise<Rewrite[]> {
   const configModule = await import(new URL(configPath, import.meta.url).href) as {
@@ -37,13 +39,23 @@ function assertCommerceRoutes(rewrites: readonly Rewrite[], backendBase: string,
 }
 
 test("Platform Admin forwards all Commerce resource roots and nested paths", async () => {
-  const rewrites = await getRewrites("../../../../apps/platform-admin/next.config.ts");
-  assertCommerceRoutes(rewrites, "https://chat.wisdomtooth.tech/api/v1");
+  const previousChatBaseUrl = process.env.CHAT_API_BASE_URL;
+  process.env.CHAT_API_BASE_URL = isolatedChatBaseUrl;
+
+  try {
+    const rewrites = await getRewrites("../../../../apps/platform-admin/next.config.ts");
+    assertCommerceRoutes(rewrites, isolatedChatBaseUrl);
+  } finally {
+    if (previousChatBaseUrl === undefined) delete process.env.CHAT_API_BASE_URL;
+    else process.env.CHAT_API_BASE_URL = previousChatBaseUrl;
+  }
 });
 
 test("Enterprise Admin keeps non-Payments rewrites and uses its BFF instead of rewriting Payments", async () => {
   const previousChatBaseUrl = process.env.CHAT_API_BASE_URL;
+  const previousAuthBaseUrl = process.env.AUTH_API_BASE_URL;
   process.env.CHAT_API_BASE_URL = "https://chat.example.test/api/v1";
+  process.env.AUTH_API_BASE_URL = isolatedAuthBaseUrl;
 
   try {
     const rewrites = await getRewrites("../../../../apps/enterprise-admin/next.config.ts");
@@ -52,5 +64,7 @@ test("Enterprise Admin keeps non-Payments rewrites and uses its BFF instead of r
   } finally {
     if (previousChatBaseUrl === undefined) delete process.env.CHAT_API_BASE_URL;
     else process.env.CHAT_API_BASE_URL = previousChatBaseUrl;
+    if (previousAuthBaseUrl === undefined) delete process.env.AUTH_API_BASE_URL;
+    else process.env.AUTH_API_BASE_URL = previousAuthBaseUrl;
   }
 });
