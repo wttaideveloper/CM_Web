@@ -92,6 +92,10 @@ import {
   isProtectedMeetingLink,
   isUnsafeProtectedMeetingLinkEdit,
 } from "./event-meeting-link";
+import {
+  buildEventSessionCreatePayload,
+  buildEventSessionUpdatePayload,
+} from "./event-session-payload";
 
 type DetailItem = {
   label: string;
@@ -1451,15 +1455,8 @@ function SessionsSection({
   });
   const saveNewSessions = async (drafts: SessionDraft[]) => {
     const payloads = drafts.map((session) => ({
-      session_date: session.session_date,
-      title: session.title.trim(),
-      description: session.description.trim() || null,
-      speaker: session.speaker.trim() || null,
-      speaker_bio: session.speaker_bio.trim() || null,
-      start_time: session.start_time || null,
-      end_time: session.end_time || null,
-      location: session.location.trim() || null,
-      meeting_link: session.meeting_link?.trim() || null,
+      ...buildEventSessionCreatePayload(session, () => true),
+      ...(session.meeting_link?.trim() ? { meeting_link: session.meeting_link.trim() } : { meeting_link: null }),
     }));
     for (let index = 0; index < payloads.length; index += 1) {
       try {
@@ -1583,6 +1580,7 @@ function AddSessionDialog({
     title: initialSession?.title ?? "",
     description: initialSession?.description ?? "",
     speaker: initialSession?.speaker ?? "",
+    speaker_user_id: initialSession?.speaker_user_id,
     speaker_bio: initialSession?.speaker_bio ?? "",
     start_time: initialSession?.start_time ?? "",
     end_time: initialSession?.end_time ?? "",
@@ -1628,17 +1626,8 @@ function AddSessionDialog({
       return;
     }
     setValidationError(null);
-    const normalized = Object.fromEntries(Object.entries({
-      session_date: values.session_date,
-      title: values.title.trim(),
-      description: values.description.trim() || null,
-      speaker: values.speaker.trim() || null,
-      speaker_bio: values.speaker_bio.trim() || null,
-      start_time: values.start_time || null,
-      end_time: values.end_time || null,
-      location: values.location.trim() || null,
-      meeting_link: values.meeting_link.trim() || null,
-    }).filter(([key]) => fieldEnabled(key as SessionSubfield))) as unknown as AddEventSessionPayload;
+    const enabled = (field: string) => fieldEnabled(field as SessionSubfield);
+    const normalized = buildEventSessionCreatePayload(values, enabled);
     if (mode === "add") {
       onSubmit(normalized);
       return;
@@ -1648,6 +1637,7 @@ function AddSessionDialog({
       title: initialSession?.title ?? "",
       description: initialSession?.description ?? "",
       speaker: initialSession?.speaker ?? "",
+      speaker_user_id: initialSession?.speaker_user_id,
       speaker_bio: initialSession?.speaker_bio ?? "",
       start_time: initialSession?.start_time ?? "",
       end_time: initialSession?.end_time ?? "",
@@ -1658,9 +1648,7 @@ function AddSessionDialog({
       setValidationError("This Session has a protected meeting link. Enter a replacement URL before clearing it.");
       return;
     }
-    const payload = Object.fromEntries(
-      Object.entries(normalized).filter(([key, value]) => value !== original[key as keyof typeof original]),
-    ) as UpdateEventSessionPayload;
+    const payload = buildEventSessionUpdatePayload(values, original, enabled);
     if (Object.keys(payload).length > 0) onSubmit(payload);
   };
   const update =
@@ -1727,7 +1715,7 @@ function AddSessionDialog({
             <textarea value={values.description} onChange={(event) => setValues((current) => ({ ...current, description: event.target.value }))} className="mt-1 min-h-24 w-full rounded-lg border border-[#d7e5df] px-3 py-2 font-normal" />
           </label> : null}
           <div className="grid gap-4 sm:grid-cols-2">
-            {fieldEnabled("speaker") ? <label className="block text-sm font-bold text-[#06201c]">Speaker{fieldRequired("speaker") ? " *" : ""}<EventSpeakerSelect id="event-session-speaker" value={values.speaker} required={fieldRequired("speaker")} onChange={(value) => setValues((current) => ({ ...current, speaker: value }))} /></label> : null}
+            {fieldEnabled("speaker") ? <label className="block text-sm font-bold text-[#06201c]">Speaker{fieldRequired("speaker") ? " *" : ""}<EventSpeakerSelect id="event-session-speaker" value={values.speaker} speakerUserId={values.speaker_user_id} required={fieldRequired("speaker")} onChange={(value, speakerUserId) => setValues((current) => ({ ...current, speaker: value, speaker_user_id: speakerUserId }))} /></label> : null}
             {fieldEnabled("speaker_bio") ? <label className="block text-sm font-bold text-[#06201c]">
               Speaker bio{fieldRequired("speaker_bio") ? " *" : ""}
               <textarea value={values.speaker_bio} onChange={(event) => setValues((current) => ({ ...current, speaker_bio: event.target.value }))} className="mt-1 min-h-24 w-full rounded-lg border border-[#d7e5df] px-3 py-2 font-normal" />
@@ -1776,7 +1764,7 @@ function AddSessionDialog({
           <div className="flex justify-end gap-3">
             <button
               type="button"
-              disabled={isPending || (mode === "edit" && Object.keys(Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== ({ session_date: initialSession?.session_date ?? "", title: initialSession?.title ?? "", description: initialSession?.description ?? "", speaker: initialSession?.speaker ?? "", speaker_bio: initialSession?.speaker_bio ?? "", start_time: initialSession?.start_time ?? "", end_time: initialSession?.end_time ?? "", location: initialSession?.location ?? "", meeting_link: initialSession?.meeting_link ?? "" })[key as keyof typeof values]))).length === 0)}
+              disabled={isPending || (mode === "edit" && Object.keys(Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== ({ session_date: initialSession?.session_date ?? "", title: initialSession?.title ?? "", description: initialSession?.description ?? "", speaker: initialSession?.speaker ?? "", speaker_user_id: initialSession?.speaker_user_id, speaker_bio: initialSession?.speaker_bio ?? "", start_time: initialSession?.start_time ?? "", end_time: initialSession?.end_time ?? "", location: initialSession?.location ?? "", meeting_link: initialSession?.meeting_link ?? "" })[key as keyof typeof values]))).length === 0)}
               onClick={onClose}
               className="h-10 rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#52736a] disabled:opacity-60"
             >

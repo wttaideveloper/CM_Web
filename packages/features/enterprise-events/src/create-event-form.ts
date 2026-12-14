@@ -212,17 +212,18 @@ export function eventToFormValues(event: Event): CreateEventFormValues {
     currency: normalizeEventFormCurrency(event.currency), ticket_types: event.ticket_types, capacity: event.capacity,
     min_participants: event.min_participants, max_participants: event.max_participants, primary_image: event.primary_image ?? "",
     gallery_images: event.gallery_images, videos: event.videos, documents: normalizeDocumentEntries(event.documents),
-    custom_fields: event.custom_fields, sessions: event.sessions.map((session) => ({ ...(session.id ? { id: session.id } : {}), session_date: session.session_date ?? "", title: session.title, description: session.description ?? "", speaker: session.speaker ?? "", speaker_bio: session.speaker_bio ?? "", start_time: session.start_time ?? "", end_time: session.end_time ?? "", location: session.location ?? "", meeting_link: session.meeting_link ?? null })),
+    custom_fields: event.custom_fields, sessions: event.sessions.map((session) => ({ ...(session.id ? { id: session.id } : {}), ...(session.speaker_user_id !== undefined ? { speaker_user_id: session.speaker_user_id } : {}), session_date: session.session_date ?? "", title: session.title, description: session.description ?? "", speaker: session.speaker ?? "", speaker_bio: session.speaker_bio ?? "", start_time: session.start_time ?? "", end_time: session.end_time ?? "", location: session.location ?? "", meeting_link: session.meeting_link ?? null })),
     modules: event.modules ?? null, meals: event.meals ?? null, accommodation: event.accommodation ?? null,
   };
 }
 
-const sessionFormKeys = ["session_date", "title", "description", "speaker", "speaker_bio", "start_time", "end_time", "location", "meeting_link"] as const;
+const sessionFormKeys = ["session_date", "title", "description", "speaker", "speaker_user_id", "speaker_bio", "start_time", "end_time", "location", "meeting_link"] as const;
 type SessionFormKey = typeof sessionFormKeys[number];
 
 function formSessionFromRecord(session: EventSessionRecord): EventSessionFormValue {
   return {
     ...(session.id ? { id: session.id } : {}),
+    ...(session.speaker_user_id !== undefined ? { speaker_user_id: session.speaker_user_id } : {}),
     session_date: session.session_date ?? "",
     title: session.title,
     description: session.description ?? "",
@@ -309,7 +310,12 @@ export function buildUpdateEventPayload(values: CreateEventFormValues, initialVa
     if (hasUnsafeProtectedSessionMeetingLinkEdit(synchronizedValues.sessions, initialValues.sessions)) {
       throw new Error("One or more Sessions have protected meeting links. Enter replacement URLs before clearing or changing other fields.");
     }
-    payload.sessions = synchronizedValues.sessions.map((session) => mapSessionForPayload(session, sessionsEnabledFields, synchronizedValues.delivery_mode));
+    payload.sessions = synchronizedValues.sessions.map((session) => mapSessionForPayload(
+      session,
+      sessionsEnabledFields,
+      synchronizedValues.delivery_mode,
+      initialValues.sessions.find((initialSession) => initialSession.id === session.id),
+    ));
   }
   if (changed("modules")) payload.modules = synchronizedValues.modules;
   if (changed("meals")) payload.meals = synchronizedValues.meals;
@@ -348,13 +354,24 @@ export function buildUpdateEventPayload(values: CreateEventFormValues, initialVa
   return payload;
 }
 
-export function mapSessionForPayload(session: EventSessionFormValue, enabledFields?: readonly string[], deliveryMode?: string): EventSessionInput {
+export function mapSessionForPayload(session: EventSessionFormValue, enabledFields?: readonly string[], deliveryMode?: string, initialSession?: EventSessionFormValue): EventSessionInput {
   const { id: _id, meeting_link, location, ...base } = session;
   const meetingLinkEnabled = enabledFields === undefined || enabledFields.length === 0 || enabledFields.includes("meeting_link");
   const locationApplicable = deliveryMode !== "online";
   const meetingLinkApplicable = deliveryMode === undefined || deliveryMode === "online" || deliveryMode === "hybrid";
   const normalizedMeetingLink = meeting_link?.trim();
-  return { ...base, description: base.description?.trim() || null, speaker_bio: base.speaker_bio?.trim() || null, ...(locationApplicable && location?.trim() ? { location: location.trim() } : {}), ...(meetingLinkApplicable && meetingLinkEnabled && normalizedMeetingLink && !isProtectedMeetingLink(normalizedMeetingLink) ? { meeting_link: normalizedMeetingLink } : {}) };
+  const speakerUserId = initialSession && session.speaker !== initialSession.speaker && session.speaker_user_id === initialSession.speaker_user_id
+    ? null
+    : session.speaker_user_id;
+  const { speaker_user_id: _speakerUserId, ...baseWithoutSpeakerUserId } = base;
+  return {
+    ...baseWithoutSpeakerUserId,
+    ...(speakerUserId !== undefined ? { speaker_user_id: speakerUserId } : {}),
+    description: base.description?.trim() || null,
+    speaker_bio: base.speaker_bio?.trim() || null,
+    ...(locationApplicable && location?.trim() ? { location: location.trim() } : {}),
+    ...(meetingLinkApplicable && meetingLinkEnabled && normalizedMeetingLink && !isProtectedMeetingLink(normalizedMeetingLink) ? { meeting_link: normalizedMeetingLink } : {}),
+  };
 }
 
 function toOptionalNumericString(value: string | number | null | undefined): string | null {

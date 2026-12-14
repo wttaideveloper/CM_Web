@@ -725,6 +725,7 @@ export interface EventSessionInput {
   title: string;
   description?: string | null;
   speaker: string;
+  speaker_user_id?: string | null;
   speaker_bio?: string | null;
   start_time: string;
   end_time: string;
@@ -745,6 +746,7 @@ export interface EventSession {
   title: string;
   description?: string | null;
   speaker: string | null;
+  speaker_user_id?: string | null;
   speaker_bio?: string | null;
   start_time: string | null;
   end_time: string | null;
@@ -761,6 +763,7 @@ export interface AddEventSessionPayload {
   title: string;
   description?: string | null;
   speaker?: string | null;
+  speaker_user_id?: string | null;
   speaker_bio?: string | null;
   start_time?: string | null;
   end_time?: string | null;
@@ -774,6 +777,7 @@ export interface UpdateEventSessionPayload {
   title?: string | null;
   description?: string | null;
   speaker?: string | null;
+  speaker_user_id?: string | null;
   speaker_bio?: string | null;
   start_time?: string | null;
   end_time?: string | null;
@@ -931,6 +935,7 @@ function isEventSessionInput(value: unknown): value is EventSessionInput {
     typeof value.session_date === "string" &&
     typeof value.title === "string" &&
     typeof value.speaker === "string" &&
+    (value.speaker_user_id === undefined || value.speaker_user_id === null || typeof value.speaker_user_id === "string") &&
     typeof value.start_time === "string" &&
     typeof value.end_time === "string" &&
     typeof value.location === "string"
@@ -949,6 +954,7 @@ function isEventSession(value: unknown): value is EventSession {
   return isRecord(value) && typeof value.id === "string" && typeof value.title === "string" &&
     (value.session_date === undefined || value.session_date === null || typeof value.session_date === "string") &&
     (value.speaker === undefined || value.speaker === null || typeof value.speaker === "string") &&
+    (value.speaker_user_id === undefined || value.speaker_user_id === null || typeof value.speaker_user_id === "string") &&
     (value.description === undefined || value.description === null || typeof value.description === "string") &&
     (value.speaker_bio === undefined || value.speaker_bio === null || typeof value.speaker_bio === "string") &&
     (value.start_time === undefined || value.start_time === null || typeof value.start_time === "string") &&
@@ -971,11 +977,19 @@ function normalizeEventTicket(value: unknown): EventTicketType | null {
 function normalizeEventSession(value: unknown): EventSessionRecord | null {
   if (!isRecord(value) || typeof value.title !== "string" || typeof value.session_date !== "string") return null;
   const optionalText = (candidate: unknown) => candidate === null || candidate === undefined ? null : typeof candidate === "string" ? candidate : null;
+  const speakerUserId = value.speaker_user_id === undefined
+    ? undefined
+    : value.speaker_user_id === null
+      ? null
+      : typeof value.speaker_user_id === "string"
+        ? value.speaker_user_id
+        : undefined;
   const common = {
     session_date: value.session_date,
     title: value.title,
     description: optionalText(value.description),
     speaker: optionalText(value.speaker),
+    ...(speakerUserId !== undefined ? { speaker_user_id: speakerUserId } : {}),
     speaker_bio: optionalText(value.speaker_bio),
     start_time: optionalText(value.start_time),
     end_time: optionalText(value.end_time),
