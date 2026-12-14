@@ -72,6 +72,7 @@ const platformOwnedNavigationRoutes = new Set([
   "/super-admins",
   "/events",
   "/trainings",
+  "/calendar-sync",
   "/integrations",
   "/commerce",
   "/commerce/payment-settings",

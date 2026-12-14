@@ -133,6 +133,10 @@ const nextConfig: NextConfig = {
         destination: `${platformApiBaseUrl}/services/:path*`,
       },
       {
+        source: "/api/v1/meetings/:path*",
+        destination: `${platformApiBaseUrl}/meetings/:path*`,
+      },
+      {
         source: "/api/v1/events",
         destination: `${platformApiBaseUrl}/events/`,
       },

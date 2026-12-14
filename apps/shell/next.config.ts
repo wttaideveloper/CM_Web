@@ -54,7 +54,7 @@ const nextConfig: NextConfig = {
     // `next build` runs. There is deliberately no default endpoint (handbook §14).
     const upstreams = resolveUpstreamUrls(process.env, {
       AUTH_API_BASE_URL: { required: true, purpose: "Identity API serving /api/v1/auth and /api/v1/tenant" },
-      CHAT_API_BASE_URL: { required: true, purpose: "Marketplace API serving trainings, programs, courses and notifications" },
+      CHAT_API_BASE_URL: { required: true, purpose: "Marketplace API serving services, service bookings, trainings, programs, courses and notifications" },
       EVENTS_API_BASE_URL: { required: false, purpose: "Events API; CHAT_API_BASE_URL is used when this is unset" },
     });
 
@@ -89,6 +89,18 @@ const nextConfig: NextConfig = {
         {
           source: "/api/v1/service-bookings/:path*",
           destination: `${chatApiV1Base}/service-bookings/:path*`,
+        },
+        {
+          source: "/api/v1/meetings",
+          destination: `${chatApiV1Base}/meetings`,
+        },
+        {
+          source: "/api/v1/meetings/:path*",
+          destination: `${chatApiV1Base}/meetings/:path*`,
+        },
+        {
+          source: "/api/v1/calendar",
+          destination: `${chatApiV1Base}/calendar`,
         },
         {
           source: "/api/v1/users/me/notifications",

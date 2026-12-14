@@ -44,3 +44,8 @@ test("Commerce navigation retains the incoming Blogs & News links", () => {
     "/module-settings",
   ]);
 });
+
+test("Platform navigation exposes read-only Calendar Sync monitoring", () => {
+  const monitoring = platformNavigationGroups.find((group) => group.title === "MONITORING");
+  assert.deepEqual(monitoring?.items, [{ label: "Calendar Sync", href: "/calendar-sync", icon: "integration" }]);
+});

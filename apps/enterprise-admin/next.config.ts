@@ -184,6 +184,26 @@ const nextConfig: NextConfig = {
         destination: `${chatApiV1Base}/service-bookings/:path*`,
       },
       {
+        source: "/api/v1/calendar",
+        destination: `${chatApiV1Base}/calendar`,
+      },
+      {
+        source: "/api/v1/calendar-sync",
+        destination: `${chatApiV1Base}/calendar-sync`,
+      },
+      {
+        source: "/api/v1/calendar-sync/:path*",
+        destination: `${chatApiV1Base}/calendar-sync/:path*`,
+      },
+      {
+        source: "/api/v1/meetings",
+        destination: `${chatApiV1Base}/meetings`,
+      },
+      {
+        source: "/api/v1/meetings/:path*",
+        destination: `${chatApiV1Base}/meetings/:path*`,
+      },
+      {
         source: "/api/v1/attributes",
         destination: `${chatApiV1Base}/attributes`,
       },
