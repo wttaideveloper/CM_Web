@@ -44,6 +44,8 @@ export default function ProviderSessionActionsPanel({
         queryClient.invalidateQueries({ queryKey: ["enterprise-service-booking-detail", booking.id] }),
         queryClient.invalidateQueries({ queryKey: ["enterprise-service-booking-history", booking.id] }),
         queryClient.invalidateQueries({ queryKey: ["provider-assigned-service-bookings"] }),
+        queryClient.invalidateQueries({ queryKey: ["provider-service-booking-calendar"] }),
+        queryClient.invalidateQueries({ queryKey: ["unified-calendar", "provider"] }),
       ]);
     },
   });

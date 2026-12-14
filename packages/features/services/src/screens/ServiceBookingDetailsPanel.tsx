@@ -1,8 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import React, { type ReactNode, type Ref } from "react";
+import React, { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { formatCurrency } from "@ihp/shared";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import { formatServiceBookingAppointment, formatServiceBookingEnum } from "../service-booking-management";
 import {
@@ -10,6 +11,7 @@ import {
   type ServiceBookingHistoryItem,
   getServiceBookingDetail,
   getServiceBookingHistory,
+  getServiceBookingMeeting,
   ServiceBookingApiError,
 } from "../service-booking.service";
 import { serviceBookingCopy } from "../service-booking-copy.en";
@@ -20,6 +22,7 @@ type ServiceBookingDetailsPanelProps = {
   onClearSelection: () => void;
   enabled?: boolean;
   sectionRef?: Ref<HTMLElement>;
+  autoScrollToDetails?: boolean;
   /** Provider surfaces use the viewer's browser-local timezone; Enterprise keeps its existing display. */
   displayTimeZone?: string | null;
   variant?: "enterprise" | "provider";
@@ -27,10 +30,14 @@ type ServiceBookingDetailsPanelProps = {
 };
 
 const VENUE_FIELDS = ["name", "line1", "line2", "city", "state", "postal_code", "country", "lat", "lng", "phone", "instructions"] as const;
-const MEETING_FIELDS = ["provider", "joins_at", "available", "url", "passcode", "instructions"] as const;
+const MEETING_FIELDS = ["provider", "joins_at", "status", "link_source", "available", "url", "passcode", "instructions", "last_error", "attempts", "needs_attention"] as const;
+const BOOKING_MEETING_FIELDS = ["virtual", "provider", "provider_label", "status", "link_source", "meeting_link", "passcode", "instructions", "auto_generate", "shared_with_slot", "connection_status", "last_error", "attempts", "needs_attention", "generated_at", "manual_fallback"] as const;
 
 /** Loads and renders one read-only Enterprise Service Booking detail and its history. */
-export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enabled = true, sectionRef, displayTimeZone, variant = "enterprise", renderProviderActions }: ServiceBookingDetailsPanelProps) {
+export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enabled = true, sectionRef, autoScrollToDetails = false, displayTimeZone, variant = "enterprise", renderProviderActions }: ServiceBookingDetailsPanelProps) {
+  const detailsElementRef = useRef<HTMLElement | null>(null);
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const detailQuery = useQuery({
     queryKey: ["enterprise-service-booking-detail", bookingId],
     queryFn: ({ signal }) => getServiceBookingDetail(bookingId ?? "", signal),
@@ -40,6 +47,14 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enable
   });
 
   const isCurrentDetail = Boolean(bookingId && detailQuery.data?.id === bookingId);
+  const meetingQueryEnabled = Boolean(enabled && isCurrentDetail && detailQuery.data && (detailQuery.data.delivery_mode === "virtual" || detailQuery.data.delivery_mode === "hybrid"));
+  const meetingQuery = useQuery({
+    queryKey: ["service-booking-meeting", bookingId],
+    queryFn: ({ signal }) => getServiceBookingMeeting(bookingId ?? "", signal),
+    enabled: meetingQueryEnabled,
+    staleTime: 15_000,
+    retry: retryRead,
+  });
   const historyEndpointEnabled = Boolean(enabled && isCurrentDetail && detailQuery.data?.history === undefined);
   const historyQuery = useQuery({
     queryKey: ["enterprise-service-booking-history", bookingId],
@@ -49,8 +64,24 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enable
     retry: retryRead,
   });
 
+  useEffect(() => {
+    if (!autoScrollToDetails || !bookingId || (!isCurrentDetail && !detailQuery.isError)) return;
+    const frameId = window.requestAnimationFrame(() => {
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+      detailsElementRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [autoScrollToDetails, bookingId, detailQuery.isError, isCurrentDetail]);
+
+  const setDetailsRef = (element: HTMLElement | null) => {
+    detailsElementRef.current = element;
+    if (typeof sectionRef === "function") sectionRef(element);
+    else if (sectionRef) sectionRef.current = element;
+  };
+  const isCurrentBookingRoute = pathname === "/admin/services/bookings" && searchParams.get("booking_id") === bookingId;
+
   return (
-    <section ref={sectionRef} id="service-booking-details" className="scroll-mt-24 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="service-booking-details-title">
+    <section ref={setDetailsRef} id="service-booking-details" className="scroll-mt-24 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="service-booking-details-title">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 id="service-booking-details-title" className="text-base font-bold text-[#06201c]">{serviceBookingCopy.detailsTitle}</h3>
@@ -65,12 +96,17 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enable
       {detailQuery.data && isCurrentDetail ? (
         <BookingDetailsContent
           booking={detailQuery.data}
+          meeting={meetingQuery.data ?? detailQuery.data.meeting}
+          meetingLoading={meetingQueryEnabled && meetingQuery.isPending}
+          meetingError={meetingQueryEnabled ? meetingQuery.error : null}
+          onRetryMeeting={() => void meetingQuery.refetch()}
           history={detailQuery.data.history ?? historyQuery.data ?? []}
           historyLoading={historyEndpointEnabled && historyQuery.isPending}
           historyError={historyEndpointEnabled ? historyQuery.error : null}
           onRetryHistory={() => void historyQuery.refetch()}
           displayTimeZone={displayTimeZone}
           variant={variant}
+          showBookingNavigation={!isCurrentBookingRoute}
           reschedulingEnabled={Boolean(enabled && variant === "enterprise")}
           renderProviderActions={renderProviderActions}
         />
@@ -100,27 +136,37 @@ function ReadError({ error, fallback, onRetry }: { error: unknown; fallback: str
 
 function BookingDetailsContent({
   booking,
+  meeting,
+  meetingLoading,
+  meetingError,
+  onRetryMeeting,
   history,
   historyLoading,
   historyError,
   onRetryHistory,
   displayTimeZone,
   variant,
+  showBookingNavigation,
   reschedulingEnabled,
   renderProviderActions,
 }: {
   booking: ServiceBookingDetail;
+  meeting: Record<string, unknown> | null;
+  meetingLoading: boolean;
+  meetingError: unknown;
+  onRetryMeeting: () => void;
   history: ServiceBookingHistoryItem[];
   historyLoading: boolean;
   historyError: unknown;
   onRetryHistory: () => void;
   displayTimeZone?: string | null;
   variant: "enterprise" | "provider";
+  showBookingNavigation: boolean;
   reschedulingEnabled: boolean;
   renderProviderActions?: (booking: ServiceBookingDetail) => ReactNode;
 }) {
   if (variant === "provider") {
-    return <ProviderBookingDetailsContent booking={booking} history={history} historyLoading={historyLoading} historyError={historyError} onRetryHistory={onRetryHistory} displayTimeZone={displayTimeZone} renderProviderActions={renderProviderActions} />;
+    return <ProviderBookingDetailsContent booking={booking} meeting={meeting} meetingLoading={meetingLoading} meetingError={meetingError} onRetryMeeting={onRetryMeeting} history={history} historyLoading={historyLoading} historyError={historyError} onRetryHistory={onRetryHistory} displayTimeZone={displayTimeZone} showBookingNavigation={showBookingNavigation} renderProviderActions={renderProviderActions} />;
   }
 
   return (
@@ -151,11 +197,12 @@ function BookingDetailsContent({
           ["Name", booking.customer.name],
           ["Email", booking.customer.email],
           ["Phone", booking.customer.phone],
-          ["User ID", booking.customer.user_id],
+          ["User ID", booking.customer.user_id || serviceBookingCopy.noLinkedCustomerAccount],
         ]} />
       </DetailSection>
 
       <DetailSection title={serviceBookingCopy.section.service}>
+        <DetailsNavigation booking={booking} showBookingNavigation={showBookingNavigation} />
         <DetailGrid fields={[["Service", booking.service_name], ["Service ID", booking.service_id], ["Enterprise", booking.enterprise_name || booking.enterprise_id]]} />
       </DetailSection>
 
@@ -166,7 +213,7 @@ function BookingDetailsContent({
       <DetailSection title={serviceBookingCopy.section.delivery}>
         <p className="mb-3 text-sm font-semibold text-[#06201c]">{formatServiceBookingEnum(booking.delivery_mode)}</p>
         {booking.delivery_mode === "in_person" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.venue} fields={VENUE_FIELDS} emptyLabel={serviceBookingCopy.noVenueDetails} /> : null}
-        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.meeting} fields={MEETING_FIELDS} emptyLabel={serviceBookingCopy.noMeetingDetails} /> : null}
+        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <MeetingDetails value={meeting} loading={meetingLoading} error={meetingError} onRetry={onRetryMeeting} /> : null}
         <DetailGrid className="mt-3" fields={[["Can join", booking.can_join ? serviceBookingCopy.yes : serviceBookingCopy.no], ["Join restriction", booking.join_blocked_reason]]} />
       </DetailSection>
 
@@ -186,8 +233,9 @@ function BookingDetailsContent({
           ["Policy summary", booking.cancellation_policy_summary],
           ["Policy", booking.cancellation_policy],
         ]} />
-        <RecordFields value={booking.cancellation} fields={Object.keys(booking.cancellation)} emptyLabel={serviceBookingCopy.noValue} className="mt-3" />
       </DetailSection>
+
+      <CancellationDetails booking={booking} history={history} />
 
       <DetailSection title={serviceBookingCopy.section.status}>
         <DetailGrid fields={[
@@ -210,21 +258,86 @@ function BookingDetailsContent({
   );
 }
 
+function CancellationDetails({ booking, history }: { booking: ServiceBookingDetail; history: ServiceBookingHistoryItem[] }) {
+  const cancellation = booking.cancellation;
+  const cancellationHistory = [...history].reverse().find((entry) => entry.action === "cancelled");
+  const hasCancellationDetails = booking.status === "cancelled" || Object.keys(cancellation).length > 0;
+  if (!hasCancellationDetails) return null;
+
+  const cancelledByRole = readCancellationString(cancellation, "cancelled_by_role");
+  const cancelledBy = readCancellationString(cancellation, "cancelled_by");
+  const actorName = cancellationHistory?.actor_name;
+  const actor = formatCancellationActor(cancelledByRole, actorName || cancelledBy);
+  const cancelledAt = readCancellationString(cancellation, "cancelled_at") ?? cancellationHistory?.at ?? null;
+  const reason = readCancellationString(cancellation, "reason") ?? cancellationHistory?.reason ?? null;
+  const requestedAt = readCancellationString(cancellation, "requested_at");
+  const decisionReason = readCancellationString(cancellation, "decision_reason");
+  const refundAmount = readCancellationNumber(cancellation, "refund_amount");
+  const refundStatus = readCancellationString(cancellation, "refund_status");
+  const cancellationKeys = new Set(["reason", "decision_reason", "cancelled_at", "cancelled_by_role", "cancelled_by", "refund_percent", "refund_amount", "refund_status", "requested_at"]);
+  const additionalFields = Object.keys(cancellation).filter((key) => !cancellationKeys.has(key));
+  const requestedAtDisplay = requestedAt
+    ? formatDateTime(requestedAt, booking.timezone)
+    : cancelledByRole === "admin" ? serviceBookingCopy.notApplicable : null;
+  const refundStatusDisplay = refundStatus ?? (booking.payment_status === "not_required" ? serviceBookingCopy.notApplicable : null);
+
+  return (
+    <DetailSection title={serviceBookingCopy.section.cancellationDetails}>
+      <DetailGrid fields={[
+        ["Booking status", formatServiceBookingEnum(booking.status)],
+        ["Cancelled by", actor],
+        ["Cancelled at", formatDateTime(cancelledAt, booking.timezone)],
+        ["Cancellation reason", reason],
+        ["Decision reason", decisionReason],
+        ["Refund amount", refundAmount === undefined || refundAmount === null ? null : formatCurrency(refundAmount, booking.currency)],
+        ["Refund status", refundStatusDisplay],
+        ["Cancellation requested at", requestedAtDisplay],
+      ]} />
+      {additionalFields.length > 0 ? <RecordFields value={cancellation} fields={additionalFields} emptyLabel={serviceBookingCopy.noValue} className="mt-3" /> : null}
+    </DetailSection>
+  );
+}
+
+function readCancellationString(value: Record<string, unknown>, key: string): string | null {
+  const field = value[key];
+  return typeof field === "string" && field.trim() ? field : null;
+}
+
+function readCancellationNumber(value: Record<string, unknown>, key: string): number | null | undefined {
+  if (!(key in value)) return undefined;
+  return typeof value[key] === "number" && Number.isFinite(value[key]) ? value[key] : null;
+}
+
+function formatCancellationActor(role: string | null, actor: string | null): string | null {
+  const roleLabel = role === "admin" ? "Enterprise Admin" : role === "customer" ? "Customer" : role ? formatServiceBookingEnum(role) : null;
+  return [roleLabel, actor].filter(Boolean).join(" · ") || null;
+}
+
 function ProviderBookingDetailsContent({
   booking,
+  meeting,
+  meetingLoading,
+  meetingError,
+  onRetryMeeting,
   history,
   historyLoading,
   historyError,
   onRetryHistory,
   displayTimeZone,
+  showBookingNavigation,
   renderProviderActions,
 }: {
   booking: ServiceBookingDetail;
+  meeting: Record<string, unknown> | null;
+  meetingLoading: boolean;
+  meetingError: unknown;
+  onRetryMeeting: () => void;
   history: ServiceBookingHistoryItem[];
   historyLoading: boolean;
   historyError: unknown;
   onRetryHistory: () => void;
   displayTimeZone?: string | null;
+  showBookingNavigation: boolean;
   renderProviderActions?: (booking: ServiceBookingDetail) => ReactNode;
 }) {
   const displayZone = displayTimeZone === undefined ? booking.timezone : displayTimeZone;
@@ -265,6 +378,7 @@ function ProviderBookingDetailsContent({
         </DetailSection>
 
         <DetailSection title={serviceBookingCopy.section.service}>
+          <DetailsNavigation booking={booking} showBookingNavigation={showBookingNavigation} />
           <DetailGrid hideEmpty fields={[
             ["Service", booking.service_name],
             ["Enterprise", booking.enterprise_name || booking.enterprise_id],
@@ -284,7 +398,7 @@ function ProviderBookingDetailsContent({
       <DetailSection title={serviceBookingCopy.section.delivery}>
         <p className="text-sm font-semibold text-[#06201c]">{formatServiceBookingEnum(booking.delivery_mode)}</p>
         {booking.delivery_mode === "in_person" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.venue} fields={VENUE_FIELDS} emptyLabel={serviceBookingCopy.noVenueDetails} showEmpty={false} className="mt-3" /> : null}
-        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.meeting} fields={MEETING_FIELDS} emptyLabel={serviceBookingCopy.noMeetingDetails} showEmpty={false} className="mt-3" /> : null}
+        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <MeetingDetails value={meeting} loading={meetingLoading} error={meetingError} onRetry={onRetryMeeting} className="mt-3" showEmpty={false} /> : null}
       </DetailSection>
 
       <DetailSection title={serviceBookingCopy.section.activity}>
@@ -315,6 +429,25 @@ function ProviderBookingDetailsContent({
   );
 }
 
+function DetailsNavigation({ booking, showBookingNavigation }: { booking: ServiceBookingDetail; showBookingNavigation: boolean }) {
+  const serviceHref = buildSafeAdminResourceHref("services", booking.service_id);
+  const bookingHref = isSafeRouteIdentifier(booking.id) ? `/admin/services/bookings?tab=bookings&booking_id=${encodeURIComponent(booking.id)}` : null;
+  if (!serviceHref && (!showBookingNavigation || !bookingHref)) return null;
+
+  return <div className="mb-3 flex flex-wrap gap-2" aria-label="Booking navigation">
+    {serviceHref ? <a href={serviceHref} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-bold text-[#1f6a58] underline-offset-2 hover:bg-[#f4faf7] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">{serviceBookingCopy.viewServiceDetails}</a> : null}
+    {showBookingNavigation && bookingHref ? <a href={bookingHref} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-bold text-[#1f6a58] underline-offset-2 hover:bg-[#f4faf7] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">{serviceBookingCopy.viewBookingDetails}</a> : null}
+  </div>;
+}
+
+function buildSafeAdminResourceHref(resource: "services", identifier: string): string | null {
+  return isSafeRouteIdentifier(identifier) ? `/admin/${resource}/${encodeURIComponent(identifier)}` : null;
+}
+
+function isSafeRouteIdentifier(value: string | null | undefined): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/.test(value.trim());
+}
+
 function DetailSection({ title, children }: { title: string; children: ReactNode }) {
   return <section className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4"><h4 className="text-xs font-bold uppercase tracking-[0.1em] text-[#7f9d94]">{title}</h4><div className="mt-3">{children}</div></section>;
 }
@@ -335,6 +468,57 @@ function RecordFields({ value, fields, emptyLabel, className = "", showEmpty = t
   });
 
   return displayFields.length > 0 ? <DetailGrid fields={displayFields} className={className} /> : showEmpty ? <p className={`text-sm text-[#52736a] ${className}`}>{emptyLabel}</p> : null;
+}
+
+function MeetingDetails({ value, loading = false, error = null, onRetry, className = "", showEmpty = true }: { value: Record<string, unknown> | null; loading?: boolean; error?: unknown; onRetry?: () => void; className?: string; showEmpty?: boolean }) {
+  const status = meetingDisplayStatus(value);
+  const dialIn = meetingDisplayValue(value?.dial_in);
+  const bookingMeeting = Boolean(value && "booking_id" in value);
+  return (
+    <div className={className}>
+      {loading ? <p role="status" className="mb-3 text-sm text-[#52736a]">Loading booking-specific meeting details…</p> : null}
+      {error ? <MeetingReadError error={error} onRetry={onRetry} /> : null}
+      {status ? <p className="mb-3 text-sm font-semibold text-[#31594d]">{status}</p> : null}
+      <RecordFields value={value} fields={bookingMeeting ? BOOKING_MEETING_FIELDS : MEETING_FIELDS} emptyLabel={serviceBookingCopy.noMeetingDetails} showEmpty={showEmpty && !loading} />
+      {dialIn !== null ? <DetailGrid fields={[["Dial in", dialIn]]} className="mt-3" /> : null}
+    </div>
+  );
+}
+
+function MeetingReadError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const message = error instanceof ServiceBookingApiError && error.status === 403
+    ? "Booking meeting details are not authorized for this role."
+    : error instanceof ServiceBookingApiError && error.status === 404
+      ? "No booking-specific meeting details were found."
+      : "Booking-specific meeting details could not be loaded.";
+  return <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#8f3b2f]"><span>{message}</span>{onRetry ? <button type="button" onClick={onRetry} className="font-semibold underline">Retry</button> : null}</div>;
+}
+
+function meetingDisplayValue(value: unknown): string | number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" || typeof value === "number") return value;
+  if (typeof value === "boolean") return value ? serviceBookingCopy.yes : serviceBookingCopy.no;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
+
+function meetingDisplayStatus(value: Record<string, unknown> | null): string | null {
+  if (!value) return null;
+  const status = typeof value.status === "string" ? value.status.trim().toLowerCase() : "";
+  const linkSource = typeof value.link_source === "string" ? value.link_source.trim().toLowerCase() : "";
+  const url = typeof value.url === "string" && value.url.trim() ? value.url.trim() : null;
+  const provider = typeof value.provider === "string" && value.provider.trim() ? value.provider.trim() : null;
+  const needsAttention = value.needs_attention === true;
+
+  if (linkSource === "manual") return "Manual meeting link";
+  if (needsAttention || ["failed", "error"].includes(status)) return "Meeting generation failed";
+  if (["pending", "processing", "generating"].includes(status)) return "Meeting generation pending";
+  if (url || value.available === true || ["ready", "available", "created"].includes(status)) return "Meeting ready";
+  if (!provider && ["", "none", "not_configured"].includes(status)) return "Provider connection required";
+  return null;
 }
 
 function HistoryList({ history, timeZone, compact = false }: { history: ServiceBookingHistoryItem[]; timeZone: string | null; compact?: boolean }) {

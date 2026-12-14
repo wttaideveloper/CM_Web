@@ -10,6 +10,8 @@ import { formatCurrency } from "@ihp/shared";
 
 import { activateService, deactivateService, getServiceById } from "../services/service.service";
 import { getServiceBookingSettings, type ServiceBookingSettings } from "../service-booking-operations.service";
+import { getServiceMeetingSettings } from "../service-meeting.service";
+import type { ServiceMeetingSettings } from "../service-meeting.models";
 import { formatCancellationRulesSummary } from "../service-validation";
 import type { ServiceDto } from "../types/service.types";
 import type { ServiceDetailsScreenProps } from "../types/service-screen-config.types";
@@ -62,6 +64,13 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+function isVirtualCapable(deliveryModes: string[] | undefined, deliveryFormat?: string | null) {
+  return deliveryModes?.includes("virtual") === true ||
+    deliveryModes?.includes("hybrid") === true ||
+    deliveryFormat === "virtual" ||
+    deliveryFormat === "hybrid";
+}
+
 export default function ServiceDetailsScreen({
   enterpriseFilterId,
   listHref = "/services",
@@ -74,9 +83,13 @@ export default function ServiceDetailsScreen({
 }: ServiceDetailsScreenProps = {}) {
   const params = useParams<{ id: string }>();
   const showLegacyBookingApprovalSetting = serviceApiBase?.startsWith("/api/platform-super-admin") === true;
+  const canOpenEnterpriseMeetingSettings = !readOnly && !showLegacyBookingApprovalSetting;
   const [service, setService] = useState<ServiceDto | null>(null);
   const [bookingSettings, setBookingSettings] = useState<ServiceBookingSettings | null>(null);
   const [bookingSettingsError, setBookingSettingsError] = useState<string | null>(null);
+  const [meetingSettings, setMeetingSettings] = useState<ServiceMeetingSettings | null>(null);
+  const [meetingSettingsError, setMeetingSettingsError] = useState<string | null>(null);
+  const [isLoadingMeetingSettings, setIsLoadingMeetingSettings] = useState(false);
   const [enterpriseMap, setEnterpriseMap] = useState<Record<string, EnterpriseDto>>({});
   const [locationSummary, setLocationSummary] = useState("Not provided");
   const [dynamicAttributes, setDynamicAttributes] = useState<DynamicAttributeDto[]>([]);
@@ -125,6 +138,9 @@ export default function ServiceDetailsScreen({
       setService(serviceData);
       setBookingSettings(null);
       setBookingSettingsError(null);
+      setMeetingSettings(null);
+      setMeetingSettingsError(null);
+      setIsLoadingMeetingSettings(false);
       setEnterpriseMap(nextEnterpriseMap);
       setDynamicAttributes([]);
       setAttributesError(null);
@@ -134,17 +150,47 @@ export default function ServiceDetailsScreen({
       setIsLoadingLocation(Boolean(serviceLocationId));
 
       try {
-        setBookingSettings(await getServiceBookingSettings(
+        const nextBookingSettings = await getServiceBookingSettings(
           serviceData.id,
           undefined,
           serviceApiBase?.replace(/\/services\/?$/, ""),
-        ));
+        );
+        setBookingSettings(nextBookingSettings);
+
+        if (isVirtualCapable(nextBookingSettings.delivery_modes, serviceData.delivery_format || null)) {
+          setIsLoadingMeetingSettings(true);
+          try {
+            setMeetingSettings(await getServiceMeetingSettings(serviceData.id));
+          } catch (meetingError) {
+            setMeetingSettingsError(
+              meetingError instanceof Error
+                ? meetingError.message
+                : "Meeting settings are not available for this authorized view.",
+            );
+          } finally {
+            setIsLoadingMeetingSettings(false);
+          }
+        }
       } catch (settingsError) {
         setBookingSettingsError(
           settingsError instanceof Error
             ? settingsError.message
             : "Booking settings are not available for this Service.",
         );
+        if (isVirtualCapable(serviceData.delivery_modes, serviceData.delivery_format || null)) {
+          setIsLoadingMeetingSettings(true);
+          try {
+            setMeetingSettings(await getServiceMeetingSettings(serviceData.id));
+          } catch (meetingError) {
+            setMeetingSettingsError(
+              meetingError instanceof Error
+                ? meetingError.message
+                : "Meeting settings are not available for this authorized view.",
+            );
+          } finally {
+            setIsLoadingMeetingSettings(false);
+          }
+        }
       }
 
       if (serviceLocationId) {
@@ -175,6 +221,9 @@ export default function ServiceDetailsScreen({
       setService(null);
       setBookingSettings(null);
       setBookingSettingsError(null);
+      setMeetingSettings(null);
+      setMeetingSettingsError(null);
+      setIsLoadingMeetingSettings(false);
       setEnterpriseMap({});
       setLocationSummary("Not provided");
       setLocationError(null);
@@ -318,7 +367,7 @@ export default function ServiceDetailsScreen({
     service.cancellation_policy_summary ||
     service.cancellation_policy ||
     "N/A";
-  const needsMeetingLink = deliveryModes.includes("virtual") || deliveryModes.includes("hybrid");
+  const needsMeetingLink = isVirtualCapable(deliveryModes, service.delivery_format);
   const blockedPeriods = Array.isArray(service.blocked_periods) ? service.blocked_periods : [];
 
   return (
@@ -459,16 +508,34 @@ export default function ServiceDetailsScreen({
 
         <div className="mt-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
           <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Meeting configuration</p>
-          {bookingSettingsError ? (
+          {bookingSettingsError && !needsMeetingLink ? (
             <p className="mt-2 text-sm text-[#52736a]">Meeting configuration could not be loaded for this authorized view.</p>
-          ) : needsMeetingLink ? (
-            <p className={`mt-2 text-sm font-semibold ${bookingSettings?.meeting_url ? "text-[#16825b]" : "text-[#b7791f]"}`}>
-              {bookingSettings?.meeting_url ? "Manual meeting link configured" : "Meeting link not configured"}
-            </p>
-          ) : (
+          ) : !needsMeetingLink ? (
             <p className="mt-2 text-sm text-[#52736a]">No virtual meeting configuration required.</p>
+          ) : isLoadingMeetingSettings ? (
+            <p className="mt-2 text-sm text-[#52736a]">Loading Service meeting settings...</p>
+          ) : meetingSettingsError ? (
+            <p className="mt-2 text-sm text-[#b42318]">Meeting configuration could not be loaded for this authorized view.</p>
+          ) : (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <DetailRow label="Provider" value={meetingSettings?.provider_label || meetingSettings?.provider || "Not configured"} />
+              <DetailRow label="Connection status" value={meetingSettings?.connection_status || "Unavailable"} />
+              <DetailRow label="Automatic generation" value={meetingSettings?.auto_generate ? "Enabled" : "Disabled"} />
+              <DetailRow label="Shared per slot" value={meetingSettings?.shared_per_slot ? "Yes" : "No"} />
+              <DetailRow label="Manual link" value={meetingSettings?.manual_link || "Not configured"} />
+              <DetailRow label="Manual passcode" value={meetingSettings?.manual_passcode || "Not configured"} />
+              <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 sm:col-span-2">
+                <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Manual instructions</p>
+                <p className="mt-2 whitespace-pre-wrap text-sm font-semibold text-[#06201c]">{meetingSettings?.manual_instructions || "Not configured"}</p>
+              </div>
+              <DetailRow label="Failed upcoming meetings" value={String(meetingSettings?.failed_upcoming ?? 0)} />
+              {meetingSettings?.connection_status !== "connected" && canOpenEnterpriseMeetingSettings ? (
+                <Link href="/admin/settings" className="rounded-2xl border border-[#cfe1d9] bg-white p-4 text-sm font-semibold text-[#1f6a58] hover:bg-[#f3faf6]">
+                  Provider connection required? Open Meeting Integrations settings.
+                </Link>
+              ) : null}
+            </div>
           )}
-          {needsMeetingLink ? <p className="mt-1 text-xs text-[#52736a]">Meeting credentials are limited to authorized configuration surfaces and are not displayed here.</p> : null}
         </div>
 
         <div className="mt-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">

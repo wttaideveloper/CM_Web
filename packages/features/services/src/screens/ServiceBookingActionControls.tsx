@@ -56,10 +56,14 @@ export function ServiceBookingActionControls({ bookingId, onReviewCancellation, 
     if (!detail) return [];
 
     if (detail.status === "pending" || detail.status === "pending_approval") return [];
-    return getServiceBookingAllowedNextStatuses(detail.status, detail.allowed_statuses);
+    return getServiceBookingAllowedNextStatuses(detail.status, detail.allowed_statuses)
+      .filter((status) => status !== "cancelled" || detail.can_cancel);
   }, [detailQuery.data]);
 
   const activeTargetStatus = allowedStatuses.includes(targetStatus) ? targetStatus : "";
+  const canReviewCancellation = detailQuery.data?.status === "cancellation_requested"
+    && detailQuery.data.cancellation.request_status !== undefined
+    && detailQuery.data.cancellation.request_status === "pending";
   const attendanceStatuses = useMemo(
     () => detailQuery.data ? getServiceBookingAttendanceStatuses(detailQuery.data.status, detailQuery.data.allowed_statuses) : [],
     [detailQuery.data],
@@ -141,6 +145,11 @@ export function ServiceBookingActionControls({ bookingId, onReviewCancellation, 
       {detailQuery.data ? (
         <>
           <p className="mt-2 text-sm text-[#52736a]">Current status: <span className="font-semibold text-[#06201c]">{formatServiceBookingEnum(detailQuery.data.status)}</span></p>
+          {detailQuery.data.can_cancel === false && detailQuery.data.cancel_blocked_reason ? (
+            <p role="status" className="mt-2 text-sm text-[#8f3b2f]">
+              {serviceBookingCopy.cancellationUnavailable.replace("{{reason}}", detailQuery.data.cancel_blocked_reason)}
+            </p>
+          ) : null}
           {approvalState === "awaiting_payment" ? (
             <div className="mt-4 rounded-xl border border-[#f0dfad] bg-[#fffaf0] p-4 text-sm text-[#805900]">
               <p className="font-bold">{serviceBookingCopy.awaitingPayment}</p>
@@ -187,20 +196,22 @@ export function ServiceBookingActionControls({ bookingId, onReviewCancellation, 
               </label>
               <button type="button" disabled={!activeTargetStatus || mutation.isPending} onClick={openGenericConfirmation} className="h-10 rounded-full bg-[#1f6a58] px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{serviceBookingCopy.updateStatus}</button>
             </div>
-          ) : attendanceStatuses.length === 0 && otherAllowedStatuses.length === 0 ? <p className="mt-4 text-sm text-[#52736a]">{serviceBookingCopy.noAllowedStatuses}</p> : null}
+          ) : attendanceStatuses.length === 0 && otherAllowedStatuses.length === 0 ? (
+            <p className="mt-4 text-sm text-[#52736a]">
+              {detailQuery.data.status === "cancelled" ? serviceBookingCopy.cancelledActionsUnavailable : serviceBookingCopy.noAllowedStatuses}
+            </p>
+          ) : null}
         </>
       ) : null}
       {mutation.isError ? <p role="alert" className="mt-3 text-sm font-semibold text-[#8f3b2f]">{serviceBookingStatusErrorMessage(mutation.error)}</p> : null}
       {successMessage ? <p role="status" className="mt-3 text-sm font-semibold text-[#1f6a58]">{successMessage}</p> : null}
 
-      <div className="mt-5 flex flex-wrap gap-3">
-        {onReviewCancellation ? (
+      {canReviewCancellation && onReviewCancellation ? (
+        <div className="mt-5 flex flex-wrap gap-3">
           <button type="button" onClick={onReviewCancellation} className="inline-flex h-10 items-center rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#1f6a58] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">{serviceBookingCopy.reviewCancellation}</button>
-        ) : (
-          <a href="#service-booking-cancellation-requests" className="inline-flex h-10 items-center rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#1f6a58] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">{serviceBookingCopy.reviewCancellation}</a>
-        )}
-        <p className="basis-full text-xs text-[#7f9d94]">{serviceBookingCopy.cancellationActionsPending}</p>
-      </div>
+          <p className="basis-full text-xs text-[#7f9d94]">{serviceBookingCopy.cancellationActionsPending}</p>
+        </div>
+      ) : null}
 
       {confirmationMode === "generic" && activeTargetStatus ? (
         <div className="mt-4 rounded-xl border border-[#e1ebe6] bg-[#f9fcfa] p-4" role="dialog" aria-modal="false" aria-labelledby="service-booking-status-confirm-title">

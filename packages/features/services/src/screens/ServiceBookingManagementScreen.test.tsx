@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import ServiceBookingManagementScreen from "./ServiceBookingManagementScreen";
 
 const navigation = vi.hoisted(() => ({
+  push: vi.fn(),
   replace: vi.fn(),
   search: "",
 }));
@@ -16,7 +17,7 @@ const navigation = vi.hoisted(() => ({
 vi.mock("@tanstack/react-query", () => ({ useQuery: vi.fn() }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/services/bookings",
-  useRouter: () => ({ replace: navigation.replace }),
+  useRouter: () => ({ push: navigation.push, replace: navigation.replace }),
   useSearchParams: () => new URLSearchParams(navigation.search),
 }));
 vi.mock("../service-booking.service", () => ({
@@ -43,18 +44,30 @@ vi.mock("./ServiceBookingDetailsPanel", () => ({
     bookingId,
     onClearSelection,
     sectionRef,
+    autoScrollToDetails,
   }: {
     bookingId: string | null;
     onClearSelection: () => void;
     sectionRef?: React.Ref<HTMLElement>;
+    autoScrollToDetails?: boolean;
   }) => (
-    <section ref={sectionRef} aria-label="booking-details">
-      <h3>Booking Details</h3>
-      {bookingId ? <p data-testid="selected-booking">{bookingId}</p> : <p>Select a booking</p>}
-      {bookingId ? <button type="button" onClick={onClearSelection}>Close Details</button> : null}
-    </section>
+    <BookingDetailsTestDouble bookingId={bookingId} onClearSelection={onClearSelection} sectionRef={sectionRef} autoScrollToDetails={autoScrollToDetails} />
   ),
 }));
+
+function BookingDetailsTestDouble({ bookingId, onClearSelection, sectionRef, autoScrollToDetails }: { bookingId: string | null; onClearSelection: () => void; sectionRef?: React.Ref<HTMLElement>; autoScrollToDetails?: boolean }) {
+  useEffect(() => {
+    if (!autoScrollToDetails || !bookingId || !sectionRef || typeof sectionRef === "function") return;
+    const frameId = window.requestAnimationFrame(() => sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    return () => window.cancelAnimationFrame(frameId);
+  }, [autoScrollToDetails, bookingId, sectionRef]);
+
+  return <section ref={sectionRef} aria-label="booking-details">
+    <h3>Booking Details</h3>
+    {bookingId ? <p data-testid="selected-booking">{bookingId}</p> : <p>Select a booking</p>}
+    {bookingId ? <button type="button" onClick={onClearSelection}>Close Details</button> : null}
+  </section>;
+}
 vi.mock("./ServiceBookingActionControls", () => ({
   ServiceBookingActionControls: ({ bookingId }: { bookingId: string | null }) => (
     <aside aria-label="booking-actions">{bookingId ? `Actions for ${bookingId}` : "No booking selected"}</aside>
@@ -65,6 +78,13 @@ vi.mock("./ServiceBookingOperationsPanel", () => ({
 }));
 vi.mock("./ServiceBookingCancellationRequestsPanel", () => ({
   ServiceBookingCancellationRequestsPanel: () => <section aria-label="cancellation-requests">Cancellation requests</section>,
+}));
+vi.mock("./ServiceBookingCalendarPanel", () => ({
+  ServiceBookingCalendarPanel: ({ enabled, onSelectBooking }: { enabled: boolean; onSelectBooking: (bookingId: string) => void }) => (
+    <section aria-label="calendar" hidden={!enabled}>
+      <button type="button" onClick={() => onSelectBooking("booking-1")}>Calendar booking</button>
+    </section>
+  ),
 }));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -128,6 +148,7 @@ let scrollIntoView: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   navigation.search = "";
+  navigation.push.mockReset();
   navigation.replace.mockReset();
   scrollIntoView = vi.fn();
   HTMLElement.prototype.scrollIntoView = scrollIntoView as unknown as typeof HTMLElement.prototype.scrollIntoView;
@@ -169,28 +190,28 @@ async function renderScreen() {
 }
 
 describe("Service Booking Management details placement", () => {
-  it("defaults to Bookings and exposes the three URL-synchronized tabs", async () => {
+  it("defaults to Bookings and exposes the URL-synchronized tabs", async () => {
     await renderScreen();
 
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []) as HTMLButtonElement[];
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["Bookings", "Cancellations", "Manual Booking"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Bookings", "Calendar", "Cancellations", "Manual Booking"]);
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
     expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-bookings"]')?.hasAttribute("hidden")).toBe(false);
     expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-cancellations"]')?.hasAttribute("hidden")).toBe(true);
     expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-manual"]')?.hasAttribute("hidden")).toBe(true);
 
     await act(async () => {
-      tabs[1]?.click();
-    });
-    expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
-    expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-cancellations"]')?.hasAttribute("hidden")).toBe(false);
-    expect(navigation.replace).toHaveBeenCalledWith("/admin/services/bookings?tab=cancellations", { scroll: false });
-
-    await act(async () => {
       tabs[2]?.click();
     });
     expect(tabs[2]?.getAttribute("aria-selected")).toBe("true");
-    expect(navigation.replace).toHaveBeenLastCalledWith("/admin/services/bookings?tab=manual", { scroll: false });
+    expect(container?.querySelector('[role="tabpanel"][id="service-booking-tabpanel-cancellations"]')?.hasAttribute("hidden")).toBe(false);
+    expect(navigation.push).toHaveBeenCalledWith("/admin/services/bookings?tab=cancellations", { scroll: false });
+
+    await act(async () => {
+      tabs[3]?.click();
+    });
+    expect(tabs[3]?.getAttribute("aria-selected")).toBe("true");
+    expect(navigation.push).toHaveBeenLastCalledWith("/admin/services/bookings?tab=manual", { scroll: false });
   });
 
   it("falls back to Bookings for an unknown tab and preserves unrelated query parameters", async () => {
@@ -203,7 +224,7 @@ describe("Service Booking Management details placement", () => {
     await act(async () => {
       manualTab.click();
     });
-    expect(navigation.replace).toHaveBeenCalledWith("/admin/services/bookings?tab=manual&booking_id=booking-1&keep=1", { scroll: false });
+    expect(navigation.push).toHaveBeenCalledWith("/admin/services/bookings?tab=manual&booking_id=booking-1&keep=1", { scroll: false });
   });
 
   it("places details below pagination, scrolls on consecutive selections, and closes without resetting the list", async () => {
@@ -244,6 +265,18 @@ describe("Service Booking Management details placement", () => {
 
     expect(container?.querySelector("[data-testid='selected-booking']")?.textContent).toBe("booking-outside-page");
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+
+  it("opens Calendar appointments in the existing Bookings details route", async () => {
+    await renderScreen();
+    const calendarTab = container?.querySelector("#service-booking-tab-calendar") as HTMLButtonElement;
+    await act(async () => calendarTab.click());
+    const calendarBooking = container?.querySelector('[aria-label="calendar"] button') as HTMLButtonElement;
+    await act(async () => calendarBooking.click());
+    expect(navigation.push).toHaveBeenLastCalledWith(
+      "/admin/services/bookings?tab=bookings&booking_id=booking-1",
+      { scroll: false },
+    );
   });
 
   it("serializes the supported filters, validates dates, resets pagination, and preserves filters across tabs", async () => {

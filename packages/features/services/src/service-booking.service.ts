@@ -14,8 +14,10 @@ import {
   type ServiceBookingReschedule,
   type UpdateServiceBookingStatusPayload,
 } from "./service-booking.models.ts";
+import { normalizeServiceBookingMeetingResponse, type ServiceBookingMeeting } from "./service-booking-meeting.models.ts";
 
 export * from "./service-booking.models.ts";
+export * from "./service-booking-meeting.models.ts";
 
 export const SERVICE_BOOKING_PAGE_SIZE = 10;
 
@@ -154,6 +156,11 @@ export function buildServiceBookingDetailUrl(bookingId: string): string {
 /** Builds the documented read-only booking history path. */
 export function buildServiceBookingHistoryUrl(bookingId: string): string {
   return bookingPath(bookingId, "/history");
+}
+
+/** Builds the privileged booking-level meeting details path. */
+export function buildServiceBookingMeetingUrl(bookingId: string): string {
+  return bookingPath(bookingId, "/meeting");
 }
 
 /** Builds the booking-specific reschedule history path. */
@@ -349,6 +356,14 @@ export async function getServiceBookingHistory(
   signal?: AbortSignal,
 ): Promise<ServiceBookingHistoryItem[]> {
   return normalizeServiceBookingHistoryResponse(await getServiceBookingJson(bookingId, "/history", signal));
+}
+
+/** Loads booking-level meeting details for authorized Enterprise and Provider surfaces. */
+export async function getServiceBookingMeeting(
+  bookingId: string,
+  signal?: AbortSignal,
+): Promise<ServiceBookingMeeting> {
+  return normalizeServiceBookingMeetingResponse(await getServiceBookingJson(bookingId, "/meeting", signal));
 }
 
 /** Loads the booking-specific reschedule records in backend order. */

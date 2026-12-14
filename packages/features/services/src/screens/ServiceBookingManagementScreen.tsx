@@ -15,6 +15,7 @@ import {
   readServiceBookingIdQueryParam,
   type ServiceBookingStatusFilter,
 } from "../service-booking-management";
+import { ServiceBookingCalendarPanel } from "./ServiceBookingCalendarPanel";
 import {
   enterpriseServiceBookingsQueryKey,
   getEnterpriseServiceBookings,
@@ -24,6 +25,7 @@ import {
 } from "../service-booking.service";
 import { getServicesPage } from "../services/service.service";
 import type { ServiceDto } from "../types/service.types";
+import type { ServiceBookingManagementScreenProps } from "../types/service-screen-config.types";
 import { serviceBookingCopy } from "../service-booking-copy.en";
 import { ServiceBookingActionControls } from "./ServiceBookingActionControls";
 import { ServiceBookingCancellationRequestsPanel } from "./ServiceBookingCancellationRequestsPanel";
@@ -32,13 +34,13 @@ import ServiceBookingOperationsPanel from "./ServiceBookingOperationsPanel";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
-type ServiceBookingManagementTab = "bookings" | "cancellations" | "manual";
+type ServiceBookingManagementTab = "bookings" | "calendar" | "cancellations" | "manual";
 
-const SERVICE_BOOKING_TABS: readonly ServiceBookingManagementTab[] = ["bookings", "cancellations", "manual"];
+const SERVICE_BOOKING_TABS: readonly ServiceBookingManagementTab[] = ["bookings", "calendar", "cancellations", "manual"];
 const SERVICE_FILTER_PAGE_SIZE = 100;
 
 function readServiceBookingManagementTab(value: string | null): ServiceBookingManagementTab {
-  return value === "cancellations" || value === "manual" ? value : "bookings";
+  return value === "calendar" || value === "cancellations" || value === "manual" ? value : "bookings";
 }
 
 async function getEnterpriseServiceFilterOptions(enterpriseId: string, signal?: AbortSignal): Promise<ServiceDto[]> {
@@ -50,15 +52,11 @@ async function getEnterpriseServiceFilterOptions(enterpriseId: string, signal?: 
   return pages.flatMap((page) => page.items).filter((service) => service.enterprise_id === enterpriseId);
 }
 
-type ServiceBookingManagementScreenProps = {
-  enterpriseId: string;
-  enterpriseName?: string;
-};
-
 /** Renders the Enterprise-scoped, read-only Service Booking list. */
 export default function ServiceBookingManagementScreen({
   enterpriseId,
   enterpriseName,
+  providerOptionsLoader,
 }: ServiceBookingManagementScreenProps) {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -93,16 +91,6 @@ export default function ServiceBookingManagementScreen({
     return () => window.clearTimeout(timeoutId);
   }, [search]);
 
-  useEffect(() => {
-    if (!selectedBookingId) return;
-
-    const frameId = window.requestAnimationFrame(() => {
-      detailsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [selectedBookingId]);
-
   const dateRangeInvalid = Boolean(dateFrom && dateTo && dateFrom > dateTo);
 
   const request = useMemo(
@@ -133,7 +121,7 @@ export default function ServiceBookingManagementScreen({
   const serviceOptionsQuery = useQuery({
     queryKey: ["enterprise-service-booking-filter-services", enterpriseId],
     queryFn: ({ signal }) => getEnterpriseServiceFilterOptions(enterpriseId, signal),
-    enabled: Boolean(enterpriseId && activeTab === "bookings"),
+    enabled: Boolean(enterpriseId && (activeTab === "bookings" || activeTab === "calendar")),
     staleTime: 60_000,
     retry: false,
   });
@@ -209,7 +197,7 @@ export default function ServiceBookingManagementScreen({
     setActiveTab(tab);
     const nextSearchParams = new URLSearchParams(searchParams.toString());
     nextSearchParams.set("tab", tab);
-    router.replace(`${pathname}?${nextSearchParams.toString()}`, { scroll: false });
+    router.push(`${pathname}?${nextSearchParams.toString()}`, { scroll: false });
   };
 
   return (
@@ -436,10 +424,26 @@ export default function ServiceBookingManagementScreen({
             enabled={activeTab === "bookings"}
             onClearSelection={clearBookingSelection}
             sectionRef={detailsSectionRef}
+            autoScrollToDetails
           />
         </div>
       ) : null}
       </div>
+
+      <ServiceBookingCalendarPanel
+        enterpriseId={enterpriseId}
+        enabled={activeTab === "calendar"}
+        serviceOptions={serviceOptions}
+        providerOptionsLoader={providerOptionsLoader}
+        onSelectBooking={(bookingId) => {
+          setSelectedBookingId(bookingId);
+          const nextSearchParams = new URLSearchParams(searchParams.toString());
+          nextSearchParams.set("tab", "bookings");
+          nextSearchParams.set("booking_id", bookingId);
+          setActiveTab("bookings");
+          router.push(`${pathname}?${nextSearchParams.toString()}`, { scroll: false });
+        }}
+      />
 
       <div id="service-booking-tabpanel-cancellations" role="tabpanel" aria-labelledby="service-booking-tab-cancellations" hidden={activeTab !== "cancellations"}>
         <ServiceBookingCancellationRequestsPanel

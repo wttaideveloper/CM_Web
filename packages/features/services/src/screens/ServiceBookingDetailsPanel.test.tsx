@@ -7,14 +7,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServiceBookingDetail } from "../service-booking.models";
 import { ServiceBookingDetailsPanel } from "./ServiceBookingDetailsPanel";
 
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/admin/services/bookings",
+  useSearchParams: () => new URLSearchParams("booking_id=booking-1"),
+}));
+
 const queryOptions: Array<{ queryKey: readonly unknown[]; enabled?: boolean }> = [];
 let detail = {} as ServiceBookingDetail;
+let meetingData: Record<string, unknown> | null = null;
+let meetingError: unknown = null;
+let meetingPending = false;
 
 vi.mock("@tanstack/react-query", () => ({
   useQuery: vi.fn((options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryOptions.push(options);
     if (options.queryKey[0] === "enterprise-service-booking-history") {
       return { data: [], error: null, isError: false, isFetching: false, isPending: false, refetch: vi.fn() };
+    }
+    if (options.queryKey[0] === "service-booking-meeting") {
+      return { data: meetingData, error: meetingError, isError: Boolean(meetingError), isFetching: meetingPending, isPending: meetingPending, refetch: vi.fn() };
     }
     return { data: detail, error: null, isError: false, isFetching: false, isPending: false, refetch: vi.fn() };
   }),
@@ -84,17 +95,20 @@ const makeDetail = (status: ServiceBookingDetail["status"]): ServiceBookingDetai
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
-function renderPanel(enabled = true) {
+function renderPanel(enabled = true, autoScrollToDetails = false) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  act(() => root?.render(<ServiceBookingDetailsPanel bookingId="booking-1" enabled={enabled} onClearSelection={vi.fn()} />));
+  act(() => root?.render(<ServiceBookingDetailsPanel bookingId="booking-1" enabled={enabled} autoScrollToDetails={autoScrollToDetails} onClearSelection={vi.fn()} />));
 }
 
 beforeEach(() => {
   queryOptions.length = 0;
   reschedulingProps.length = 0;
   detail = makeDetail("confirmed");
+  meetingData = null;
+  meetingError = null;
+  meetingPending = false;
 });
 
 afterEach(() => {
@@ -114,6 +128,107 @@ describe("ServiceBookingDetailsPanel", () => {
     expect(container?.textContent).toContain("Booking History");
     expect(container?.querySelector('[aria-label="rescheduling"]')).not.toBeNull();
     expect(reschedulingProps.at(-1)?.enabled).toBe(true);
+    expect(container?.querySelector('a[href="/admin/services/service-1"]')?.textContent).toBe("View Service Details");
+    expect(container?.querySelector('a[href*="booking_id=booking-1"]')).toBeNull();
+  });
+
+  it("loads and presents booking-specific generated meeting details", () => {
+    meetingData = {
+      booking_id: "booking-1",
+      virtual: true,
+      status: "created",
+      link_source: "generated",
+      meeting_link: "https://meet.example.test/booking-1",
+      provider: "google_meet",
+      provider_label: "Google Meet",
+      passcode: null,
+      dial_in: { phone: "+1 555 0100" },
+      instructions: "Join five minutes early.",
+      auto_generate: true,
+      shared_with_slot: false,
+      connection_status: "connected",
+      last_error: null,
+      attempts: 1,
+      needs_attention: false,
+      generated_at: "2026-12-03T07:41:34.578Z",
+      manual_fallback: null,
+    };
+    renderPanel();
+    expect(container?.textContent).toContain("Meeting ready");
+    expect(container?.textContent).toContain("Google Meet");
+    expect(container?.textContent).toContain("https://meet.example.test/booking-1");
+    expect(container?.textContent).toContain("Join five minutes early.");
+    expect(container?.textContent).toContain("phone");
+    expect(queryOptions.find((options) => options.queryKey[0] === "service-booking-meeting")?.enabled).toBe(true);
+  });
+
+  it("keeps booking details usable while meeting loading fails or is pending", () => {
+    meetingPending = true;
+    renderPanel();
+    expect(container?.textContent).toContain("Loading booking-specific meeting details");
+
+    if (root) act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    meetingPending = false;
+    meetingError = new (class extends Error {})("network");
+    renderPanel();
+    expect(container?.textContent).toContain("Booking-specific meeting details could not be loaded");
+    expect(container?.textContent).toContain("Confirmed");
+  });
+
+  it("renders backend meeting states and nullable meeting fields without inventing actions", () => {
+    detail = makeDetail("confirmed");
+    detail.meeting = {
+      provider: "Google Meet",
+      joins_at: "2026-12-04T08:45:00+05:30",
+      status: "ready",
+      link_source: "generated",
+      available: true,
+      url: "https://meet.example.test/booking-1",
+      passcode: null,
+      instructions: null,
+      last_error: null,
+      attempts: 1,
+      needs_attention: false,
+      dial_in: null,
+    };
+    renderPanel();
+    expect(container?.textContent).toContain("Meeting ready");
+    expect(container?.textContent).toContain("Google Meet");
+    expect(container?.textContent).toContain("generated");
+    expect(container?.textContent).not.toContain("Retry meeting");
+
+    if (root) act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    detail = makeDetail("confirmed");
+    detail.meeting = { provider: null, status: "none", link_source: "none", available: false, url: null, needs_attention: false };
+    renderPanel();
+    expect(container?.textContent).toContain("Provider connection required");
+
+    if (root) act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    detail = makeDetail("confirmed");
+    detail.meeting = { provider: "Zoom", status: "failed", link_source: "generated", needs_attention: true, last_error: "Provider authorization expired" };
+    renderPanel();
+    expect(container?.textContent).toContain("Meeting generation failed");
+    expect(container?.textContent).toContain("Provider authorization expired");
+  });
+
+  it("scrolls to the loaded detail panel and honors the reduced-motion preference", () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView as unknown as typeof HTMLElement.prototype.scrollIntoView;
+    window.matchMedia = vi.fn(() => ({ matches: true, media: "(prefers-reduced-motion: reduce)", onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() })) as unknown as typeof window.matchMedia;
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => { callback(0); return 1; }) as typeof window.requestAnimationFrame;
+
+    renderPanel(true, true);
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "auto", block: "start" });
   });
 
   it("renders cancelled and expired states with nullable fields safely", () => {
@@ -122,9 +237,24 @@ describe("ServiceBookingDetailsPanel", () => {
     detail.currency = null;
     detail.payment_id = null;
     detail.refund_status = "refunded";
+    detail.cancellation = {
+      reason: "reason is given",
+      cancelled_at: "2026-12-01T13:58:25.243584+05:30",
+      cancelled_by_role: "admin",
+      cancelled_by: "merchant",
+      refund_amount: 0,
+      refund_status: null,
+      requested_at: null,
+    };
     renderPanel();
     expect(container?.textContent).toContain("Cancelled");
     expect(container?.textContent).toContain("Refunded");
+    expect(container?.textContent).toContain("Cancellation details");
+    expect(container?.textContent).toContain("Enterprise Admin · merchant");
+    expect(container?.textContent).toContain("reason is given");
+    expect(container?.textContent).toContain("₹0.00");
+    expect(container?.textContent).toContain("Not applicable");
+    expect(container?.textContent).toContain("No linked customer account");
 
     if (root) act(() => root?.unmount());
     container?.remove();
@@ -133,6 +263,24 @@ describe("ServiceBookingDetailsPanel", () => {
     detail = makeDetail("expired");
     renderPanel();
     expect(container?.textContent).toContain("Expired");
+  });
+
+  it("renders processing and failed refund states separately from payment status", () => {
+    detail = makeDetail("confirmed");
+    detail.refund_status = "processing";
+    renderPanel();
+    expect(container?.textContent).toContain("Refund status");
+    expect(container?.textContent).toContain("Processing");
+
+    if (root) act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    detail = makeDetail("cancelled");
+    detail.refund_status = "failed";
+    renderPanel();
+    expect(container?.textContent).toContain("Failed");
+    expect(container?.textContent).toContain("Payment status");
   });
 
   it("passes inactive-tab state to rescheduling and disables its queries", () => {

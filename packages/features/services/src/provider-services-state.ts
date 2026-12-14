@@ -72,6 +72,7 @@ export function updateProviderServicesUrlState(
     date: string;
     bookingId?: string;
   }>,
+  historyMode: "replace" | "push" = "replace",
 ): void {
   if (typeof window === "undefined") return;
 
@@ -84,7 +85,9 @@ export function updateProviderServicesUrlState(
       url.searchParams.set(queryKey, value);
     }
   });
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  if (historyMode === "push") window.history.pushState(window.history.state, "", nextUrl);
+  else window.history.replaceState(window.history.state, "", nextUrl);
 }
 
 function formatProviderDate(date: Date): string {

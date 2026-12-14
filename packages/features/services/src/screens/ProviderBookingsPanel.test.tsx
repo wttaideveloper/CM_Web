@@ -109,6 +109,10 @@ describe("ProviderBookingsPanel", () => {
     expect(container?.textContent).toContain("Confirmed");
     expect(container?.textContent).toContain("$125.00");
     expect(container?.querySelector('select option[value="service-1"]')?.textContent).toBe("Nutrition consult");
+    const bookingRow = container?.querySelector("tbody tr");
+    expect(container?.querySelector(".overflow-x-auto table")?.className).toContain("min-w-[1180px]");
+    expect(bookingRow?.querySelectorAll("td")[3]?.className).not.toContain("whitespace-nowrap");
+    expect(bookingRow?.querySelectorAll("td")[3]?.textContent).toContain("Nov 17");
     expect(container?.textContent).not.toContain("Session actions");
     expect(container?.querySelector('[data-testid="provider-booking-details"]')).toBeNull();
 

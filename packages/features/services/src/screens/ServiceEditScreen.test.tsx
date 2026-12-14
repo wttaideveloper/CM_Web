@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   getServiceById: vi.fn(),
   updateService: vi.fn(),
   getServiceBookingSettings: vi.fn(),
+  getServiceMeetingSettings: vi.fn(),
+  updateServiceMeetingSettings: vi.fn(),
   getDynamicAttributes: vi.fn(),
   getEnterpriseLocations: vi.fn(),
   getServiceAvailabilityImpact: vi.fn(),
@@ -34,6 +36,10 @@ vi.mock("../services/service.service", () => ({
 }));
 vi.mock("../service-booking-operations.service", () => ({
   getServiceBookingSettings: mocks.getServiceBookingSettings,
+}));
+vi.mock("../service-meeting.service", () => ({
+  getServiceMeetingSettings: mocks.getServiceMeetingSettings,
+  updateServiceMeetingSettings: mocks.updateServiceMeetingSettings,
 }));
 vi.mock("../service-availability-impact.service", async () => {
   const actual = await vi.importActual<typeof import("../service-availability-impact.service")>("../service-availability-impact.service");
@@ -111,6 +117,32 @@ beforeEach(() => {
   mocks.getServiceById.mockResolvedValue(service);
   mocks.updateService.mockResolvedValue(service);
   mocks.getServiceBookingSettings.mockResolvedValue(settings);
+  mocks.getServiceMeetingSettings.mockResolvedValue({
+    service_id: "service-1",
+    virtual: true,
+    provider: "google_meet",
+    provider_label: "Google Meet",
+    auto_generate: true,
+    connection_status: "connected",
+    manual_link: null,
+    manual_passcode: null,
+    manual_instructions: null,
+    shared_per_slot: false,
+    failed_upcoming: 0,
+  });
+  mocks.updateServiceMeetingSettings.mockResolvedValue({
+    service_id: "service-1",
+    virtual: true,
+    provider: "google_meet",
+    provider_label: "Google Meet",
+    auto_generate: true,
+    connection_status: "connected",
+    manual_link: null,
+    manual_passcode: null,
+    manual_instructions: null,
+    shared_per_slot: false,
+    failed_upcoming: 0,
+  });
   mocks.getDynamicAttributes.mockResolvedValue([]);
   mocks.getEnterpriseLocations.mockResolvedValue([]);
   mocks.getServiceAvailabilityImpact.mockResolvedValue({ affected_count: 0, bookings: [], note: "No impact." });
@@ -177,5 +209,31 @@ describe("Service Edit availability impact preview", () => {
 
     changeStartTime("11:00");
     await waitForText("This change needs a fresh impact preview before it can be saved.");
+  });
+
+  it("uses the service meeting settings API for virtual edits and sends only changed fields", async () => {
+    mocks.getServiceById.mockResolvedValueOnce({ ...service, delivery_modes: ["virtual"] });
+    mocks.getServiceBookingSettings.mockResolvedValueOnce({ ...settings, delivery_modes: ["virtual"] });
+    await renderScreen();
+
+    const providerSelect = Array.from(container?.querySelectorAll("select") ?? []).find(
+      (select) => (select as HTMLSelectElement).value === "google_meet",
+    );
+    expect(providerSelect).toBeInstanceOf(HTMLSelectElement);
+    act(() => {
+      (providerSelect as HTMLSelectElement).value = "zoom";
+      providerSelect?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const saveButton = Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Save Changes");
+    expect(saveButton).toBeDefined();
+    await act(async () => {
+      (saveButton as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+
+    expect(mocks.updateService).toHaveBeenCalledTimes(1);
+    expect(mocks.updateService.mock.calls[0]?.[1]).not.toHaveProperty("meeting_provider");
+    expect(mocks.updateServiceMeetingSettings).toHaveBeenCalledWith("service-1", { provider: "zoom" });
   });
 });

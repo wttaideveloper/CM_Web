@@ -115,6 +115,7 @@ describe("ProviderSessionActionsPanel", () => {
     expect(container?.querySelector('[role="alert"]')?.textContent).toContain("booking status could not be updated");
     expect(container?.textContent).toContain("Start Session");
     expect(updateServiceBookingStatus).not.toHaveBeenCalled();
+    expect(invalidateQueries).not.toHaveBeenCalled();
   });
 
   it("refreshes Provider detail, history and assigned-booking queries after success", async () => {
@@ -127,5 +128,7 @@ describe("ProviderSessionActionsPanel", () => {
     expect(invalidateQueries).toHaveBeenNthCalledWith(1, { queryKey: ["enterprise-service-booking-detail", "booking-1"] });
     expect(invalidateQueries).toHaveBeenNthCalledWith(2, { queryKey: ["enterprise-service-booking-history", "booking-1"] });
     expect(invalidateQueries).toHaveBeenNthCalledWith(3, { queryKey: ["provider-assigned-service-bookings"] });
+    expect(invalidateQueries).toHaveBeenNthCalledWith(4, { queryKey: ["provider-service-booking-calendar"] });
+    expect(invalidateQueries).toHaveBeenNthCalledWith(5, { queryKey: ["unified-calendar", "provider"] });
   });
 });

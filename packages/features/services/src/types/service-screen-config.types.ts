@@ -38,6 +38,13 @@ export type ServicesListScreenProps = {
   readOnly?: boolean;
 };
 
+export type ServiceBookingManagementScreenProps = {
+  enterpriseId: string;
+  enterpriseName?: string;
+  /** Loads the existing enterprise-authorized Provider options for calendar filtering. */
+  providerOptionsLoader?: ServiceProviderOptionsLoader;
+};
+
 /** Loads a server-authorized page of Services assigned to one authenticated provider. */
 export type ProviderAssignedServicesLoader = (params: {
   providerUserId: string;
