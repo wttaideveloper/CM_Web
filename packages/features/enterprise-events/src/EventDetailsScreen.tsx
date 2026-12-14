@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
+import { useAuth } from "@ihp/auth";
+
 import EventActionsMenu from "./EventActionsMenu";
 import ConfiguredEventDetails from "./ConfiguredEventDetails";
 import EventAttendanceSection from "./EventAttendanceSection";
@@ -96,6 +98,8 @@ import {
   buildEventSessionCreatePayload,
   buildEventSessionUpdatePayload,
 } from "./event-session-payload";
+import { isProviderEventReadOnlyRole } from "./provider-event-access";
+import ProviderEventDetailsView from "./ProviderEventDetailsView";
 
 type DetailItem = {
   label: string;
@@ -205,9 +209,15 @@ function isDeliveryFieldApplicable(field: SessionSubfield, deliveryMode: string)
 export default function EventDetailsScreen() {
   return (
     <Suspense fallback={<EventDetailsSkeleton />}>
-      <EventDetailsContent />
+      <EventDetailsRoleRouter />
     </Suspense>
   );
+}
+
+function EventDetailsRoleRouter() {
+  const { authReady, roles } = useAuth();
+  if (!authReady) return <EventDetailsSkeleton />;
+  return isProviderEventReadOnlyRole(roles?.tenantRole) ? <ProviderEventDetailsView /> : <EventDetailsContent />;
 }
 
 function EventDetailsContent() {

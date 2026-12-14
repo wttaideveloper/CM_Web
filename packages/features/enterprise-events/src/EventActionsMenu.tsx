@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { isInternalUserRole, useAuth } from "@ihp/auth";
+
 import { deleteEvent, duplicateEvent, EventsApiError, resubmitEvent, updateEventStatus, type Event } from "./events.service";
 import { canDeleteEvent, canEditEvent, getEventStatusActions, type EventStatusAction } from "./event-status";
 
@@ -25,7 +27,16 @@ const duplicateEventAction: SecondaryEventAction = { label: "Duplicate event", c
 const deleteEventAction: SecondaryEventAction = { label: "Delete event", confirmationTitle: "Delete event?", confirmationDescription: "This event will be removed from your Events list. This action may not be reversible.", confirmLabel: "Delete event", cancelLabel: "Keep event", pendingLabel: "Deleting..." };
 
 /** Renders accessible Event navigation and backend-authoritative lifecycle actions. */
-export default function EventActionsMenu({ event, includeNavigation = true, onStatusSuccess, onDuplicateSuccess, onDeleteSuccess }: EventActionsMenuProps) {
+export default function EventActionsMenu(props: EventActionsMenuProps) {
+  const { authReady, roles } = useAuth();
+  if (!authReady) return null;
+  if (isInternalUserRole(roles?.tenantRole)) {
+    return props.includeNavigation === false ? null : <div className="relative inline-flex"><MenuLink href={`/admin/events/${props.event.id}`}>View details</MenuLink></div>;
+  }
+  return <EnterpriseEventActionsMenu {...props} />;
+}
+
+function EnterpriseEventActionsMenu({ event, includeNavigation = true, onStatusSuccess, onDuplicateSuccess, onDeleteSuccess }: EventActionsMenuProps) {
   const queryClient = useQueryClient();
   const menuRootRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);

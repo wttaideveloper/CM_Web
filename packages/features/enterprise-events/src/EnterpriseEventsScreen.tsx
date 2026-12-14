@@ -95,7 +95,7 @@ function lifecycleLabel(value: Event["lifecycle_state"]): string | null {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function EventCard({ event, onStatusSuccess, onDuplicateSuccess, onDeleteSuccess }: { event: Event; onStatusSuccess: () => void; onDuplicateSuccess: () => void; onDeleteSuccess: () => void }) {
+function EventCard({ event, readOnly, onStatusSuccess, onDuplicateSuccess, onDeleteSuccess }: { event: Event; readOnly: boolean; onStatusSuccess: () => void; onDuplicateSuccess: () => void; onDeleteSuccess: () => void }) {
   const primaryImage = event.primary_image?.trim() ?? "";
   const primaryImageUrl = protectedMediaPreviewUrl(primaryImage);
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
@@ -140,7 +140,7 @@ function EventCard({ event, onStatusSuccess, onDuplicateSuccess, onDeleteSuccess
 
       <p className={`mt-2 line-clamp-2 min-h-10 text-sm leading-5 ${secondaryTextClass}`}>{event.description || "—"}</p>
 
-      <div className={`mt-auto grid grid-cols-1 gap-x-6 gap-y-4 border-t pt-3 text-sm sm:grid-cols-2 xl:grid-cols-5 ${dividerClass}`}>
+      <div className={`mt-auto grid grid-cols-1 gap-x-6 gap-y-4 border-t pt-3 text-sm sm:grid-cols-2 ${readOnly ? "xl:grid-cols-3" : "xl:grid-cols-5"} ${dividerClass}`}>
         <div className="min-w-0">
           <p className={`break-words text-xs font-bold uppercase leading-4 tracking-[0.12em] ${labelClass}`}>Starts</p>
           <p className={`mt-1 inline-flex max-w-full whitespace-normal break-words rounded-xl px-3 py-1.5 font-bold leading-5 [overflow-wrap:anywhere] ${hasPrimaryImage ? "bg-[#06201c]/65 text-white" : "bg-[#e8f6ee] text-[#1f6a58]"}`}>{formatEventScheduleDateTime(event.start_date, event.time_zone)}</p>
@@ -153,6 +153,7 @@ function EventCard({ event, onStatusSuccess, onDuplicateSuccess, onDeleteSuccess
           <p className={`break-words text-xs font-bold uppercase leading-4 tracking-[0.12em] ${labelClass}`}>Location / Delivery</p>
           <p className={`mt-1 min-h-10 break-words font-medium leading-5 ${primaryTextClass}`}>{formatCardLocation(event)}</p>
         </div>
+        {!readOnly ? <>
         <div className="min-w-0">
           <p className={`break-words text-xs font-bold uppercase leading-4 tracking-[0.12em] ${labelClass}`}>Registrations</p>
           <p className={`mt-1 min-h-10 break-words font-medium leading-5 ${primaryTextClass}`}>{capacityProgress ? capacityProgress.registered : "—"}</p>
@@ -161,8 +162,9 @@ function EventCard({ event, onStatusSuccess, onDuplicateSuccess, onDeleteSuccess
           <p className={`break-words text-xs font-bold uppercase leading-4 tracking-[0.12em] ${labelClass}`}>Availability</p>
           <p className={`mt-1 min-h-10 break-words font-medium leading-5 ${primaryTextClass}`}>{formatSeatAvailability(event)}</p>
         </div>
+        </> : null}
       </div>
-      {capacityProgress && capacityProgress.percent > 0 ? (
+      {!readOnly && capacityProgress && capacityProgress.percent > 0 ? (
         <div className="mt-3" aria-label={`${capacityProgress.registered} of ${capacityProgress.capacity} places filled`}>
           <div className="mb-1 flex items-center justify-between text-xs">
             <span className={secondaryTextClass}>Capacity used</span>
@@ -232,7 +234,7 @@ function EnterpriseEventsScreenContent() {
     retry: 1,
     placeholderData: keepPreviousData,
   });
-  const pendingReviewsQuery = useQuery({ queryKey: ["event-reviews", "manage", "pending-count"], queryFn: () => listEnterpriseEventReviewsManage({ status: "pending", page: 1, pageSize: 1 }), enabled: Boolean(tenantId), staleTime: 30_000, retry: 1 });
+  const pendingReviewsQuery = useQuery({ queryKey: ["event-reviews", "manage", "pending-count"], queryFn: () => listEnterpriseEventReviewsManage({ status: "pending", page: 1, pageSize: 1 }), enabled: Boolean(tenantId) && !readOnly, staleTime: 30_000, retry: 1 });
 
   const visibleEvents = useMemo(() => {
     const events = eventsQuery.data?.items ?? [];
@@ -294,10 +296,10 @@ function EnterpriseEventsScreenContent() {
 
       <div className="mt-5 flex gap-2 border-b border-[#e1ebe6]" role="tablist" aria-label="Events views">
         <button type="button" role="tab" aria-selected={view === "events"} onClick={() => setView("events")} className={`border-b-2 px-4 py-3 text-sm font-semibold ${view === "events" ? "border-[#1f6a58] text-[#1f6a58]" : "border-transparent text-[#52736a]"}`}>Events</button>
-        <button type="button" role="tab" aria-selected={view === "reviews"} onClick={() => setView("reviews")} className={`border-b-2 px-4 py-3 text-sm font-semibold ${view === "reviews" ? "border-[#1f6a58] text-[#1f6a58]" : "border-transparent text-[#52736a]"}`}>Reviews{pendingReviewsQuery.data?.counts.pending ? ` (${pendingReviewsQuery.data.counts.pending})` : ""}</button>
+        {!readOnly ? <button type="button" role="tab" aria-selected={view === "reviews"} onClick={() => setView("reviews")} className={`border-b-2 px-4 py-3 text-sm font-semibold ${view === "reviews" ? "border-[#1f6a58] text-[#1f6a58]" : "border-transparent text-[#52736a]"}`}>Reviews{pendingReviewsQuery.data?.counts.pending ? ` (${pendingReviewsQuery.data.counts.pending})` : ""}</button> : null}
       </div>
 
-      {view === "reviews" ? <EnterpriseEventsReviewsTab /> : <>
+      {view === "reviews" && !readOnly ? <EnterpriseEventsReviewsTab /> : <>
 
       <section className="mt-6 rounded-2xl border border-[#b9d6cb] bg-[#f4faf7] p-4 shadow-sm">
         <div className="grid gap-3 xl:grid-cols-[1fr_auto]">
@@ -382,7 +384,7 @@ function EnterpriseEventsScreenContent() {
         <>
           <section className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-2" aria-busy={eventsQuery.isFetching}>
             {visibleEvents.map((event) => (
-              <EventCard key={event.id} event={event} onStatusSuccess={showStatusFeedback} onDuplicateSuccess={showDuplicateFeedback} onDeleteSuccess={showDeleteFeedback} />
+              <EventCard key={event.id} event={event} readOnly={readOnly} onStatusSuccess={showStatusFeedback} onDuplicateSuccess={showDuplicateFeedback} onDeleteSuccess={showDeleteFeedback} />
             ))}
           </section>
           <EventPagination

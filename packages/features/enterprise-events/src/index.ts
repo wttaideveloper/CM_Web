@@ -1,6 +1,7 @@
 export { default as EnterpriseEventsScreen } from "./EnterpriseEventsScreen";
 export { default as CreateEventScreen } from "./CreateEventScreen";
 export { default as EventDetailsScreen } from "./EventDetailsScreen";
+export { default as ProviderEventDetailsView } from "./ProviderEventDetailsView";
 export { default as EditEventScreen } from "./EditEventScreen";
 export { useActiveEventFormConfiguration, useEventHistoricalFormConfiguration } from "./event-form-configuration.queries";
 export { useEventCategories } from "./event-categories.queries";
