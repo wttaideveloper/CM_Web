@@ -18,6 +18,12 @@ test("serializes Provider filters without enterprise or provider identity inject
   assert.equal(url, "/api/v1/calendar?date_from=2026-12-01&date_to=2026-12-01&modules=service");
 });
 
+test("serializes the Provider Event module without client-supplied provider identity", () => {
+  const url = buildUnifiedCalendarUrl({ role: "provider", providerId: "provider-1", dateFrom: "2026-12-01", dateTo: "2026-12-07", modules: ["event"] });
+  assert.equal(url, "/api/v1/calendar?date_from=2026-12-01&date_to=2026-12-07&modules=event");
+  assert.equal(url.includes("provider_id"), false);
+});
+
 test("rejects an unexpected response scope and maps documented backend errors", async () => {
   globalThis.fetch = async () => new Response(JSON.stringify({ code: "RANGE_TOO_LONG", detail: "Too long" }), { status: 422 });
   await assert.rejects(() => getUnifiedCalendar({ role: "enterprise", enterpriseId: "enterprise-1", dateFrom: "2026-12-01", dateTo: "2026-12-07" }), (error: unknown) => error instanceof UnifiedCalendarApiError && error.code === "RANGE_TOO_LONG");

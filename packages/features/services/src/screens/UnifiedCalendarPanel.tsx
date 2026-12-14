@@ -13,7 +13,7 @@ import type { ServiceDto } from "../types/service.types";
 const DEFAULT_TIMEZONE = "Asia/Kolkata";
 const STATUS_OPTIONS = ["pending", "pending_payment", "confirmed", "in_progress", "completed", "cancellation_requested", "cancelled", "expired", "no_show"] as const;
 const MODULE_OPTIONS: readonly UnifiedCalendarModule[] = ["service", "event", "training"];
-const PROVIDER_MODULE_OPTIONS: readonly UnifiedCalendarModule[] = ["service", "training"];
+const PROVIDER_MODULE_OPTIONS: readonly UnifiedCalendarModule[] = ["service", "event", "training"];
 
 type UnifiedCalendarPanelProps = {
   role: UnifiedCalendarRole;

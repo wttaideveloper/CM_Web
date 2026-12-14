@@ -112,6 +112,49 @@ test("normalizes a mixed response with aggregate Trainings, Events and Service B
   assert.ok(result.items.filter((item) => item.module === "training").every((item) => item.session_id === null));
 });
 
+test("normalizes assigned aggregate Events and Event sessions with linked speaker identity", () => {
+  const aggregateEvent = {
+    ...serviceEntry,
+    id: "event:event-1",
+    module: "event",
+    kind: "event",
+    service_id: null,
+    booking_ids: [],
+    event_id: "event-1",
+    session_id: null,
+    provider_id: "provider-1",
+    provider_name: "Provider",
+    training_id: null,
+    starts_at: "2026-12-01T23:30:00Z",
+    ends_at: "2026-12-02T01:30:00Z",
+    detail_path: "/api/v1/events/event-1",
+  };
+  const eventSession = {
+    ...aggregateEvent,
+    id: "event:event-1:session-1",
+    kind: "event_session",
+    session_id: "session-1",
+    starts_at: "2026-12-02T03:30:00Z",
+    ends_at: "2026-12-02T04:30:00Z",
+    detail_path: "/api/v1/events/event-1/sessions/session-1",
+  };
+  const result = normalizeUnifiedCalendarFeed({
+    ...feed([aggregateEvent, eventSession]),
+    timezone: "America/New_York",
+    range_starts_at: "2026-12-01T05:00:00Z",
+    range_ends_at: "2026-12-07T05:00:00Z",
+    total: 2,
+    modules: ["event"],
+    scope: "assigned",
+    legend: [{ key: "event", label: "Events" }],
+  });
+
+  assert.equal(result.scope, "assigned");
+  assert.equal(result.items[0].kind, "event");
+  assert.equal(result.items[1].kind, "event_session");
+  assert.deepEqual(getUnifiedCalendarEntryDateKeys(result.items[1], "America/New_York"), ["2026-12-01"]);
+});
+
 test("normalizes the confirmed two-entry Enterprise response shape", () => {
   const service = {
     ...serviceEntry,

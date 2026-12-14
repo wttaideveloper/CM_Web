@@ -85,12 +85,56 @@ describe("UnifiedCalendarPanel", () => {
     expect(container?.textContent).toContain("Nov 30 – Dec 6, 2026");
   });
 
-  it("does not send Provider identity filters and excludes unsupported Event module options", async () => {
+  it("does not send Provider identity filters and includes assigned Event module options", async () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => { root?.render(<UnifiedCalendarPanel role="provider" providerUserId="provider-1" serviceOptions={[]} />); });
-    expect(Array.from(container?.querySelectorAll("option") ?? []).map((option) => option.textContent)).not.toContain("Event");
+    const filterToggle = Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Show Filters") as HTMLButtonElement;
+    await act(async () => filterToggle.click());
+    expect(Array.from(container?.querySelectorAll("option") ?? []).map((option) => option.textContent)).toContain("Event");
+  });
+
+  it("renders assigned aggregate Events and Event sessions with the response timezone", async () => {
+    const aggregateEvent = {
+      ...entry,
+      id: "event:event-1",
+      module: "event" as const,
+      kind: "event",
+      title: "Assigned Event",
+      starts_at: "2026-12-01T23:30:00Z",
+      ends_at: "2026-12-02T01:30:00Z",
+      service_id: null,
+      booking_ids: [],
+      event_id: "event-1",
+      session_id: null,
+      provider_id: "provider-1",
+      provider_name: "Provider",
+      training_id: null,
+      detail_path: "/api/v1/events/event-1",
+    };
+    const eventSession = {
+      ...aggregateEvent,
+      id: "event:event-1:session-1",
+      kind: "event_session",
+      title: "Assigned session",
+      starts_at: "2026-12-02T03:30:00Z",
+      ends_at: "2026-12-02T04:30:00Z",
+      session_id: "session-1",
+      detail_path: "/api/v1/events/event-1/sessions/session-1",
+    };
+    vi.mocked(useQuery).mockReturnValue({ data: { items: [aggregateEvent, eventSession], total: 2, date_from: "2026-12-01", date_to: "2026-12-06", timezone: "America/New_York", range_starts_at: "2026-12-01T05:00:00Z", range_ends_at: "2026-12-07T05:00:00Z", modules: ["event"], scope: "assigned", legend: [{ key: "event", label: "Events" }] }, error: null, isError: false, isFetching: false, isPending: false, refetch: vi.fn() } as never);
+    navigation.searchParams = new URLSearchParams("date=2026-12-01&view=day");
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root?.render(<UnifiedCalendarPanel role="provider" providerUserId="provider-1" serviceOptions={[]} />); });
+
+    expect(container?.textContent).toContain("Assigned Event");
+    expect(container?.textContent).toContain("Assigned session");
+    expect(container?.textContent).toContain("6:30 PM");
+    expect(container?.textContent).not.toContain("America/New_York");
+    expect(safeDetailPath(eventSession)).toBe("/admin/events/event-1?session_id=session-1");
   });
 
   it("maps API detail paths to authorized frontend detail routes", async () => {
