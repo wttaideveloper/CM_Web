@@ -1,20 +1,31 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-vi.mock("@ihp/auth", () => ({ useAuth: vi.fn() }));
+const useAuth = vi.hoisted(() => vi.fn());
+const getGroupChat = vi.hoisted(() => vi.fn());
+const getGroupChatOriginalMessage = vi.hoisted(() => vi.fn());
+const listGroupChatComplianceGroups = vi.hoisted(() => vi.fn());
+const listGroupChatMembers = vi.hoisted(() => vi.fn());
+
+vi.mock("@ihp/auth", () => ({ useAuth }));
 vi.mock("./group-chat/group-chat.service.ts", () => ({
   GroupChatApiError: class MockGroupChatApiError extends Error {
     readonly status = 0;
   },
-  getGroupChat: vi.fn(),
-  getGroupChatOriginalMessage: vi.fn(),
-  listGroupChatComplianceGroups: vi.fn(),
-  listGroupChatMembers: vi.fn(),
+  getGroupChat,
+  getGroupChatOriginalMessage,
+  listGroupChatComplianceGroups,
+  listGroupChatMembers,
 }));
 
 let SecureMessageReviewHelp: typeof import("./EnterpriseGroupOriginalMessageReviewScreen.tsx").SecureMessageReviewHelp;
 let ReviewResult: typeof import("./EnterpriseGroupOriginalMessageReviewScreen.tsx").ReviewResult;
+let EnterpriseGroupOriginalMessageReviewScreen: typeof import("./EnterpriseGroupOriginalMessageReviewScreen.tsx").default;
+const GROUP_ID = "22222222-2222-4222-8222-222222222222";
+const MESSAGE_ID = "33333333-3333-4333-8333-333333333333";
+const REPORT_ID = "11111111-1111-4111-8111-111111111111";
 
 describe("Secure Message Review help", () => {
   beforeAll(async () => {
@@ -22,6 +33,33 @@ describe("Secure Message Review help", () => {
     const screen = await import("./EnterpriseGroupOriginalMessageReviewScreen.tsx");
     SecureMessageReviewHelp = screen.SecureMessageReviewHelp;
     ReviewResult = screen.ReviewResult;
+    EnterpriseGroupOriginalMessageReviewScreen = screen.default;
+  });
+
+  beforeEach(() => {
+    useAuth.mockReturnValue({ roles: { tenantRole: "tenant_admin", tenantSlug: "clinic", tenantRbacRoles: [] }, user: { userId: "user-1" } });
+    getGroupChat.mockReset();
+    getGroupChatOriginalMessage.mockReset();
+    listGroupChatComplianceGroups.mockReset();
+    listGroupChatMembers.mockReset();
+  });
+
+  it("prefills a report target without automatically retrieving secure content", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
+    queryClient.setQueryData(["group-chat", "group", GROUP_ID, "user-1|clinic|tenant_admin"], {
+      id: GROUP_ID,
+      name: "Review Group",
+      my_role: "admin",
+      owner: null,
+      permissions: { can_view_members: false },
+    });
+
+    const markup = renderToStaticMarkup(<QueryClientProvider client={queryClient}><EnterpriseGroupOriginalMessageReviewScreen initialGroupId={GROUP_ID} initialMessageId={MESSAGE_ID} initialReportId={REPORT_ID} /></QueryClientProvider>);
+
+    expect(markup).toContain(MESSAGE_ID);
+    expect(markup).toContain("Retrieve Original Message");
+    expect(markup).not.toContain("Secure original message");
+    expect(getGroupChatOriginalMessage).not.toHaveBeenCalled();
   });
 
   it("starts collapsed and exposes an accessible button toggle", () => {

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@ihp/auth";
 import { useQuery } from "@tanstack/react-query";
 import { GroupChatApiError, getGroupChat, listGroupChatAudit, listGroupChatComplianceGroups, listGroupChatMembers } from "./group-chat/group-chat.service";
-import { canShowGroupChatOriginalMessageReview, canAccessGroupChatComplianceReports, canViewGroupChatAudit, changeGroupChatAuditPageSize, clearGroupChatAuditFilters, getGroupChatAuditActionLabel, getGroupChatAuditKnownDetails, getGroupChatAuditMemberOptions, getGroupChatAuditTotalPages, GROUP_CHAT_AUDIT_ACTION_OPTIONS, hasNonDefaultGroupChatAuditFilters, isValidGroupChatUuid, resolveGroupChatAuditMemberName } from "./group-chat-models";
+import { canShowGroupChatOriginalMessageReview, canAccessGroupChatComplianceReports, canViewGroupChatAudit, changeGroupChatAuditPageSize, clearGroupChatAuditFilters, getGroupChatAuditActionLabel, getGroupChatAuditKnownDetails, getGroupChatAuditMemberOptions, getGroupChatAuditTotalPages, GROUP_CHAT_AUDIT_ACTION_OPTIONS, GROUP_CHAT_AUDIT_GROUP_UPDATED_FALLBACK, hasNonDefaultGroupChatAuditFilters, isValidGroupChatUuid, resolveGroupChatAuditIdentityName, resolveGroupChatAuditMemberName } from "./group-chat-models";
 import type { GroupChatAuditEntry, GroupChatMember } from "./group-chat/group-chat.types";
 import { formatGroupChatManagementTimestamp } from "./group-chat-timestamps";
 
@@ -42,9 +42,10 @@ function formatKnownDetailValue(value: string, members: readonly GroupChatMember
 }
 
 function AuditEvent({ entry, members, currentUserId, currentUserName, onOpenSecureReview }: { entry: GroupChatAuditEntry; members: readonly GroupChatMember[]; currentUserId: string; currentUserName: string; onOpenSecureReview?: (messageId: string) => void }) {
-  const actorName = entry.actor_id === currentUserId ? `${currentUserName || "You"} (You)` : resolveGroupChatAuditMemberName(entry.actor_id, members);
-  const targetName = resolveGroupChatAuditMemberName(entry.target_user_id, members);
+  const actorName = entry.actor_id === currentUserId ? `${resolveGroupChatAuditIdentityName(entry.actor_name, entry.actor_id, members) ?? (currentUserName || "You")} (You)` : resolveGroupChatAuditIdentityName(entry.actor_name, entry.actor_id, members);
+  const targetName = resolveGroupChatAuditIdentityName(entry.target_user_name, entry.target_user_id, members);
   const knownDetails = getGroupChatAuditKnownDetails(entry).map((detail) => ({ ...detail, value: formatKnownDetailValue(detail.value, members) }));
+  const groupUpdatedWithoutDetails = entry.action.trim().toLowerCase() === "group_updated" && knownDetails.length === 0;
   return <article className="rounded-xl border border-[#e1ebe6] bg-white p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -57,7 +58,8 @@ function AuditEvent({ entry, members, currentUserId, currentUserName, onOpenSecu
       <div><dt className="font-semibold text-[#52736a]">Actor</dt><dd>{actorName ?? (entry.actor_id ? "Actor name unavailable" : "System or unrecorded actor")}</dd></div>
       {entry.target_user_id ? <div><dt className="font-semibold text-[#52736a]">Affected member</dt><dd>{targetName ?? "Member name unavailable"}</dd></div> : null}
       {entry.reason ? <div className="sm:col-span-2"><dt className="font-semibold text-[#52736a]">Recorded reason</dt><dd className="mt-1 whitespace-pre-wrap">{entry.reason}</dd></div> : null}
-      {knownDetails.length > 0 ? <div className="sm:col-span-2"><dt className="font-semibold text-[#52736a]">Additional details</dt><dd className="mt-1 grid gap-1 sm:grid-cols-2">{knownDetails.map((detail) => <span key={detail.label}><span className="font-semibold">{detail.label}:</span> {detail.value}</span>)}</dd></div> : null}
+      {knownDetails.length > 0 ? <div className="sm:col-span-2"><dt className="font-semibold text-[#52736a]">Additional details</dt><dd className="mt-1 grid gap-1 sm:grid-cols-2">{knownDetails.map((detail) => <span key={detail.label} className={detail.label === "Report description" ? "whitespace-pre-wrap break-words" : undefined}><span className="font-semibold">{detail.label}:</span> {detail.value}</span>)}</dd></div> : null}
+      {groupUpdatedWithoutDetails ? <div className="sm:col-span-2"><dt className="font-semibold text-[#52736a]">Change summary</dt><dd className="mt-1">{GROUP_CHAT_AUDIT_GROUP_UPDATED_FALLBACK}</dd></div> : null}
       {entry.actor_id || entry.target_user_id || entry.message_id ? <div className="sm:col-span-2"><details><summary className="cursor-pointer font-semibold text-[#52736a]">Technical references</summary><dl className="mt-2 grid gap-1 text-[#52736a] sm:grid-cols-3">{entry.actor_id ? <div><dt>Actor ID</dt><dd className="break-all">{entry.actor_id}</dd></div> : null}{entry.target_user_id ? <div><dt>Target ID</dt><dd className="break-all">{entry.target_user_id}</dd></div> : null}{entry.message_id ? <div><dt>Message ID</dt><dd className="break-all">{entry.message_id}</dd></div> : null}</dl></details>{canShowGroupChatOriginalMessageReview(entry.conversation_id, entry.message_id ?? "", Boolean(onOpenSecureReview)) ? <button type="button" onClick={() => onOpenSecureReview?.(entry.message_id!)} className="mt-3 rounded-full border border-[#1f6a58] px-3 py-1.5 text-xs font-semibold text-[#1f6a58]">Review Original Message</button> : null}</div> : null}
     </dl>
   </article>;

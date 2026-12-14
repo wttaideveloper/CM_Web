@@ -10,7 +10,7 @@ const members = [
   { user_id: editorTwo, name: "Inactive Person", membership_status: "removed" },
 ];
 
-test("orders edits chronologically and resolves only active authorized member names", () => {
+test("orders edits chronologically and resolves names from the authorized Group roster", () => {
   const versions = normalizeSecureMessageReviewVersions([
     { version: 2, edited_at: "2026-11-22T12:00:00Z", edited_by: editorTwo, content_before: "First edit", content_after: "Second edit" },
     { version: 1, edited_at: "2026-11-22T11:00:00Z", edited_by: editorOne, content_before: "Original", content_after: "First edit" },
@@ -18,7 +18,7 @@ test("orders edits chronologically and resolves only active authorized member na
 
   assert.deepEqual(versions.map((version) => version.versionNumber), [1, 2]);
   assert.equal(versions[0].editorName, "Provider One");
-  assert.equal(versions[1].editorName, null);
+  assert.equal(versions[1].editorName, "Inactive Person");
   assert.equal(versions[0].previousContent, "Original");
   assert.equal(versions[1].updatedContent, "Second edit");
 });

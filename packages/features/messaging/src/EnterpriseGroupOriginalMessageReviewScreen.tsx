@@ -9,7 +9,7 @@ import type { GroupChatDetails, GroupChatMember, GroupChatOriginalMessage } from
 import { formatGroupChatManagementTimestamp } from "./group-chat-timestamps";
 import { buildSecureMessageReviewHistory, normalizeSecureMessageReviewVersions, type SecureMessageReviewVersion } from "./secure-message-review-history";
 
-type Props = { initialGroupId?: string; initialMessageId?: string; onBack?: () => void; onOpenAudit?: (groupId?: string, action?: string) => void };
+type Props = { initialGroupId?: string; initialMessageId?: string; initialReportId?: string; onBack?: () => void; onOpenAudit?: (groupId?: string, action?: string) => void };
 
 async function listAllSecureReviewMembers(groupId: string, signal: AbortSignal): Promise<GroupChatMember[]> {
   const members: GroupChatMember[] = [];
@@ -103,7 +103,7 @@ export function SecureMessageReviewHelp({ expanded, onToggle, onOpenAudit, group
 }
 
 /** Provides an explicit, non-prefetching secure-original review workflow. */
-export default function EnterpriseGroupOriginalMessageReviewScreen({ initialGroupId, initialMessageId, onBack, onOpenAudit }: Props) {
+export default function EnterpriseGroupOriginalMessageReviewScreen({ initialGroupId, initialMessageId, initialReportId, onBack, onOpenAudit }: Props) {
   const { roles, user } = useAuth();
   const userScope = user?.userId ?? user?.id ?? "";
   const accessScope = [userScope, roles?.tenantSlug ?? "", roles?.tenantRole ?? "", ...(roles?.tenantRbacRoles ?? [])].join("|");
@@ -115,34 +115,41 @@ export default function EnterpriseGroupOriginalMessageReviewScreen({ initialGrou
   const groupsQuery = useQuery({ queryKey: ["group-chat", "compliance-groups", accessScope], queryFn: ({ signal }) => listGroupChatComplianceGroups(signal), enabled: Boolean(userScope) && canAccessCompliance && !ownerEntry, retry: false, staleTime: 15000 });
   const detailsQuery = useQuery({ queryKey: ["group-chat", "group", selectedGroupId, accessScope], queryFn: ({ signal }) => getGroupChat(selectedGroupId, signal), enabled: Boolean(userScope) && isValidGroupChatUuid(selectedGroupId), retry: false, staleTime: 15000 });
   const memberRosterQuery = useQuery({ queryKey: ["group-chat", "secure-review-members", selectedGroupId, accessScope], queryFn: ({ signal }) => listAllSecureReviewMembers(selectedGroupId, signal), enabled: Boolean(userScope) && isValidGroupChatUuid(selectedGroupId) && detailsQuery.data?.permissions.can_view_members === true, retry: false, staleTime: 15000 });
-  const retrieval = useMutation({ mutationFn: ({ groupId, messageId: requestedMessageId }: { groupId: string; messageId: string }) => getGroupChatOriginalMessage(groupId, requestedMessageId), retry: false });
+  const retrieval = useMutation({ mutationFn: ({ groupId, messageId: requestedMessageId }: { groupId: string; messageId: string; reportId: string }) => getGroupChatOriginalMessage(groupId, requestedMessageId), retry: false });
 
   useEffect(() => {
     setSelectedGroupId(initialGroupId?.trim() ?? "");
     setMessageId(initialMessageId?.trim() ?? "");
     setHelpExpanded(false);
     retrieval.reset();
-  }, [accessScope, initialGroupId, initialMessageId]);
+  }, [accessScope, initialGroupId, initialMessageId, initialReportId]);
 
   const details = detailsQuery.data;
   const ownerAuthorized = details?.my_role?.trim().toLowerCase() === "owner";
   const entryAuthorized = canAccessCompliance || ownerAuthorized;
+  const normalizedReportId = isValidGroupChatUuid(initialReportId?.trim() ?? "") ? initialReportId!.trim() : "";
   const selectGroup = (groupId: string) => { setSelectedGroupId(groupId); setMessageId(""); retrieval.reset(); };
   const handleBack = () => { retrieval.reset(); onBack?.(); };
   const retrieve = () => {
     const normalizedMessageId = messageId.trim();
     if (!canSubmitGroupChatOriginalMessageReview(selectedGroupId, normalizedMessageId, entryAuthorized, retrieval.isPending)) return;
-    retrieval.mutate({ groupId: selectedGroupId, messageId: normalizedMessageId });
+    retrieval.mutate({ groupId: selectedGroupId, messageId: normalizedMessageId, reportId: normalizedReportId });
   };
+  const retrievedTargetMatches = Boolean(
+    retrieval.data
+    && retrieval.variables?.groupId === selectedGroupId
+    && retrieval.variables?.messageId === messageId.trim()
+    && retrieval.variables?.reportId === normalizedReportId,
+  );
 
   if (!canAccessCompliance && !ownerEntry) return <section className="rounded-2xl border border-[#e1ebe6] bg-white p-6"><h1 className="text-xl font-bold text-[#06201c]">Secure Message Review</h1><p className="mt-2 text-sm text-[#52736a]">Secure original-message review is available only from an authorized Compliance or Group Owner entry point.</p></section>;
   if (!ownerEntry && groupsQuery.isPending) return <p className="rounded-xl bg-[#f9fcfa] p-5 text-sm text-[#52736a]" aria-live="polite">Loading authorized Compliance Groups...</p>;
   if (!ownerEntry && groupsQuery.isError) return <section className="rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-5" role="alert"><p className="text-sm text-[#7a271a]">{errorMessage(groupsQuery.error)}</p><button type="button" onClick={() => void groupsQuery.refetch()} className="mt-3 text-sm font-semibold text-[#1f6a58] underline">Try again</button></section>;
   return <section className="space-y-4">
-    <header>{onBack ? <button type="button" onClick={handleBack} className="text-sm font-semibold text-[#1f6a58] hover:underline">← Back</button> : null}<p className="mt-3 text-xs font-bold uppercase tracking-[0.14em] text-[#7f9d94]">Messages / Compliance</p><h1 className="mt-1 text-2xl font-bold text-[#06201c]">Secure Message Review</h1><p className="mt-1 text-sm text-[#52736a]">Retrieving a secure original message is audited. No retrieval happens until you explicitly select the button below.</p></header>
+    <header>{onBack ? <button type="button" onClick={handleBack} className="text-sm font-semibold text-[#1f6a58] hover:underline">{normalizedReportId ? "Back to Compliance Report" : "Back"}</button> : null}<p className="mt-3 text-xs font-bold uppercase tracking-[0.14em] text-[#7f9d94]">Messages / Compliance</p><h1 className="mt-1 text-2xl font-bold text-[#06201c]">Secure Message Review</h1><p className="mt-1 text-sm text-[#52736a]">Retrieving a secure original message is audited. No retrieval happens until you explicitly select the button below.</p></header>
     {!ownerEntry ? <label className="block text-sm font-semibold text-[#16332b]">Authorized Group<select value={selectedGroupId} onChange={(event) => selectGroup(event.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] bg-white px-3 font-normal"><option value="">Select a Group</option>{groupsQuery.data?.items.map((group) => <option key={group.id} value={group.id}>{group.name.trim() || "Untitled Group"}</option>)}</select></label> : <p className="rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-3 text-sm text-[#52736a]">Reviewing the selected Group Owner entry point.</p>}
     {selectedGroupId && detailsQuery.isPending ? <p className="text-sm text-[#52736a]" aria-live="polite">Loading Group authorization...</p> : null}
     {selectedGroupId && detailsQuery.isError ? <section className="rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-5" role="alert"><p className="text-sm text-[#7a271a]">{errorMessage(detailsQuery.error)}</p></section> : null}
-    {details && !detailsQuery.isError ? <><RestrictedMessage details={details} canAccessCompliance={canAccessCompliance} />{entryAuthorized ? <section className="rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-4"><SecureMessageReviewHelp expanded={helpExpanded} onToggle={() => setHelpExpanded((current) => !current)} onOpenAudit={onOpenAudit} groupId={selectedGroupId} /><label className="block text-sm font-semibold text-[#16332b]">Message UUID<input value={messageId} onChange={(event) => { setMessageId(event.target.value); retrieval.reset(); }} placeholder="Enter the message UUID from Technical references" disabled={retrieval.isPending} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] bg-white px-3 font-normal" /></label><button type="button" onClick={retrieve} disabled={!canSubmitGroupChatOriginalMessageReview(selectedGroupId, messageId.trim(), entryAuthorized, retrieval.isPending)} className="mt-3 rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{retrieval.isPending ? "Retrieving..." : "Retrieve Original Message"}</button>{retrieval.error ? <p className="mt-3 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#7a271a]" role="alert">{errorMessage(retrieval.error)}</p> : null}</section> : null}{retrieval.data ? <ReviewResult result={retrieval.data} members={memberRosterQuery.data ?? (details.owner ? [details.owner] : [])} /> : null}</> : null}
+    {details && !detailsQuery.isError ? <><RestrictedMessage details={details} canAccessCompliance={canAccessCompliance} />{entryAuthorized ? <section className="rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-4"><SecureMessageReviewHelp expanded={helpExpanded} onToggle={() => setHelpExpanded((current) => !current)} onOpenAudit={onOpenAudit} groupId={selectedGroupId} /><label className="block text-sm font-semibold text-[#16332b]">Message UUID<input value={messageId} onChange={(event) => { setMessageId(event.target.value); retrieval.reset(); }} placeholder="Enter the message UUID from Technical references" disabled={retrieval.isPending} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] bg-white px-3 font-normal" /></label><button type="button" onClick={retrieve} disabled={!canSubmitGroupChatOriginalMessageReview(selectedGroupId, messageId.trim(), entryAuthorized, retrieval.isPending)} className="mt-3 rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{retrieval.isPending ? "Retrieving..." : "Retrieve Original Message"}</button>{retrieval.error ? <p className="mt-3 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#7a271a]" role="alert">{errorMessage(retrieval.error)}</p> : null}</section> : null}{retrievedTargetMatches ? <ReviewResult result={retrieval.data!} members={memberRosterQuery.data ?? (details.owner ? [details.owner] : [])} /> : null}</> : null}
   </section>;
 }

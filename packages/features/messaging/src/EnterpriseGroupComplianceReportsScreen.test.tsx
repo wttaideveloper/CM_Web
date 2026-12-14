@@ -30,10 +30,11 @@ const report = {
   resolved_at: null,
   created_at: "2026-11-22T06:48:44.332132",
 };
+const messageReport = { ...report, id: "11111111-1111-4111-8111-111111111111", conversation_id: "22222222-2222-4222-8222-222222222222", message_id: "33333333-3333-4333-8333-333333333333" };
 
 let EnterpriseGroupComplianceReportsScreen: typeof import("./EnterpriseGroupComplianceReportsScreen.tsx").default;
 
-function renderScreen(data?: { items: typeof report[]; total: number }, error?: Error): string {
+function renderScreen(data?: { items: typeof report[]; total: number }, error?: Error, initialReportId = "", onOpenSecureReview?: (reportId: string, groupId: string, messageId: string) => void): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
   const queryKey = [...QUERY_KEY_PREFIX, "", "", 1, 25];
   if (data) queryClient.setQueryData(queryKey, data);
@@ -41,7 +42,7 @@ function renderScreen(data?: { items: typeof report[]; total: number }, error?: 
     const query = queryClient.getQueryCache().build(queryClient, { queryKey, queryFn: listGroupChatComplianceReports, retry: false, retryOnMount: false });
     query.setState({ ...query.state, status: "error", fetchStatus: "idle", error });
   }
-  return renderToStaticMarkup(<QueryClientProvider client={queryClient}><EnterpriseGroupComplianceReportsScreen /></QueryClientProvider>);
+  return renderToStaticMarkup(<QueryClientProvider client={queryClient}><EnterpriseGroupComplianceReportsScreen initialReportId={initialReportId} onOpenSecureReview={onOpenSecureReview} /></QueryClientProvider>);
 }
 
 describe("Enterprise Group Compliance Reports screen", () => {
@@ -72,5 +73,34 @@ describe("Enterprise Group Compliance Reports screen", () => {
 
   it("keeps the invalid-response error state distinct from empty data", () => {
     expect(renderScreen(undefined, new Error("The Compliance reports response was invalid."))).toContain("The Compliance reports response was invalid.");
+  });
+
+  it("selects a validated report from the currently loaded authorized results", () => {
+    const markup = renderScreen({ items: [report], total: 1 }, undefined, report.id);
+
+    expect(markup).toContain("Report details");
+    expect(markup).toContain("Reason");
+    expect(markup).toContain("Spam");
+  });
+
+  it("shows Secure Message Review only for a valid selected message report", () => {
+    const openReview = vi.fn();
+    const markup = renderScreen({ items: [messageReport], total: 1 }, undefined, messageReport.id, openReview);
+
+    expect(markup).toContain("Review reported message");
+    expect(markup).toContain("Use the audited secure-review flow");
+  });
+
+  it("does not offer Secure Message Review for a Group report", () => {
+    const markup = renderScreen({ items: [report], total: 1 }, undefined, report.id, vi.fn());
+
+    expect(markup).not.toContain("Review reported message");
+  });
+
+  it("keeps the Compliance list safe when the requested report is not on the current page", () => {
+    const markup = renderScreen({ items: [report], total: 26 }, undefined, "11111111-1111-4111-8111-111111111111");
+
+    expect(markup).toContain("The requested report is not available in the current results.");
+    expect(markup).toContain("Select a report to review its details.");
   });
 });
