@@ -1,0 +1,34 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { isInternalUserRole, useAuth } from "@ihp/auth";
+import { getAllProviderAssignedServices, getServicesPage, UnifiedCalendarPanel } from "@ihp/services";
+
+import { loadEnterpriseServiceProviderOptions } from "@/adapters/service-provider-options";
+import CurrentEnterpriseGuard from "@/components/CurrentEnterpriseGuard";
+
+export default function EnterpriseCalendarPage() {
+  const { roles, userId } = useAuth();
+  const provider = isInternalUserRole(roles?.tenantRole);
+  return <CurrentEnterpriseGuard>{({ enterpriseId, enterpriseName }) => provider
+    ? <ProviderCalendar enterpriseId={enterpriseId} enterpriseName={enterpriseName} providerUserId={userId} />
+    : <EnterpriseCalendar enterpriseId={enterpriseId} enterpriseName={enterpriseName} />}</CurrentEnterpriseGuard>;
+}
+
+function EnterpriseCalendar({ enterpriseId, enterpriseName }: { enterpriseId: string; enterpriseName: string }) {
+  const servicesQuery = useQuery({ queryKey: ["unified-calendar-services", enterpriseId], queryFn: ({ signal }) => loadEnterpriseServices(enterpriseId, signal), staleTime: 60_000 });
+  const providersQuery = useQuery({ queryKey: ["unified-calendar-providers", enterpriseId], queryFn: loadEnterpriseServiceProviderOptions, staleTime: 60_000 });
+  return <UnifiedCalendarPanel role="enterprise" enterpriseId={enterpriseId} enterpriseName={enterpriseName} serviceOptions={servicesQuery.data ?? []} providerOptions={providersQuery.data ?? []} />;
+}
+
+async function loadEnterpriseServices(enterpriseId: string, signal?: AbortSignal) {
+  const first = await getServicesPage({ enterprise_id: enterpriseId, status: "active", page: 1, page_size: 100 }, signal);
+  const pages = [first];
+  for (let page = 2; page <= first.pagination.total_pages; page += 1) pages.push(await getServicesPage({ enterprise_id: enterpriseId, status: "active", page, page_size: 100 }, signal));
+  return pages.flatMap((page) => page.items).filter((service) => service.enterprise_id === enterpriseId);
+}
+
+function ProviderCalendar({ enterpriseId, enterpriseName, providerUserId }: { enterpriseId: string; enterpriseName: string; providerUserId: string | null }) {
+  const servicesQuery = useQuery({ queryKey: ["unified-calendar-provider-services", enterpriseId, providerUserId], queryFn: ({ signal }) => getAllProviderAssignedServices({ enterpriseId }, signal), enabled: Boolean(providerUserId), staleTime: 60_000 });
+  return <UnifiedCalendarPanel role="provider" enterpriseId={enterpriseId} enterpriseName={enterpriseName} providerUserId={providerUserId} serviceOptions={servicesQuery.data ?? []} />;
+}
