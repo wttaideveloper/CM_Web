@@ -15,11 +15,11 @@ function Retry({ message, onRetry }: { message: string; onRetry: () => void }) {
   return <div className="rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-4 text-sm text-[#7a271a]" role="alert"><p>{message}</p><button type="button" onClick={onRetry} className="mt-2 font-semibold underline">Try again</button></div>;
 }
 
-function InvitationListItem({ invitation, selected, onSelect }: { invitation: GroupChatInvitation; selected: boolean; onSelect: () => void }) {
+export function InvitationListItem({ invitation, selected, onSelect }: { invitation: GroupChatInvitation; selected: boolean; onSelect: () => void }) {
   return <button type="button" aria-pressed={selected} onClick={onSelect} className={`w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58] focus-visible:ring-offset-2 ${selected ? "border-[#1f6a58] bg-[#e8f6ee]" : "border-[#e1ebe6] hover:bg-[#f4faf7]"}`}><span className="flex items-start justify-between gap-3"><span className="min-w-0"><span className="block truncate text-sm font-bold text-[#16332b]">{invitation.group_name}</span><span className="mt-1 block text-xs text-[#52736a]">{invitation.invited_by_name ? `Invited by ${invitation.invited_by_name}` : "Group invitation"}</span></span><span className="shrink-0 rounded-full bg-[#fff5d6] px-2 py-1 text-[11px] font-semibold capitalize text-[#8b5e00]">{invitation.status || "Pending"}</span></span>{formatGroupChatInvitationReceivedAt(invitation.created_at) ? <span className="mt-2 block text-[11px] text-[#7f9d94]">Received {formatGroupChatInvitationReceivedAt(invitation.created_at)}</span> : null}</button>;
 }
 
-function InvitationDetails({ detail, onAccepted, onDeclined, userScope, tenantScope }: { detail: GroupChatInvitationDetails; onAccepted: (groupId: string) => void; onDeclined: () => void; userScope: string; tenantScope: string }) {
+export function InvitationDetails({ detail, onAccepted, onDeclined, userScope, tenantScope }: { detail: GroupChatInvitationDetails; onAccepted: (groupId: string) => void; onDeclined: () => void; userScope: string; tenantScope: string }) {
   const queryClient = useQueryClient();
   const invitationKey = groupChatInvitationQueryKey(userScope, tenantScope);
   const groupsKey = ["group-chat", "groups", userScope] as const;

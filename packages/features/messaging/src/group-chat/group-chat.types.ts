@@ -68,6 +68,12 @@ export interface GroupChatProviderListResponse {
 }
 
 /** Server-declared permissions for a Group Chat resource. */
+export type GroupChatMembershipStatus = "active" | "left";
+export type GroupChatConsentStatus = "granted" | "withdrawn";
+export type GroupChatHistoryAccess = "member" | "read_only" | "none";
+export type GroupChatHistoryVisibility = "from_join_date" | "full_history" | "from_date";
+export type GroupChatContextType = "training" | "event";
+
 export interface GroupChatPermissions {
   can_post: boolean | null;
   can_edit_group: boolean | null;
@@ -91,6 +97,8 @@ export interface GroupChatPermissions {
   can_set_legal_hold: boolean | null;
   can_report: boolean | null;
   can_mute_group: boolean | null;
+  can_read_history: boolean | null;
+  can_change_history_visibility: boolean | null;
 }
 
 /** A group summary returned by the Group Chat list endpoint. */
@@ -124,6 +132,15 @@ export interface GroupChatSummary {
   visibility_notice: string | null;
   emergency_notice: string | null;
   my_role: string | null;
+  membership_status: GroupChatMembershipStatus | null;
+  consent_status: GroupChatConsentStatus | null;
+  left_at: string | null;
+  withdrawn_at: string | null;
+  history_access: GroupChatHistoryAccess | null;
+  history_visibility: GroupChatHistoryVisibility | null;
+  history_visible_from: string | null;
+  has_pending_invitation: boolean | null;
+  my_display_name: string | null;
   permissions: GroupChatPermissions;
 }
 
@@ -131,6 +148,20 @@ export interface GroupChatSummary {
 export interface GroupChatListResponse {
   items: GroupChatSummary[];
   pagination: GroupChatPagination;
+}
+
+/** One authorized Training or Event returned by GET /groups/context-options. */
+export interface GroupChatContextOption {
+  context_type: GroupChatContextType;
+  context_id: string;
+  context_name: string | null;
+  group_count: number;
+}
+
+/** The unpaginated authorized context filter response. */
+export interface GroupChatContextOptionsResponse {
+  items: GroupChatContextOption[];
+  total: number;
 }
 
 /** Details returned for one Group Chat. */
@@ -171,6 +202,50 @@ export interface GroupChatReport {
   resolved_by: string | null;
   resolved_at: string | null;
   created_at: string;
+}
+
+/** Status values returned by the authenticated member's own-report endpoints. */
+export type GroupChatMyReportStatus = "open" | "reviewing" | "resolved" | "dismissed";
+
+/** Report target types exposed to the submitting member. */
+export type GroupChatMyReportType = "message" | "group";
+
+/** One reporter-visible status transition for a submitted Group Chat report. */
+export interface GroupChatMyReportStatusStep {
+  status: GroupChatMyReportStatus;
+  at: string;
+}
+
+/** Reporter-visible Group Chat report returned by the member-facing endpoints. */
+export interface GroupChatMyReport {
+  id: string;
+  group_id: string;
+  group_name: string | null;
+  report_type: GroupChatMyReportType;
+  message_id: string | null;
+  reason: string;
+  details: string | null;
+  status: GroupChatMyReportStatus;
+  submitted_at: string;
+  updated_at: string;
+  resolution_summary: string | null;
+  history?: GroupChatMyReportStatusStep[];
+}
+
+/** Paginated response returned by GET /groups/reports/me. */
+export interface GroupChatMyReportListResponse {
+  items: GroupChatMyReport[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+/** Filters accepted by GET /groups/reports/me. */
+export interface GroupChatMyReportListParams {
+  status?: GroupChatMyReportStatus;
+  page?: number;
+  pageSize?: number;
+  signal?: AbortSignal;
 }
 
 /** Status values accepted by the Compliance report list and review endpoints. */
@@ -217,12 +292,15 @@ export interface GroupChatAuditEntry {
   id: string;
   conversation_id: string;
   actor_id: string | null;
+  actor_name: string | null;
   actor_role: string | null;
   action: string;
   target_user_id: string | null;
+  target_user_name: string | null;
   message_id: string | null;
   reason: string | null;
   details: { [key: string]: GroupChatAuditDetailsValue } | null;
+  report_description: string | null;
   created_at: string;
 }
 
@@ -368,19 +446,54 @@ export interface GroupChatOriginalMessage {
   created_at: string;
 }
 
+/** Backend-authorized reader identity returned for one Group Chat message. */
+export interface GroupChatMessageReader {
+  user_id: string;
+  display_name: string | null;
+  read_at: string | null;
+  read_at_is_approximate: boolean;
+}
+
 /** Read status returned for one authorized Group Chat message. */
 export interface GroupChatMessageReadStatus {
   message_id: string;
   seen_by_count: number;
   recipient_count: number;
   label: string;
-  seen_by: string[];
+  seen_by: string[] | null;
+  readers: GroupChatMessageReader[];
 }
 
 /** Allowed reaction configuration returned for an eligible Group Chat. */
 export interface GroupChatReactionSettings {
   enabled: boolean;
   emojis: string[];
+}
+
+/** One Backend-authorized member reaction returned by the reaction-details endpoint. */
+export interface GroupChatReactionDetail {
+  user_id: string;
+  emoji: string;
+  reacted_at: string;
+  display_name: string | null;
+}
+
+/** Paginated response returned by GET /groups/{group_id}/messages/{message_id}/reactions. */
+export interface GroupChatReactionDetailsResponse {
+  message_id: string;
+  counts: Record<string, number>;
+  items: GroupChatReactionDetail[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+/** Query options for the authorized reaction-details endpoint. */
+export interface GroupChatReactionDetailsParams {
+  emoji?: string;
+  page?: number;
+  pageSize?: number;
+  signal?: AbortSignal;
 }
 
 /** Request body for adding one reaction to a Group Chat message. */
@@ -529,6 +642,39 @@ export interface GroupChatInvitationListResponse {
   pagination: GroupChatPagination;
 }
 
+/** Status values returned for an invitation sent by the authorized caller. */
+export type GroupChatSentInvitationStatus = "pending" | "accepted" | "declined" | "withdrawn";
+export type GroupChatSentInvitationMembershipStatus = "invited" | "active" | "declined" | "removed" | "left";
+
+/** One Backend-authorized invitation sent by the current Group owner or admin. */
+export interface GroupChatSentInvitation {
+  group_id: string;
+  group_name: string;
+  group_status: "open" | "closed";
+  recipient_id: string;
+  recipient_name: string | null;
+  status: GroupChatSentInvitationStatus;
+  membership_status: GroupChatSentInvitationMembershipStatus;
+  invited_at: string | null;
+  responded_at: string | null;
+  withdrawn_at: string | null;
+}
+
+/** Paginated response returned by GET /groups/invitations/sent. */
+export interface GroupChatSentInvitationListResponse {
+  items: GroupChatSentInvitation[];
+  pagination: GroupChatPagination;
+}
+
+/** Query options accepted by GET /groups/invitations/sent. */
+export interface GroupChatSentInvitationListParams {
+  groupId?: string;
+  status?: GroupChatSentInvitationStatus;
+  page?: number;
+  pageSize?: number;
+  signal?: AbortSignal;
+}
+
 /** Detailed invitation response before acceptance. */
 export interface GroupChatInvitationDetails extends GroupChatInvitation {
   purpose: string | null;
@@ -665,7 +811,10 @@ export interface UpdateGroupDetailsPayload {
 
 /** Payload accepted by PATCH /groups/{group_id}/settings. */
 export interface UpdateGroupSettingsPayload {
-  admins_only_posting: boolean;
+  admins_only_posting?: boolean | null;
+  history_visibility?: GroupChatHistoryVisibility | null;
+  history_visible_from?: string | null;
+  reason?: string | null;
 }
 
 /** Request body accepted by PATCH /groups/{group_id}/preferences. */
@@ -791,8 +940,20 @@ export interface GroupChatProviderListParams {
 export interface GroupChatListParams {
   q?: string;
   status?: string;
+  membership?: GroupChatMembershipStatus | "all";
+  contextType?: GroupChatContextType;
+  contextId?: string;
+  kind?: "care" | "program";
+  archived?: boolean;
   page?: number;
   pageSize?: number;
+  signal?: AbortSignal;
+}
+
+/** Query options for GET /groups/context-options. */
+export interface GroupChatContextOptionsParams {
+  membership?: GroupChatMembershipStatus | "all";
+  archived?: boolean;
   signal?: AbortSignal;
 }
 

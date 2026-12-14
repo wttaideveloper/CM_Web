@@ -23,6 +23,7 @@ vi.mock("./group-chat/event-group.service", () => ({ listEventGroupGroups: vi.fn
 vi.mock("./group-chat/event-group.queries", () => ({ eventGroupQueryKeys: {} }));
 
 let GroupDetailsOverview: typeof import("./GroupChatWorkspace").GroupDetailsOverview;
+let scrollGroupDetailsToTop: typeof import("./GroupChatWorkspace").scrollGroupDetailsToTop;
 
 const group = (created_at: string | null): GroupChatDetails => ({
   id: "group-1",
@@ -82,7 +83,7 @@ const group = (created_at: string | null): GroupChatDetails => ({
 describe("Group overview creation timestamp", () => {
   beforeAll(async () => {
     vi.stubGlobal("React", React);
-    ({ GroupDetailsOverview } = await import("./GroupChatWorkspace"));
+    ({ GroupDetailsOverview, scrollGroupDetailsToTop } = await import("./GroupChatWorkspace"));
   });
 
   it("renders the authoritative created_at in browser-local date and time", () => {
@@ -97,5 +98,13 @@ describe("Group overview creation timestamp", () => {
     const invalidMarkup = renderToStaticMarkup(<GroupDetailsOverview group={group("not-a-date")} groupId="group-1" userScope="user-1" ownerResolution={{ state: "unavailable" }} ownerRosterState="unavailable" />);
     expect(missingMarkup).toContain("Date unavailable");
     expect(invalidMarkup).toContain("Date unavailable");
+  });
+
+  it("scrolls only the Group Details target to the top", () => {
+    const scrollIntoView = vi.fn();
+    scrollGroupDetailsToTop({ scrollIntoView } as unknown as HTMLElement);
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    scrollGroupDetailsToTop(null);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 });

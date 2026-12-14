@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyPreviewMemberAction, buildChangeGroupMemberRolePayload, buildCreateGroupPayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatComplianceReportUpdatePayload, buildGroupChatComplianceReportsQuery, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatReactionMutationPlan, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildHideGroupChatMessagePayload, buildGroupMemberRemovalQuery, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildGroupChatRemovalNotice, canAccessGroupChatComplianceReports, canCreateEventGroup, canCloseGroupChat, canEditGroupChat, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReopenGroupChat, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, canUpdateGroupChatSettings, canViewGroupChatReadStatus, formatGroupChatAttachmentSummary, formatGroupChatSharedFileSize, getGroupChatConsentRecordKey, getGroupChatConsentStatusLabel, getGroupChatEmergencyNoticeDisplay, getGroupChatMessageDisplayText, getGroupChatMemberDisplayName, getGroupChatMemberOwnershipAction, getGroupChatMemberPostingAction, getGroupChatMemberRemovalAction, getGroupChatMemberRoleActions, getGroupChatPersonalPreferenceIndicators, getGroupChatPostingRestrictionMessage, getGroupChatReadStatusMemberNames, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReopenReasonError, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, getGroupChatSafeMessagePreview, getGroupChatSearchViewState, getMemberManagementActions, isConfirmedGroupChatRemovalStatus, isGroupChatReactionSelected, isSupportedGroupAvatarFile, isValidGroupChatUuid, mergeGroupChatMessagePages, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatComplianceReport, normalizeGroupChatComplianceReportList, normalizeGroupChatConsentList, normalizeGroupChatConsentNotice, normalizeGroupChatConsentRecord, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageMutationResponse, normalizeGroupChatMessageReadStatus, normalizeGroupChatPermissions, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPreferences, normalizeGroupChatReactionCounts, normalizeGroupChatReactionSettings, normalizeGroupChatReplyReference, normalizeGroupChatSharedFilesResponse, normalizeGroupLearner, normalizeGroupProvider, orderGroupChatSummariesByPersonalPin, parseGroupChatAttachmentFileName, parseGroupChatMessageTimestamp, PREVIEW_GROUP_MEMBERS, resolveGroupAvatarDisplayUrl, resolveGroupChatAttachmentMetadata, resolveGroupChatAvatarUrl, shouldFetchGroupChatMessageReadStatus, shouldFetchGroupChatMessageReadStatusOnDemand, splitGroupChatMembers } from "./group-chat-models.ts";
+import { applyPreviewMemberAction, buildChangeGroupMemberRolePayload, buildCreateGroupPayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatComplianceReportUpdatePayload, buildGroupChatComplianceReportsQuery, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatReactionMutationPlan, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildHideGroupChatMessagePayload, buildGroupMemberRemovalQuery, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildGroupChatRemovalNotice, canAccessGroupChatComplianceReports, canCreateEventGroup, canCloseGroupChat, canEditGroupChat, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReopenGroupChat, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, canUpdateGroupChatSettings, canViewGroupChatReadStatus, cleanupGroupChatDataRequestNoteTextarea, formatGroupChatAttachmentSummary, formatGroupChatDataRequestNoteCounter, formatGroupChatSharedFileSize, getGroupChatConsentRecordKey, getGroupChatConsentStatusLabel, getGroupChatEmergencyNoticeDisplay, getGroupChatMessageDisplayText, getGroupChatMemberDisplayName, getGroupChatMemberOwnershipAction, getGroupChatMemberPostingAction, getGroupChatMemberRemovalAction, getGroupChatMemberRoleActions, getGroupChatPersonalPreferenceIndicators, getGroupChatPostingRestrictionMessage, getGroupChatReadStatusMemberNames, getGroupChatReadStatusMembers, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReopenReasonError, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, getGroupChatSafeMessagePreview, getGroupChatSearchViewState, getMemberManagementActions, isConfirmedGroupChatRemovalStatus, isGroupChatReactionSelected, isSupportedGroupAvatarFile, isValidGroupChatUuid, mergeGroupChatMessagePages, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatComplianceReport, normalizeGroupChatComplianceReportList, normalizeGroupChatConsentList, normalizeGroupChatConsentNotice, normalizeGroupChatConsentRecord, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageMutationResponse, normalizeGroupChatMessageReadStatus, normalizeGroupChatPermissions, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPreferences, normalizeGroupChatReactionCounts, normalizeGroupChatReactionSettings, normalizeGroupChatReplyReference, normalizeGroupChatSharedFilesResponse, normalizeGroupLearner, normalizeGroupProvider, orderGroupChatSummariesByPersonalPin, parseGroupChatAttachmentFileName, parseGroupChatMessageTimestamp, PREVIEW_GROUP_MEMBERS, resolveGroupAvatarDisplayUrl, resolveGroupChatAttachmentMetadata, resolveGroupChatAvatarUrl, shouldFetchGroupChatMessageReadStatus, shouldFetchGroupChatMessageReadStatusOnDemand, splitGroupChatMembers, GROUP_CHAT_CONSENT_NOTICE_COPY } from "./group-chat-models.ts";
 import type { AuthRoles } from "@ihp/auth";
 import { getGroupChatPostingRestrictionState } from "./group-chat-models.ts";
+import { canChangeGroupChatHistoryVisibility, formatGroupChatHistoryLocalDateTime, getGroupChatHistoryVisibilityValidationError, isPrivacySafeGroupChatHistoryVisibilityChange, parseGroupChatHistoryLocalDateTime } from "./group-chat-models.ts";
 import type { GroupChatMember, GroupChatMessage } from "./group-chat/group-chat.types";
+import { groupChatReactionDetailsQueryKey, groupGroupChatReactionDetailsByEmoji, normalizeGroupChatReactionDetails } from "./group-chat-models.ts";
+import { countGroupChatCharacters, GROUP_CHAT_DESCRIPTION_MAX_LENGTH, GROUP_CHAT_NAME_MAX_LENGTH, validateGroupChatDetails } from "./group-chat-models.ts";
 import { getGroupChatLeaveAction } from "./group-chat-models.ts";
+import { canReadGroupChatPrivateHistory, getGroupChatMembershipStatusLabel, isGroupChatConsentWithdrawnWithoutHistory, isGroupChatReadOnly, shouldTreatGroupChatMembershipDenialAsRemoval } from "./group-chat-models.ts";
+import { canDisplayGroupChatHistory, shouldFetchGroupChatMemberOnlyResources } from "./group-chat-models.ts";
 import { normalizeGroupChatDataRequestList } from "./group-chat-models.ts";
 import { buildCreateGroupChatDataRequestPayload } from "./group-chat-models.ts";
 import { buildGroupChatLegalHoldPayload, buildGroupChatLegalHoldPath, buildGroupChatLegalHoldRequest, canManageGroupChatLegalHold, normalizeGroupChatLegalHoldState, shouldShowGroupChatLegalHoldNotice } from "./group-chat-models.ts";
-import { canSubmitGroupChatDataRequest, mergeGroupChatDataRequestsForDisplay } from "./group-chat-models.ts";
+import { formatGroupChatDetailsUpdateMessage, getGroupChatDetailsChangedFields } from "./group-chat-models.ts";
+import { GROUP_CHAT_AUDIT_GROUP_UPDATED_FALLBACK } from "./group-chat-models.ts";
+import { canSubmitGroupChatDataRequest, GROUP_CHAT_DATA_REQUEST_NOTE_MAX_LENGTH, isGroupChatDataRequestNoteTooLongError, mergeGroupChatDataRequestsForDisplay } from "./group-chat-models.ts";
 import { canDownloadGroupChatDataRequest, canRetryGroupChatDataRequest, getGroupChatDataRequestDownloadFileName, getGroupChatDataRequestExpiry, hasPendingGroupChatDataRequests } from "./group-chat-models.ts";
 import { buildGroupChatDataRequestDownloadPath, buildGroupChatDataRequestRetryPath } from "./group-chat-models.ts";
 import type { GroupChatDataRequest } from "./group-chat/group-chat.types";
@@ -21,6 +28,42 @@ test("confirmed Group removal status and notification stay distinct from tempora
   assert.equal(isConfirmedGroupChatRemovalStatus(500), false);
   assert.equal(buildGroupChatRemovalNotice("socket check 1"), "You have been removed from socket check 1.");
   assert.equal(buildGroupChatRemovalNotice(" "), "You have been removed from this Group Chat.");
+});
+
+test("live membership states preserve historical labels and private-history boundaries", () => {
+  const active = { membership_status: "active" as const, consent_status: "granted" as const, history_access: "member" as const };
+  const left = { membership_status: "left" as const, consent_status: "granted" as const, history_access: "read_only" as const };
+  const withdrawn = { membership_status: "left" as const, consent_status: "withdrawn" as const, history_access: "none" as const };
+  assert.equal(getGroupChatMembershipStatusLabel(active), null);
+  assert.equal(getGroupChatMembershipStatusLabel(left), "Left");
+  assert.equal(getGroupChatMembershipStatusLabel(withdrawn), "Consent Withdrawn");
+  assert.equal(isGroupChatReadOnly(active), false);
+  assert.equal(isGroupChatReadOnly(left), true);
+  assert.equal(canReadGroupChatPrivateHistory(active), true);
+  assert.equal(canReadGroupChatPrivateHistory(left), true);
+  assert.equal(canReadGroupChatPrivateHistory(withdrawn), false);
+});
+
+test("left-member reaction and pinned requests stay disabled and cached history is not presented", () => {
+  assert.equal(shouldFetchGroupChatMemberOnlyResources("group-1", false), true);
+  assert.equal(shouldFetchGroupChatMemberOnlyResources("group-1", true), false);
+  assert.equal(shouldFetchGroupChatMemberOnlyResources(" ", false), false);
+  assert.equal(canDisplayGroupChatHistory({ readOnly: true, isFetchedAfterMount: false, isSuccess: true, isFetching: true }), false);
+  assert.equal(canDisplayGroupChatHistory({ readOnly: true, isFetchedAfterMount: true, isSuccess: false, isFetching: false }), false);
+  assert.equal(canDisplayGroupChatHistory({ readOnly: true, isFetchedAfterMount: true, isSuccess: true, isFetching: false }), true);
+  assert.equal(canDisplayGroupChatHistory({ readOnly: false, isFetchedAfterMount: false, isSuccess: false, isFetching: true }), true);
+});
+
+test("withdrawn Group list state is sufficient for the informational access panel", () => {
+  assert.equal(isGroupChatConsentWithdrawnWithoutHistory({ consent_status: "withdrawn", history_access: "none" }), true);
+  assert.equal(isGroupChatConsentWithdrawnWithoutHistory({ consent_status: "withdrawn", history_access: "read_only" }), false);
+  assert.equal(isGroupChatConsentWithdrawnWithoutHistory({ consent_status: "granted", history_access: "read_only" }), false);
+});
+
+test("historical Groups are not removed when membership revalidation receives a forbidden response", () => {
+  assert.equal(shouldTreatGroupChatMembershipDenialAsRemoval({ membership_status: "active", consent_status: "granted" }, 403), true);
+  assert.equal(shouldTreatGroupChatMembershipDenialAsRemoval({ membership_status: "left", consent_status: "granted" }, 403), false);
+  assert.equal(shouldTreatGroupChatMembershipDenialAsRemoval({ membership_status: "left", consent_status: "withdrawn" }, 404), false);
 });
 
 test("builds the documented Group Chat avatar multipart fields", () => {
@@ -332,9 +375,61 @@ test("builds minimal Group Chat update payloads", () => {
   assert.deepEqual(buildUpdateGroupDetailsPayload(" Group name ", " Description "), { name: "Group name", description: "Description" });
   assert.deepEqual(buildUpdateGroupSettingsPayload(true), { admins_only_posting: true });
   assert.deepEqual(buildUpdateGroupSettingsPayload(false), { admins_only_posting: false });
+  assert.deepEqual(buildUpdateGroupSettingsPayload(undefined, "from_date", "2026-01-02T03:04:05Z", "Approved history change"), { history_visibility: "from_date", history_visible_from: "2026-01-02T03:04:05Z", reason: "Approved history change" });
   assert.deepEqual(buildUpdateGroupPreferencesPayload(true, false), { muted: true, pinned: false });
   assert.deepEqual(buildUpdateGroupPreferencesPayload(false, true), { muted: false, pinned: true });
   assert.deepEqual(buildUpdateGroupPreferencesPayload(null, true), { muted: null, pinned: true });
+});
+
+test("validates history visibility settings and blocks privacy-expanding changes", () => {
+  assert.equal(getGroupChatHistoryVisibilityValidationError({ visibility: "from_join_date" }), null);
+  assert.equal(getGroupChatHistoryVisibilityValidationError({ visibility: "from_date" }), "date_required");
+  assert.equal(getGroupChatHistoryVisibilityValidationError({ visibility: "from_date", visibleFromUtc: "2026-01-02T03:04:05+00:00" }), "date_invalid");
+  assert.equal(getGroupChatHistoryVisibilityValidationError({ visibility: "from_date", visibleFromUtc: "2026-01-02T03:04:05Z", reason: "r".repeat(256) }), "reason_too_long");
+  assert.equal(isPrivacySafeGroupChatHistoryVisibilityChange({ currentVisibility: "from_join_date", currentVisibleFromUtc: null, nextVisibility: "full_history", nextVisibleFromUtc: null }), false);
+  assert.equal(isPrivacySafeGroupChatHistoryVisibilityChange({ currentVisibility: "full_history", currentVisibleFromUtc: null, nextVisibility: "from_join_date", nextVisibleFromUtc: null }), true);
+  assert.equal(isPrivacySafeGroupChatHistoryVisibilityChange({ currentVisibility: "from_date", currentVisibleFromUtc: "2026-01-02T03:04:05Z", nextVisibility: "from_date", nextVisibleFromUtc: "2026-01-03T03:04:05Z" }), true);
+  assert.equal(isPrivacySafeGroupChatHistoryVisibilityChange({ currentVisibility: "from_date", currentVisibleFromUtc: "2026-01-02T03:04:05Z", nextVisibility: "from_date", nextVisibleFromUtc: "2026-01-01T03:04:05Z" }), false);
+});
+
+test("preserves UTC history dates through the browser-local input conversion", () => {
+  const utc = "2026-01-02T03:04:05Z";
+  assert.equal(parseGroupChatHistoryLocalDateTime(formatGroupChatHistoryLocalDateTime(utc)), "2026-01-02T03:04:05.000Z");
+});
+
+test("requires the Backend permission and active program membership for history changes", () => {
+  const base = { kind: "program", status: "open", membership_status: "active" as const, permissions: { can_change_history_visibility: true } };
+  assert.equal(canChangeGroupChatHistoryVisibility(base), true);
+  assert.equal(canChangeGroupChatHistoryVisibility({ ...base, kind: "care" }), false);
+  assert.equal(canChangeGroupChatHistoryVisibility({ ...base, membership_status: "left" }), false);
+  assert.equal(canChangeGroupChatHistoryVisibility({ ...base, permissions: { can_change_history_visibility: false } }), false);
+});
+
+test("enforces documented Group name and description limits without truncating values", () => {
+  assert.equal(GROUP_CHAT_NAME_MAX_LENGTH, 120);
+  assert.equal(GROUP_CHAT_DESCRIPTION_MAX_LENGTH, 500);
+  assert.equal(countGroupChatCharacters("😀"), 1);
+  assert.equal(validateGroupChatDetails("n".repeat(120), "d".repeat(500)), null);
+  assert.equal(validateGroupChatDetails("n".repeat(121), ""), "name_too_long");
+  assert.equal(validateGroupChatDetails("Group", "d".repeat(501)), "description_too_long");
+  const createInput = { name: "Group", contextId: "training-1", description: "", userIds: [], adminsOnlyPosting: false };
+  assert.equal(buildCreateGroupPayload({ ...createInput, name: "n".repeat(121) }).name.length, 121);
+  assert.equal(buildCreateGroupPayload({ ...createInput, description: "d".repeat(501) }).description?.length, 501);
+  assert.equal(buildUpdateGroupDetailsPayload("n".repeat(121), "Description").name.length, 121);
+  assert.equal(buildUpdateGroupDetailsPayload("Group", "d".repeat(501)).description.length, 501);
+  assert.equal(buildUpdateGroupDetailsPayload("n".repeat(120), "d".repeat(500)).description.length, 500);
+});
+
+test("describes only verified Group Details changes", () => {
+  const changed = getGroupChatDetailsChangedFields({ currentName: " Updated Group ", previousName: "Group", currentDescription: " New description ", previousDescription: "Old description", avatarSelected: true });
+  assert.deepEqual(changed, ["name", "description", "avatar"]);
+  assert.equal(formatGroupChatDetailsUpdateMessage(changed), "Group updated: Name, description, avatar.");
+  assert.deepEqual(getGroupChatDetailsChangedFields({ currentName: "Group", previousName: " Group ", currentDescription: " ", previousDescription: null, avatarSelected: false }), []);
+  assert.equal(formatGroupChatDetailsUpdateMessage([]), "Group details saved. No field values changed.");
+});
+
+test("explains when Group update audit details are not supplied", () => {
+  assert.equal(GROUP_CHAT_AUDIT_GROUP_UPDATED_FALLBACK, "Group details or settings were updated. The Backend did not return field-level old and new values.");
 });
 
 test("normalizes authoritative personal Group preferences and fails closed when absent", () => {
@@ -783,6 +878,48 @@ test("normalizes backend reaction settings without inventing emojis", () => {
   assert.equal(normalizeGroupChatReactionSettings({ enabled: true }), null);
 });
 
+test("normalizes paginated reaction identities and groups only Backend records", () => {
+  const messageId = "95a2d2a3-5ad7-47c4-99d2-831d4ed0de6c";
+  const firstUserId = "ac0fda4a-92b0-42aa-800f-54d18044c979";
+  const secondUserId = "2a6d5b42-6e38-4b05-a777-c2d6ac0f6c2a";
+  const result = normalizeGroupChatReactionDetails({
+    message_id: messageId,
+    counts: { "👍": 2, "❤️": 1 },
+    items: [
+      { user_id: firstUserId, emoji: "👍", reacted_at: "2026-12-08T10:00:00Z", display_name: "Provider One" },
+      { user_id: secondUserId, emoji: "👍", reacted_at: "2026-12-08T10:01:00Z", display_name: null },
+      { user_id: firstUserId, emoji: "❤️", reacted_at: "2026-12-08T10:02:00Z", display_name: "Provider One" },
+    ],
+    total: 3,
+    page: 1,
+    page_size: 50,
+  });
+  assert.ok(result);
+  assert.equal(result.items[1]?.display_name, null);
+  assert.deepEqual(groupGroupChatReactionDetailsByEmoji(result.items).map((group) => [group.emoji, group.items.length]), [["👍", 2], ["❤️", 1]]);
+});
+
+test("rejects malformed reaction identity records without exposing untrusted values", () => {
+  const valid = {
+    message_id: "95a2d2a3-5ad7-47c4-99d2-831d4ed0de6c",
+    counts: {},
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 50,
+  };
+  assert.ok(normalizeGroupChatReactionDetails(valid));
+  assert.equal(normalizeGroupChatReactionDetails({ ...valid, message_id: "message-1" }), null);
+  assert.equal(normalizeGroupChatReactionDetails({ ...valid, items: [{ user_id: "user-1", emoji: "👍", reacted_at: "2026-12-08T10:00:00Z", display_name: "Name" }], total: 1 }), null);
+  assert.equal(normalizeGroupChatReactionDetails({ ...valid, items: [{ user_id: "ac0fda4a-92b0-42aa-800f-54d18044c979", emoji: "👍", reacted_at: "not-a-date", display_name: "Name" }], total: 1 }), null);
+});
+
+test("isolates reaction identity cache entries by Group and message", () => {
+  assert.deepEqual(groupChatReactionDetailsQueryKey("group-1", "message-1"), ["group-chat", "reaction-details", "group-1", "message-1"]);
+  assert.notDeepEqual(groupChatReactionDetailsQueryKey("group-1", "message-1"), groupChatReactionDetailsQueryKey("group-1", "message-2"));
+  assert.notDeepEqual(groupChatReactionDetailsQueryKey("group-1", "message-1"), groupChatReactionDetailsQueryKey("group-2", "message-1"));
+});
+
 test("builds the exact reaction mutation body and encoded removal query", () => {
   assert.deepEqual(buildGroupChatReactionPayload(" 👍 "), { emoji: "👍" });
   assert.equal(buildGroupChatReactionPayload(""), null);
@@ -927,6 +1064,7 @@ test("normalizes read status and resolves only authorized member names", () => {
     recipient_count: 3,
     label: "Seen by 2 members",
     seen_by: ["provider-1", "unknown-user", "provider-1"],
+    readers: [{ user_id: "provider-1", display_name: "Backend Provider", read_at: "2026-12-09T09:24:00Z", read_at_is_approximate: false }],
   });
   assert.deepEqual(status, {
     message_id: "message-1",
@@ -934,10 +1072,16 @@ test("normalizes read status and resolves only authorized member names", () => {
     recipient_count: 3,
     label: "Seen by 2 members",
     seen_by: ["provider-1", "unknown-user"],
+    readers: [{ user_id: "provider-1", display_name: "Backend Provider", read_at: "2026-12-09T09:24:00Z", read_at_is_approximate: false }],
   });
-  assert.deepEqual(getGroupChatReadStatusMemberNames(status!, [{ user_id: "provider-1", name: "Provider One" }]), ["Provider One", "Group member"]);
-  assert.deepEqual(getGroupChatReadStatusMemberNames(status!, []), ["Group member", "Group member"]);
+  assert.deepEqual(getGroupChatReadStatusMemberNames(status!, [{ user_id: "provider-1", name: "Provider One" }]), ["Backend Provider", "Group member"]);
+  assert.deepEqual(getGroupChatReadStatusMembers(status!, [{ user_id: "provider-1", name: "Provider One" }]), [
+    { user_id: "provider-1", name: "Backend Provider", read_at: "2026-12-09T09:24:00Z", read_at_is_approximate: false },
+    { user_id: "unknown-user", name: "Group member", read_at: null, read_at_is_approximate: false },
+  ]);
+  assert.deepEqual(getGroupChatReadStatusMemberNames(status!, []), ["Backend Provider", "Group member"]);
   assert.deepEqual(normalizeGroupChatMessageReadStatus({ message_id: "message-1", seen_by_count: 0, recipient_count: 0, label: "Not seen", seen_by: [] })?.seen_by, []);
+  assert.deepEqual(normalizeGroupChatMessageReadStatus({ message_id: "message-1", seen_by_count: 1, recipient_count: 1, label: "Seen", seen_by: null, readers: [{ user_id: "reader-1", display_name: null, read_at: null, read_at_is_approximate: true }, { user_id: "reader-1", display_name: "Reader One", read_at: "invalid", read_at_is_approximate: false }, null] })?.readers, [{ user_id: "reader-1", display_name: "Reader One", read_at: null, read_at_is_approximate: true }]);
   assert.equal(normalizeGroupChatMessageReadStatus({ items: [] }), null);
 });
 
@@ -1056,6 +1200,53 @@ test("normalizes personal consent records and preserves only safe backend notice
   assert.notEqual(getGroupChatConsentRecordKey(historicalRecords[0], 0), getGroupChatConsentRecordKey(historicalRecords[0], 1));
 });
 
+test("preserves consent notice meanings, missing fields, and long Backend descriptions", () => {
+  const longDescription = ("Member-visible content: " + "message history and group updates. ".repeat(40)).trim();
+  const notice = normalizeGroupChatConsentNotice({
+    visibility_notice: "1 person can see this",
+    what_members_can_see: longDescription,
+    emergency_notice: { text: "Use the supplied support notice", number: "Backend supplied" },
+    requires_guardian_consent: false,
+  });
+
+  assert.equal(notice.visibility_notice, "1 person can see this");
+  assert.equal(notice.what_members_can_see, longDescription);
+  assert.deepEqual(notice.emergency_notice, { text: "Use the supplied support notice", number: "Backend supplied" });
+  assert.equal(notice.requires_guardian_consent, false);
+  assert.deepEqual(normalizeGroupChatConsentNotice({}), {
+    name: null,
+    kind: null,
+    purpose: null,
+    invited_at: null,
+    description: null,
+    member_count: null,
+    provider_names: [],
+    invited_by_name: null,
+    visibility_notice: null,
+    what_members_can_see: null,
+    emergency_notice: null,
+    requires_guardian_consent: null,
+  });
+  assert.deepEqual(GROUP_CHAT_CONSENT_NOTICE_COPY, {
+    visibility: {
+      label: "Who can see this Group",
+      description: "The Backend reports this as the number of active members who can see this Group. People who are invited but have not accepted see nothing.",
+    },
+    whatMembersCanSee: {
+      label: "What Group content members can see",
+      description: "This is the Backend-provided description of content visible to active members. Access to private Group message history remains controlled by the Backend's membership and permission rules.",
+    },
+    emergency: {
+      label: "Emergency information supplied by the Backend",
+      description: "The text and contact number below come from the Backend; no alternate contact information is added here.",
+    },
+    guardian: {
+      label: "Guardian consent required to join",
+      description: "The Backend indicates whether guardian consent is required before a person joins this Group.",
+    },
+  });
+});
+
 test("accepts the observed consent withdrawal response only for the requested Group Chat", () => {
   assert.deepEqual(normalizeGroupChatConsentWithdrawalResponse({ conversation_id: "group-1", status: "withdrawn" }, "group-1"), { conversation_id: "group-1", status: "withdrawn" });
   assert.equal(normalizeGroupChatConsentWithdrawalResponse("Consent withdrawn", "group-1"), "Consent withdrawn");
@@ -1102,6 +1293,36 @@ test("normalizes only complete personal data request records", () => {
 test("builds the confirmed data request payload without request_type", () => {
   assert.deepEqual(buildCreateGroupChatDataRequestPayload(null, "  Please include my records  "), { conversation_id: null, note: "Please include my records" });
   assert.deepEqual(buildCreateGroupChatDataRequestPayload(" group-1 ", ""), { conversation_id: "group-1", note: null });
+});
+
+test("guards the optional data-request note at the backend limit", () => {
+  assert.equal(GROUP_CHAT_DATA_REQUEST_NOTE_MAX_LENGTH, 500);
+  assert.equal(canSubmitGroupChatDataRequest(false, "x".repeat(499)), true);
+  assert.equal(canSubmitGroupChatDataRequest(false, "x".repeat(500)), true);
+  assert.equal(canSubmitGroupChatDataRequest(false, "x".repeat(501)), false);
+  assert.equal(canSubmitGroupChatDataRequest(false, `x${" ".repeat(498)}\n`), true);
+  assert.equal(canSubmitGroupChatDataRequest(true, "x".repeat(500)), false);
+  assert.throws(() => buildCreateGroupChatDataRequestPayload(null, "x".repeat(501)), /500 characters or fewer/);
+});
+
+test("recognizes only the backend note length validation error", () => {
+  assert.equal(isGroupChatDataRequestNoteTooLongError({ detail: [{ type: "string_too_long", loc: ["body", "note"] }] }), true);
+  assert.equal(isGroupChatDataRequestNoteTooLongError({ detail: [{ type: "string_too_long", loc: ["body", "conversation_id"] }] }), false);
+  assert.equal(isGroupChatDataRequestNoteTooLongError({ detail: [{ type: "value_error", loc: ["body", "note"] }] }), false);
+});
+
+test("counts spaces and line breaks in the note counter", () => {
+  assert.equal(formatGroupChatDataRequestNoteCounter(""), "0 / 500");
+  assert.equal(formatGroupChatDataRequestNoteCounter("x".repeat(499)), "499 / 500");
+  assert.equal(formatGroupChatDataRequestNoteCounter("x".repeat(500)), "500 / 500");
+  assert.equal(formatGroupChatDataRequestNoteCounter("a b\n"), "4 / 500");
+  assert.equal(formatGroupChatDataRequestNoteCounter("x".repeat(500).slice(0, 499)), "499 / 500");
+});
+
+test("cleans up the data-request textarea without assigning an invalid maxLength", () => {
+  const removed: string[] = [];
+  cleanupGroupChatDataRequestNoteTextarea({ removeAttribute: (name) => removed.push(name) });
+  assert.deepEqual(removed, ["aria-describedby", "maxLength"]);
 });
 
 test("renders a POST result once when refreshed history contains the same backend ID", () => {

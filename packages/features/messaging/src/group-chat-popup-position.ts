@@ -17,7 +17,7 @@ export type GroupChatPopupPlacement = {
 
 export type GroupChatPopupAlignment = "start" | "end";
 /** Identifies the single contextual overlay allowed within one Group Chat message list. */
-export type GroupChatPopup = { kind: "menu" | "reaction" | "read-status"; messageId: string };
+export type GroupChatPopup = { kind: "menu" | "reaction" | "reaction-details" | "read-status"; messageId: string };
 
 /** Calculates a collision-aware fixed popup position inside the chat history viewport. */
 export function calculateGroupChatPopupPlacement({
@@ -69,6 +69,11 @@ export function toggleGroupChatPopup(
   return current?.kind === requested.kind && current.messageId === requested.messageId
     ? null
     : requested;
+}
+
+/** Keeps an open reaction-details popover attached only to its original message. */
+export function isGroupChatReactionDetailsOpen(popup: GroupChatPopup | null, messageId: string): boolean {
+  return popup?.kind === "reaction-details" && popup.messageId === messageId;
 }
 
 /** Returns the closed popup state used by outside-pointer and Escape dismissal. */

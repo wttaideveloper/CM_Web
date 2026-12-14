@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { keepPreviousData, QueryClient, QueryObserver } from "@tanstack/react-query";
-import { canReuseGroupChatListPlaceholder, getGroupChatListContextLabel, getGroupChatMessageSendRefreshKeys, GROUP_CHAT_SEARCH_DEBOUNCE_MS, groupChatGroupListQueryKey, resolveGroupChatListEmptyState, scheduleGroupChatSearch } from "./group-chat-list-search.ts";
+import { canReuseGroupChatListPlaceholder, getGroupChatListContextLabel, getGroupChatMessageSendRefreshKeys, groupChatContextOptionsQueryKey, GROUP_CHAT_SEARCH_DEBOUNCE_MS, groupChatGroupListQueryKey, resolveGroupChatListEmptyState, scheduleGroupChatSearch } from "./group-chat-list-search.ts";
 import { groupChatSpeechEnglish } from "./group-chat-speech.en.ts";
 
 test("Group list distinguishes first load, available results, and completed empty searches", () => {
@@ -78,11 +78,23 @@ test("late response for an older search cannot replace the current search result
 
 test("Group list cache keys isolate account, tenant, search, and pagination", () => {
   const key = groupChatGroupListQueryKey("account-a", "tenant-a", " wellness ", 2);
-  assert.deepEqual(key, ["group-chat", "groups", "account-a", "tenant-a", "wellness", 2]);
+  assert.deepEqual(key, ["group-chat", "groups", "account-a", "tenant-a", "wellness", 2, "all"]);
+  assert.notDeepEqual(key, groupChatGroupListQueryKey("account-a", "tenant-a", "wellness", 2, "active"));
   assert.notDeepEqual(key, groupChatGroupListQueryKey("account-b", "tenant-a", "wellness", 2));
   assert.notDeepEqual(key, groupChatGroupListQueryKey("account-a", "tenant-b", "wellness", 2));
   assert.notDeepEqual(key, groupChatGroupListQueryKey("account-a", "tenant-a", "wellness", 1));
   assert.notDeepEqual(key, groupChatGroupListQueryKey("account-a", "tenant-a", "wellness cohort", 1));
+});
+
+test("Group list cache keys scope Training/Event filters and context options", () => {
+  const training = groupChatGroupListQueryKey("account-a", "tenant-a", "", 1, "all", "training", "training-1");
+  const event = groupChatGroupListQueryKey("account-a", "tenant-a", "", 1, "all", "event", "event-1");
+  assert.deepEqual(training.slice(0, 9), ["group-chat", "groups", "account-a", "tenant-a", "", 1, "all", "training", "training-1"]);
+  assert.notDeepEqual(training, event);
+  assert.equal(canReuseGroupChatListPlaceholder(training, "account-a", "tenant-a", "training", "training-1"), true);
+  assert.equal(canReuseGroupChatListPlaceholder(training, "account-a", "tenant-a", "event", "event-1"), false);
+  assert.equal(canReuseGroupChatListPlaceholder(groupChatGroupListQueryKey("account-a", "tenant-a", "", 1), "account-a", "tenant-a", "training", "training-1"), false);
+  assert.deepEqual(groupChatContextOptionsQueryKey("account-a", "tenant-a", "all", false), ["group-chat", "context-options", "account-a", "tenant-a", "all", false]);
 });
 
 test("successful Group sends refresh both conversation history and the existing Groups list", () => {

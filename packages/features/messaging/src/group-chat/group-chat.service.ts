@@ -24,12 +24,16 @@ import type {
   GroupChatInvitationListParams,
   GroupChatInvitationListResponse,
   GroupChatInvitationResult,
+  GroupChatSentInvitationListParams,
+  GroupChatSentInvitationListResponse,
   GroupChatFilesListParams,
   GroupChatLearner,
   GroupChatLearnerListParams,
   GroupChatLearnerListResponse,
   GroupChatListParams,
   GroupChatListResponse,
+  GroupChatContextOptionsParams,
+  GroupChatContextOptionsResponse,
   GroupChatMember,
   GroupChatMemberPostingMutePayload,
   GroupChatMemberRole,
@@ -42,6 +46,8 @@ import type {
   GroupChatMemberListResponse,
   GroupChatPagination,
   GroupChatReactionSettings,
+  GroupChatReactionDetailsParams,
+  GroupChatReactionDetailsResponse,
   GroupChatProvider,
   GroupChatProviderListParams,
   GroupChatProviderListResponse,
@@ -69,10 +75,10 @@ import type {
   UpdateGroupPreferencesPayload,
   UpdateGroupSettingsPayload,
 } from "./group-chat.types";
-import type { CreateGroupChatReportPayload, GroupChatGrievanceOfficer, GroupChatReport, UpdateGroupChatComplianceReportPayload } from "./group-chat.types";
-import { buildCreateGroupChatDataRequestPayload, buildGroupChatDataRequestDownloadPath, buildGroupChatDataRequestRetryPath, getGroupChatDataRequestDownloadFileName, normalizeGroupChatConsentList, normalizeGroupChatDataRequestList } from "../group-chat-models";
-import { buildGroupChatAuditPath, buildGroupChatAuditQuery, buildGroupChatComplianceReportUpdatePayload, buildGroupChatComplianceReportsQuery, buildGroupChatLegalHoldRequest, buildGroupChatOriginalMessagePath, buildGroupChatReportPayload, isValidGroupChatUuid, normalizeGroupChatAuditList, normalizeGroupChatComplianceReport, normalizeGroupChatComplianceReportList, normalizeGroupChatGrievanceOfficer, normalizeGroupChatLegalHoldState, normalizeGroupChatOriginalMessage, normalizeGroupChatReport } from "../group-chat-models";
-import { buildChangeGroupMemberRolePayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatProviderVerificationCandidateQuery, buildGroupChatReactionMutationPlan, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildGroupMemberInvitePayload, buildGroupMemberRemovalQuery, buildHideGroupChatMessagePayload, buildReassignGroupOwnerPayload, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildVerifiedProviderPayload, getGroupChatMemberDisplayName, isSupportedGroupAvatarFile, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatInvitation, normalizeGroupChatInvitationDetails, normalizeGroupChatMemberEligibility, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageReadStatus, normalizeGroupChatMessageMutationResponse, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPermissions, normalizeGroupChatPreferences, normalizeGroupChatProviderVerificationCandidate, normalizeGroupChatReactionSettings, normalizeGroupChatSharedFilesResponse, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeReassignGroupOwnerResponse, getGroupChatReopenReasonError, parseGroupChatAttachmentFileName, resolveGroupChatOwnerName } from "../group-chat-models";
+import type { CreateGroupChatReportPayload, GroupChatGrievanceOfficer, GroupChatMyReport, GroupChatMyReportListParams, GroupChatMyReportListResponse, GroupChatReport, UpdateGroupChatComplianceReportPayload } from "./group-chat.types";
+import { buildCreateGroupChatDataRequestPayload, buildGroupChatDataRequestDownloadPath, buildGroupChatDataRequestRetryPath, getGroupChatDataRequestDownloadFileName, isGroupChatDataRequestNoteTooLongError, normalizeGroupChatConsentList, normalizeGroupChatDataRequestList } from "../group-chat-models";
+import { buildGroupChatAuditPath, buildGroupChatAuditQuery, buildGroupChatComplianceReportUpdatePayload, buildGroupChatComplianceReportsQuery, buildGroupChatLegalHoldRequest, buildGroupChatOriginalMessagePath, buildGroupChatReportPayload, buildMyGroupChatReportsQuery, isValidGroupChatUuid, normalizeGroupChatAuditList, normalizeGroupChatComplianceReport, normalizeGroupChatComplianceReportList, normalizeGroupChatContextOptions, normalizeGroupChatGrievanceOfficer, normalizeGroupChatLegalHoldState, normalizeGroupChatOriginalMessage, normalizeGroupChatReport, normalizeMyGroupChatReport, normalizeMyGroupChatReportList } from "../group-chat-models";
+import { buildChangeGroupMemberRolePayload, buildEditGroupChatMessagePayload, buildGroupAvatarUploadFormData, buildGroupChatAttachmentMessagePayload, buildGroupChatAttachmentUploadFormData, buildGroupChatMemberMutePayload, buildGroupChatMessageHistoryQuery, buildGroupChatFilesQuery, buildGroupChatMessageReadStatusPath, buildGroupChatProviderVerificationCandidateQuery, buildGroupChatReactionMutationPlan, buildGroupChatReactionPayload, buildGroupChatReactionQuery, buildGroupChatSearchQuery, buildGroupChatTextMessagePayload, buildGroupMemberInvitePayload, buildGroupMemberRemovalQuery, buildHideGroupChatMessagePayload, buildReassignGroupOwnerPayload, buildReopenGroupPayload, buildTransferGroupOwnershipPayload, buildUpdateGroupDetailsPayload, buildUpdateGroupPreferencesPayload, buildUpdateGroupSettingsPayload, buildVerifiedProviderPayload, getGroupChatMemberDisplayName, isSupportedGroupAvatarFile, normalizeGroupAvatarUploadResponse, normalizeGroupChatAttachmentUploadResponse, normalizeGroupChatInvitation, normalizeGroupChatInvitationDetails, normalizeGroupChatMemberEligibility, normalizeGroupChatMemberPostingMute, normalizeGroupChatMessage, normalizeGroupChatMessageHistory, normalizeGroupChatMessageReadStatus, normalizeGroupChatMessageMutationResponse, normalizeGroupChatPinnedMessageHistory, normalizeGroupChatPermissions, normalizeGroupChatPreferences, normalizeGroupChatProviderVerificationCandidate, normalizeGroupChatReactionDetails, normalizeGroupChatReactionSettings, normalizeGroupChatSentInvitationList, normalizeGroupChatSharedFilesResponse, normalizeGroupChatConsentWithdrawalResponse, normalizeGroupChatLeaveResponse, normalizeReassignGroupOwnerResponse, getGroupChatReopenReasonError, parseGroupChatAttachmentFileName, resolveGroupChatOwnerName } from "../group-chat-models";
 export { buildCreateGroupPayload, buildGroupMemberInvitePayload } from "../group-chat-models";
 
 const GROUP_CHAT_API_PATH = "/groups";
@@ -226,24 +232,40 @@ function safeApiMessage(status: number): string {
 
 async function backendErrorMessage(response: Response): Promise<string> {
   const text = await response.text().catch(() => "");
-  if (!text) return safeApiMessage(response.status);
+  return parseBackendErrorMessage(response.status, text);
+}
+
+function parseBackendErrorMessage(status: number, text: string): string {
+  if (!text) return safeApiMessage(status);
   try {
     const body: unknown = JSON.parse(text);
     if (isRecord(body)) {
-      return readString(body.detail) ?? readString(body.message) ?? readString(body.title) ?? safeApiMessage(response.status);
+      return readString(body.detail) ?? readString(body.message) ?? readString(body.title) ?? safeApiMessage(status);
     }
   } catch {
     // Keep the safe status message when the backend did not return JSON.
   }
-  return safeApiMessage(response.status);
+  return safeApiMessage(status);
 }
 
 async function dataRequestErrorMessage(response: Response): Promise<string> {
-  const message = await backendErrorMessage(response);
+  const text = await response.text().catch(() => "");
+  if (response.status === 422 && isTooLongDataRequestNoteError(text)) return "Note must be 500 characters or fewer.";
+  const message = parseBackendErrorMessage(response.status, text);
   if (response.status === 404) return "This data export was not found or is not available to your account.";
   if (response.status === 409) return "This data export is not completed or cannot be retried in its current state.";
   if (response.status === 410) return "This data export has expired or is no longer available.";
   return message;
+}
+
+function isTooLongDataRequestNoteError(text: string): boolean {
+  if (!text) return false;
+  try {
+    const body: unknown = JSON.parse(text);
+    return isGroupChatDataRequestNoteTooLongError(body);
+  } catch {
+    return false;
+  }
 }
 
 async function request<T>(path: string, params = new URLSearchParams(), options: RequestOptions = {}): Promise<T> {
@@ -386,6 +408,9 @@ export function normalizeGroupChatSummary(value: unknown): GroupChatSummary | nu
   const lastMessage = parseLastMessage(value.last_message ?? value.latest_message);
   const lastMessageText = preview.text ?? lastMessage.text;
   const context = isRecord(value.context) ? value.context : {};
+  const membershipStatus = readString(value.membership_status);
+  const consentStatus = readString(value.consent_status);
+  const historyAccess = readString(value.history_access);
   return {
     id,
     name: readString(value.name ?? value.title) ?? "Untitled group",
@@ -412,6 +437,15 @@ export function normalizeGroupChatSummary(value: unknown): GroupChatSummary | nu
     visibility_notice: readString(value.visibility_notice),
     emergency_notice: readString(value.emergency_notice),
     my_role: readString(value.my_role ?? value.current_user_role),
+    membership_status: membershipStatus === "active" || membershipStatus === "left" ? membershipStatus : null,
+    consent_status: consentStatus === "granted" || consentStatus === "withdrawn" ? consentStatus : null,
+    left_at: readString(value.left_at),
+    withdrawn_at: readString(value.withdrawn_at),
+    history_access: historyAccess === "member" || historyAccess === "read_only" || historyAccess === "none" ? historyAccess : null,
+    history_visibility: value.history_visibility === "from_join_date" || value.history_visibility === "full_history" || value.history_visibility === "from_date" ? value.history_visibility : null,
+    history_visible_from: readString(value.history_visible_from),
+    has_pending_invitation: readNullableBoolean(value.has_pending_invitation),
+    my_display_name: readString(value.my_display_name),
     permissions: normalizeGroupChatPermissions(value.permissions),
   };
 }
@@ -549,7 +583,22 @@ export async function listGroupChatGroups(params: GroupChatListParams = {}): Pro
   const query = makeParams(page, pageSize);
   if (params.q?.trim()) query.set("q", params.q.trim());
   if (params.status?.trim()) query.set("status", params.status.trim());
+  if (params.membership) query.set("membership", params.membership);
+  if (params.contextType) query.set("context_type", params.contextType);
+  if (params.contextType && params.contextId?.trim()) query.set("context_id", params.contextId.trim());
+  if (params.kind) query.set("kind", params.kind);
+  if (params.archived !== undefined) query.set("archived", String(params.archived));
   return parseGroupList(await request<unknown>("", query, { signal: params.signal }), page, pageSize);
+}
+
+/** Loads the distinct authorized Training/Event contexts used by My Groups filters. */
+export async function listGroupChatContextOptions(params: GroupChatContextOptionsParams = {}): Promise<GroupChatContextOptionsResponse> {
+  const query = new URLSearchParams();
+  if (params.membership) query.set("membership", params.membership);
+  if (params.archived !== undefined) query.set("archived", String(params.archived));
+  const response = normalizeGroupChatContextOptions(await request<unknown>("/context-options", query, { signal: params.signal }));
+  if (!response) throw new GroupChatApiError(502, "The Group Chat context filter response was invalid.");
+  return response;
 }
 
 /** Loads Groups authorized for the authenticated Compliance actor. */
@@ -605,6 +654,22 @@ export async function createGroupChatReport(groupId: string, payload: CreateGrou
   return requireParsed(response, "The Group Chat report response was invalid.");
 }
 
+/** Loads only the authenticated member's own Group Chat reports. */
+export async function listMyGroupChatReports(params: GroupChatMyReportListParams = {}): Promise<GroupChatMyReportListResponse> {
+  const query = buildMyGroupChatReportsQuery(params);
+  if (!query) throw new GroupChatApiError(422, "The submitted report filters are invalid.");
+  const parsed = normalizeMyGroupChatReportList(await request<unknown>("/reports/me", query, { signal: params.signal }));
+  return requireParsed(parsed, "The submitted reports response was invalid.");
+}
+
+/** Loads one authenticated member's own report without retrieving reported message content. */
+export async function getMyGroupChatReport(reportId: string): Promise<GroupChatMyReport> {
+  const normalizedReportId = reportId.trim();
+  if (!isValidGroupChatUuid(normalizedReportId)) throw new GroupChatApiError(422, "A valid submitted report identifier is required.");
+  const parsed = normalizeMyGroupChatReport(await request<unknown>(`/reports/me/${encodeURIComponent(normalizedReportId)}`));
+  return requireParsed(parsed, "The submitted report response was invalid.");
+}
+
 /** Loads clinic-scoped Compliance reports using only the documented filters. */
 export async function listGroupChatComplianceReports(params: GroupChatComplianceReportListParams = {}): Promise<GroupChatComplianceReportListResponse> {
   const query = buildGroupChatComplianceReportsQuery(params);
@@ -634,6 +699,23 @@ export async function getGroupChatReactions(groupId: string, signal?: AbortSigna
   if (!normalizedGroupId) throw new GroupChatApiError(422, "The Group Chat identifier is required.");
   const parsed = normalizeGroupChatReactionSettings(await request<unknown>(`/${encodeURIComponent(normalizedGroupId)}/reactions`, new URLSearchParams(), { signal }));
   return requireParsed(parsed, "The Group Chat reaction settings response was invalid.");
+}
+
+/** Loads reaction identities only for an explicitly opened message-details view. */
+export async function getGroupChatMessageReactionDetails(groupId: string, messageId: string, params: GroupChatReactionDetailsParams = {}): Promise<GroupChatReactionDetailsResponse> {
+  const normalizedGroupId = groupId.trim();
+  const normalizedMessageId = messageId.trim();
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 50;
+  const emoji = params.emoji?.trim() ?? "";
+  if (!isValidGroupChatUuid(normalizedGroupId) || !isValidGroupChatUuid(normalizedMessageId)) throw new GroupChatApiError(422, "A valid Group Chat and message are required.");
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 200 || emoji.length > 16) throw new GroupChatApiError(422, "Reaction details pagination or emoji is invalid.");
+  const query = new URLSearchParams();
+  if (emoji) query.set("emoji", emoji);
+  query.set("page", String(page));
+  query.set("page_size", String(pageSize));
+  const parsed = normalizeGroupChatReactionDetails(await request<unknown>(`/${encodeURIComponent(normalizedGroupId)}/messages/${encodeURIComponent(normalizedMessageId)}/reactions`, query, { signal: params.signal }));
+  return requireParsed(parsed, "The Group Chat reaction details response was invalid.");
 }
 
 /** Adds one backend-approved reaction; the generic mutation response is intentionally ignored. */
@@ -787,9 +869,9 @@ export async function updateGroupDetails(groupId: string, payload: UpdateGroupDe
   await request<unknown>(`/${encodeURIComponent(groupId)}`, new URLSearchParams(), { method: "PATCH", body: buildUpdateGroupDetailsPayload(payload.name, payload.description, payload.avatar_url) });
 }
 
-/** Updates only the Group Chat posting permission. */
+/** Updates only the explicitly supplied Group Chat settings. */
 export async function updateGroupSettings(groupId: string, payload: UpdateGroupSettingsPayload): Promise<void> {
-  await request<unknown>(`/${encodeURIComponent(groupId)}/settings`, new URLSearchParams(), { method: "PATCH", body: buildUpdateGroupSettingsPayload(payload.admins_only_posting) });
+  await request<unknown>(`/${encodeURIComponent(groupId)}/settings`, new URLSearchParams(), { method: "PATCH", body: buildUpdateGroupSettingsPayload(payload.admins_only_posting, payload.history_visibility, payload.history_visible_from, payload.reason) });
 }
 
 /** Updates personal Group preferences and returns the authoritative GroupResponse. */
@@ -832,7 +914,7 @@ export async function listMyGroupChatDataRequests(signal?: AbortSignal): Promise
 
 /** Creates one personal Group Chat data request using the confirmed payload contract. */
 export async function createGroupChatDataRequest(payload: CreateGroupChatDataRequestPayload): Promise<GroupChatDataRequest> {
-  const response = normalizeGroupChatDataRequestList([await request<unknown>("/data-requests", new URLSearchParams(), { method: "POST", body: buildCreateGroupChatDataRequestPayload(payload.conversation_id, payload.note) })]);
+  const response = normalizeGroupChatDataRequestList([await request<unknown>("/data-requests", new URLSearchParams(), { method: "POST", body: buildCreateGroupChatDataRequestPayload(payload.conversation_id, payload.note), errorMessage: dataRequestErrorMessage })]);
   if (!response?.[0]) throw new GroupChatApiError(0, "The Group Chat data request response was invalid.");
   return response[0];
 }
@@ -979,6 +1061,17 @@ export async function listGroupChatInvitations(params: GroupChatInvitationListPa
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? DEFAULT_PAGE_SIZE;
   return parseInvitationList(await request<unknown>("/invitations", makeParams(page, pageSize), { signal: params.signal }), page, pageSize);
+}
+
+/** Loads invitations sent by an authorized Group owner or admin. */
+export async function listGroupChatSentInvitations(params: GroupChatSentInvitationListParams = {}): Promise<GroupChatSentInvitationListResponse> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? DEFAULT_PAGE_SIZE;
+  const query = makeParams(page, pageSize);
+  if (params.groupId?.trim()) query.set("group_id", params.groupId.trim());
+  if (params.status) query.set("status", params.status);
+  const response = normalizeGroupChatSentInvitationList(await request<unknown>("/invitations/sent", query, { signal: params.signal }));
+  return requireParsed(response, "The sent Group Chat invitations response was invalid.");
 }
 
 /** Loads invitation details before the recipient accepts it. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateGroupChatPopupPlacement, dismissGroupChatPopup, shouldDismissGroupChatPopupOnKey, shouldDismissGroupChatPopupOnPointer, toggleGroupChatPopup, type GroupChatPopupRect } from "./group-chat-popup-position.ts";
+import { calculateGroupChatPopupPlacement, dismissGroupChatPopup, isGroupChatReactionDetailsOpen, shouldDismissGroupChatPopupOnKey, shouldDismissGroupChatPopupOnPointer, toggleGroupChatPopup, type GroupChatPopupRect } from "./group-chat-popup-position.ts";
 
 const chatViewport: GroupChatPopupRect = { top: 140, right: 900, bottom: 680, left: 240, width: 660, height: 540 };
 const menu = { width: 224, height: 280 };
@@ -81,6 +81,13 @@ test("menu and reaction picker state switches across messages and between popup 
   assert.deepEqual(open, { kind: "reaction", messageId: "middle" });
   open = toggleGroupChatPopup(open, { kind: "reaction", messageId: "middle" });
   assert.equal(open, null);
+});
+
+test("reaction-details synchronization stays scoped to the open message", () => {
+  const open = { kind: "reaction-details" as const, messageId: "message-1" };
+  assert.equal(isGroupChatReactionDetailsOpen(open, "message-1"), true);
+  assert.equal(isGroupChatReactionDetailsOpen(open, "message-2"), false);
+  assert.equal(isGroupChatReactionDetailsOpen(null, "message-1"), false);
 });
 
 test("read status and message menus are mutually exclusive across messages", () => {

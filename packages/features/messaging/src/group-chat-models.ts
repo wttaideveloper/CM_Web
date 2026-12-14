@@ -3,8 +3,8 @@ import type { TenantMember } from "@ihp/enterprise-runtime";
 import type { AuthRoles } from "@ihp/auth";
 import type { GroupChatDataRequest, GroupChatDataRequestStatus } from "./group-chat/group-chat.types";
 import type { CreateGroupChatDataRequestPayload } from "./group-chat/group-chat.types";
-import type { CreateGroupChatReportPayload, GroupChatAuditDetailsValue, GroupChatAuditEntry, GroupChatAuditListParams, GroupChatAuditListResponse, GroupChatComplianceReport, GroupChatComplianceReportListParams, GroupChatComplianceReportListResponse, GroupChatComplianceReportStatus, GroupChatComplianceReportUpdateStatus, GroupChatGrievanceOfficer, GroupChatOriginalMessage, GroupChatReport, GroupChatReportReason, UpdateGroupChatComplianceReportPayload } from "./group-chat/group-chat.types";
-import type { ChangeGroupMemberRolePayload, CreateGroupPayload, EditGroupChatMessagePayload, GroupAvatarUploadResponse, GroupChatAttachment, GroupChatAttachmentDisplayMetadata, GroupChatAttachmentType, GroupChatConsentListResponse, GroupChatConsentNotice, GroupChatConsentRecord, GroupChatConsentWithdrawalResponse, GroupChatLeaveResponse, GroupChatInvitation, GroupChatInvitationDetails, GroupChatInvitationResult, GroupChatInvitee, GroupChatLearner as ApiGroupChatLearner, GroupChatLearnerListResponse, GroupChatMember, GroupChatMemberPostingMutePayload, GroupChatMemberRole, GroupChatMessage, GroupChatMessageAttachment, GroupChatMessageHistoryResponse, GroupChatMessageReadStatus, GroupChatPagination, GroupChatPermissions, GroupChatProvider as ApiGroupChatProvider, GroupChatProviderListResponse, GroupChatProviderVerificationCandidate, GroupChatReactionPayload, GroupChatReactionSettings, GroupChatReadSummary, GroupChatReplyReference, GroupChatSharedFile, GroupChatSharedFilesResponse, GroupChatSummary, GroupChatVerifiedProvider, GroupChatLegalHoldPayload, GroupChatLegalHoldRequest, HideGroupChatMessagePayload, InviteMembersPayload, RegisterGroupChatVerifiedProviderPayload, ReassignGroupOwnerPayload, ReassignGroupOwnerResponse, ReopenGroupPayload, SendGroupChatAttachmentMessagePayload, SendGroupChatMessagePayload, TransferGroupOwnershipPayload, UpdateGroupDetailsPayload, UpdateGroupPreferencesPayload, UpdateGroupSettingsPayload } from "./group-chat/group-chat.types";
+import type { CreateGroupChatReportPayload, GroupChatAuditDetailsValue, GroupChatAuditEntry, GroupChatAuditListParams, GroupChatAuditListResponse, GroupChatComplianceReport, GroupChatComplianceReportListParams, GroupChatComplianceReportListResponse, GroupChatComplianceReportStatus, GroupChatComplianceReportUpdateStatus, GroupChatGrievanceOfficer, GroupChatMyReport, GroupChatMyReportListParams, GroupChatMyReportListResponse, GroupChatMyReportStatus, GroupChatMyReportStatusStep, GroupChatMyReportType, GroupChatOriginalMessage, GroupChatReport, GroupChatReportReason, UpdateGroupChatComplianceReportPayload } from "./group-chat/group-chat.types";
+import type { ChangeGroupMemberRolePayload, CreateGroupPayload, EditGroupChatMessagePayload, GroupAvatarUploadResponse, GroupChatAttachment, GroupChatAttachmentDisplayMetadata, GroupChatAttachmentType, GroupChatConsentListResponse, GroupChatConsentNotice, GroupChatConsentRecord, GroupChatConsentWithdrawalResponse, GroupChatLeaveResponse, GroupChatInvitation, GroupChatInvitationDetails, GroupChatInvitationResult, GroupChatInvitee, GroupChatLearner as ApiGroupChatLearner, GroupChatLearnerListResponse, GroupChatMember, GroupChatMemberPostingMutePayload, GroupChatMemberRole, GroupChatMessage, GroupChatMessageAttachment, GroupChatMessageHistoryResponse, GroupChatMessageReadStatus, GroupChatMessageReader, GroupChatPagination, GroupChatPermissions, GroupChatProvider as ApiGroupChatProvider, GroupChatProviderListResponse, GroupChatProviderVerificationCandidate, GroupChatReactionDetail, GroupChatReactionDetailsResponse, GroupChatReactionPayload, GroupChatReactionSettings, GroupChatReadSummary, GroupChatReplyReference, GroupChatSentInvitation, GroupChatSentInvitationListResponse, GroupChatSentInvitationMembershipStatus, GroupChatSentInvitationStatus, GroupChatSharedFile, GroupChatSharedFilesResponse, GroupChatSummary, GroupChatVerifiedProvider, GroupChatContextOption, GroupChatContextOptionsResponse, GroupChatHistoryVisibility, GroupChatLegalHoldPayload, GroupChatLegalHoldRequest, HideGroupChatMessagePayload, InviteMembersPayload, RegisterGroupChatVerifiedProviderPayload, ReassignGroupOwnerPayload, ReassignGroupOwnerResponse, ReopenGroupPayload, SendGroupChatAttachmentMessagePayload, SendGroupChatMessagePayload, TransferGroupOwnershipPayload, UpdateGroupDetailsPayload, UpdateGroupSettingsPayload, UpdateGroupPreferencesPayload } from "./group-chat/group-chat.types";
 
 export type GroupChatView = "conversation" | "members" | "settings";
 
@@ -14,12 +14,88 @@ export const GROUP_CHAT_NAME_MAX_LENGTH = 120;
 /** Maximum Group description length documented by the shared POST /groups contract. */
 export const GROUP_CHAT_DESCRIPTION_MAX_LENGTH = 500;
 
+/** Maximum reason length documented by PATCH /groups/{group_id}/settings. */
+export const GROUP_CHAT_HISTORY_REASON_MAX_LENGTH = 255;
+
+export type GroupChatHistoryVisibilityValidationError = "visibility_invalid" | "date_required" | "date_invalid" | "reason_too_long";
+
+/** Validates a history visibility timestamp as an explicit, parseable UTC instant. */
+export function isValidGroupChatHistoryUtcTimestamp(value: string | null | undefined): boolean {
+  const normalized = value?.trim() ?? "";
+  return normalized.endsWith("Z") && Number.isFinite(Date.parse(normalized));
+}
+
+/** Validates the history setting before a state-changing request is built. */
+export function getGroupChatHistoryVisibilityValidationError(input: { visibility: GroupChatHistoryVisibility | string | null | undefined; visibleFromUtc?: string | null; reason?: string | null }): GroupChatHistoryVisibilityValidationError | null {
+  if (input.visibility !== "from_join_date" && input.visibility !== "full_history" && input.visibility !== "from_date") return "visibility_invalid";
+  if (input.visibility === "from_date" && !isValidGroupChatHistoryUtcTimestamp(input.visibleFromUtc)) return input.visibleFromUtc?.trim() ? "date_invalid" : "date_required";
+  if ((input.reason ?? "").trim().length > GROUP_CHAT_HISTORY_REASON_MAX_LENGTH) return "reason_too_long";
+  return null;
+}
+
+/** Returns whether a requested change is privacy-safe without assuming member join dates. */
+export function isPrivacySafeGroupChatHistoryVisibilityChange(input: { currentVisibility: GroupChatHistoryVisibility | null; currentVisibleFromUtc: string | null; nextVisibility: GroupChatHistoryVisibility; nextVisibleFromUtc: string | null }): boolean {
+  const current = input.currentVisibility ?? "from_join_date";
+  if (current === input.nextVisibility) {
+    if (current !== "from_date") return true;
+    const currentVisibleFromUtc = input.currentVisibleFromUtc;
+    const nextVisibleFromUtc = input.nextVisibleFromUtc;
+    if (!isValidGroupChatHistoryUtcTimestamp(currentVisibleFromUtc) || !isValidGroupChatHistoryUtcTimestamp(nextVisibleFromUtc)) return false;
+    return Date.parse(nextVisibleFromUtc!) >= Date.parse(currentVisibleFromUtc!);
+  }
+  if (current === "full_history") return input.nextVisibility === "from_join_date" || input.nextVisibility === "from_date";
+  if (current === "from_date" && input.nextVisibility === "from_date") {
+    const currentVisibleFromUtc = input.currentVisibleFromUtc;
+    const nextVisibleFromUtc = input.nextVisibleFromUtc;
+    if (isValidGroupChatHistoryUtcTimestamp(currentVisibleFromUtc) && isValidGroupChatHistoryUtcTimestamp(nextVisibleFromUtc)) return Date.parse(nextVisibleFromUtc!) >= Date.parse(currentVisibleFromUtc!);
+  }
+  return false;
+}
+
+/** Converts an authoritative UTC timestamp to the browser-local datetime-local input value. */
+export function formatGroupChatHistoryLocalDateTime(value: string | null): string {
+  if (!isValidGroupChatHistoryUtcTimestamp(value)) return "";
+  const date = new Date(value!);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/** Converts a browser-local datetime-local value to an explicit UTC timestamp. */
+export function parseGroupChatHistoryLocalDateTime(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value)) return null;
+  const [datePart, timePart] = value.split("T");
+  const [year, month, day] = datePart.split("-").map(Number);
+  const [hours, minutes, seconds = 0] = timePart.split(":").map(Number);
+  const date = new Date(year, month - 1, day, hours, minutes, seconds, 0);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day || date.getHours() !== hours || date.getMinutes() !== minutes || date.getSeconds() !== seconds) return null;
+  return date.toISOString();
+}
+
 export type GroupChatDetailsValidationError = "name_required" | "name_too_long" | "description_too_long";
 
 /** A page shape required before a Group name can be treated as fully checked. */
 export interface GroupChatNameValidationPage {
   items: readonly Pick<GroupChatSummary, "id" | "name">[];
   pagination: Pick<GroupChatPagination, "page" | "total" | "total_pages">;
+}
+
+/** Normalizes the unpaginated, Backend-authorized Training/Event context filter response. */
+export function normalizeGroupChatContextOptions(value: unknown): GroupChatContextOptionsResponse | null {
+  if (!isRecord(value) || !Array.isArray(value.items) || typeof value.total !== "number" || !Number.isInteger(value.total) || value.total < 0) return null;
+  const items: GroupChatContextOption[] = [];
+  for (const item of value.items) {
+    if (!isRecord(item) || (item.context_type !== "training" && item.context_type !== "event") || !isValidGroupChatUuid(readString(item, "context_id") ?? "") || typeof item.group_count !== "number" || !Number.isInteger(item.group_count) || item.group_count < 0) return null;
+    items.push({ context_type: item.context_type, context_id: readString(item, "context_id")!, context_name: readString(item, "context_name"), group_count: item.group_count });
+  }
+  if (value.total < items.length) return null;
+  return { items, total: value.total };
+}
+
+/** Provides a neutral, non-identifying label when a context name is unavailable. */
+export function getGroupChatContextOptionLabel(option: Pick<GroupChatContextOption, "context_type" | "context_name">): string {
+  const name = option.context_name?.trim();
+  if (name) return name;
+  return option.context_type === "training" ? "Training context unavailable" : "Event context unavailable";
 }
 
 /** Raised when an authorized Group listing cannot prove that every page was read. */
@@ -439,6 +515,51 @@ export function isConfirmedGroupChatRemovalStatus(status: number): boolean {
   return status === 403 || status === 404;
 }
 
+/** Returns the server-declared membership label shown for historical Groups. */
+export function getGroupChatMembershipStatusLabel(group: Partial<Pick<GroupChatSummary, "membership_status" | "consent_status">>): "Left" | "Consent Withdrawn" | null {
+  if (group.consent_status === "withdrawn") return "Consent Withdrawn";
+  if (group.membership_status === "left") return "Left";
+  return null;
+}
+
+/** Returns whether the server-declared Group state must suppress write controls. */
+export function isGroupChatReadOnly(group: Partial<Pick<GroupChatSummary, "membership_status" | "consent_status" | "history_access">>): boolean {
+  return group.membership_status === "left"
+    || group.consent_status === "withdrawn"
+    || group.history_access === "read_only"
+    || group.history_access === "none";
+}
+
+/** Returns whether private history may be mounted for the server-declared Group state. */
+export function canReadGroupChatPrivateHistory(group: Partial<Pick<GroupChatSummary, "membership_status" | "consent_status" | "history_access">>): boolean {
+  if (group.history_access === "none") return false;
+  if (group.consent_status === "withdrawn" && group.history_access === null) return false;
+  if (group.membership_status === "left") return group.history_access === "member" || group.history_access === "read_only";
+  return true;
+}
+
+/** Returns whether the authorized Group list confirms a withdrawn membership with no private history access. */
+export function isGroupChatConsentWithdrawnWithoutHistory(group: Partial<Pick<GroupChatSummary, "consent_status" | "history_access">>): boolean {
+  return group.consent_status === "withdrawn" && group.history_access === "none";
+}
+
+/** Returns whether member-only reaction and pinned resources may be requested for the current view. */
+export function shouldFetchGroupChatMemberOnlyResources(groupId: string, readOnly: boolean): boolean {
+  return !readOnly && Boolean(groupId.trim());
+}
+
+/** Prevents cached messages from being presented as verified historical access. */
+export function canDisplayGroupChatHistory(input: { readOnly: boolean; isFetchedAfterMount: boolean; isSuccess: boolean; isFetching: boolean }): boolean {
+  return !input.readOnly || (input.isFetchedAfterMount && input.isSuccess && !input.isFetching);
+}
+
+/** Prevents historical Groups from being removed after an ambiguous membership denial. */
+export function shouldTreatGroupChatMembershipDenialAsRemoval(group: Pick<GroupChatSummary, "membership_status" | "consent_status"> | null | undefined, status: number): boolean {
+  if (!isConfirmedGroupChatRemovalStatus(status)) return false;
+  if (group?.membership_status === "left" || group?.consent_status === "withdrawn") return false;
+  return true;
+}
+
 /** Builds the privacy-safe one-time notice shown after confirmed Group removal. */
 export function buildGroupChatRemovalNotice(groupName: string): string {
   const normalizedName = groupName.trim();
@@ -506,6 +627,35 @@ export function normalizeGroupChatInvitationDetails(value: unknown): GroupChatIn
   };
 }
 
+/** Normalizes one Backend-authorized sent invitation without inventing absent recipient or response data. */
+export function normalizeGroupChatSentInvitation(value: unknown): GroupChatSentInvitation | null {
+  if (!isRecord(value)) return null;
+  const groupId = readString(value, "group_id");
+  const groupName = readString(value, "group_name");
+  const groupStatus = readString(value, "group_status");
+  const recipientId = readString(value, "recipient_id");
+  const recipientName = value.recipient_name === null || value.recipient_name === undefined ? null : readString(value, "recipient_name") || null;
+  const status = readString(value, "status") as GroupChatSentInvitationStatus;
+  const membershipStatus = readString(value, "membership_status") as GroupChatSentInvitationMembershipStatus;
+  const validStatuses: readonly GroupChatSentInvitationStatus[] = ["pending", "accepted", "declined", "withdrawn"];
+  const validMembershipStatuses: readonly GroupChatSentInvitationMembershipStatus[] = ["invited", "active", "declined", "removed", "left"];
+  if (!groupId || !groupName || (groupStatus !== "open" && groupStatus !== "closed") || !recipientId || !validStatuses.includes(status) || !validMembershipStatuses.includes(membershipStatus)) return null;
+  const optionalTimestamp = (key: string): string | null => value[key] === null || value[key] === undefined ? null : readString(value, key) || null;
+  return { group_id: groupId, group_name: groupName, group_status: groupStatus, recipient_id: recipientId, recipient_name: recipientName, status, membership_status: membershipStatus, invited_at: optionalTimestamp("invited_at"), responded_at: optionalTimestamp("responded_at"), withdrawn_at: optionalTimestamp("withdrawn_at") };
+}
+
+/** Normalizes the exact paginated response returned by GET /groups/invitations/sent. */
+export function normalizeGroupChatSentInvitationList(value: unknown): GroupChatSentInvitationListResponse | null {
+  if (!isRecord(value) || !Array.isArray(value.items)) return null;
+  const total = value.total;
+  const page = value.page;
+  const pageSize = value.page_size;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 0 || typeof page !== "number" || !Number.isInteger(page) || page < 1 || typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize < 1) return null;
+  const items = value.items.map(normalizeGroupChatSentInvitation);
+  if (items.some((item) => item === null) || total < items.length) return null;
+  return { items: items as GroupChatSentInvitation[], pagination: { total, page, page_size: pageSize, total_pages: Math.max(1, Math.ceil(total / pageSize)) } };
+}
+
 /** Normalizes one registry entry without exposing a user ID as a fabricated name. */
 export function normalizeGroupChatVerifiedProvider(value: unknown): GroupChatVerifiedProvider | null {
   if (!isRecord(value)) return null;
@@ -556,6 +706,42 @@ export function normalizeGroupChatReactionCounts(value: unknown): Record<string,
     if (emoji.trim() && typeof count === "number" && Number.isFinite(count) && count >= 0) counts[emoji] = Math.floor(count);
     return counts;
   }, {});
+}
+
+/** Strictly normalizes the paginated Backend reaction-identity response. */
+export function normalizeGroupChatReactionDetails(value: unknown): GroupChatReactionDetailsResponse | null {
+  if (!isRecord(value) || !isValidGroupChatUuid(readString(value, "message_id") ?? "") || !isRecord(value.counts) || !Array.isArray(value.items)) return null;
+  const total = value.total;
+  const page = value.page;
+  const pageSize = value.page_size;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 0 || typeof page !== "number" || !Number.isInteger(page) || page < 1 || typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 200 || total < value.items.length) return null;
+  const items: GroupChatReactionDetail[] = [];
+  for (const item of value.items) {
+    if (!isRecord(item)) return null;
+    const userId = readString(item, "user_id");
+    const emoji = readString(item, "emoji");
+    const reactedAt = readString(item, "reacted_at");
+    const displayName = item.display_name === null || item.display_name === undefined ? null : readString(item, "display_name");
+    if (!userId || !isValidGroupChatUuid(userId) || !emoji || emoji.length > 16 || !reactedAt || Number.isNaN(Date.parse(reactedAt)) || (item.display_name !== null && item.display_name !== undefined && displayName === null)) return null;
+    items.push({ user_id: userId, emoji, reacted_at: reactedAt, display_name: displayName });
+  }
+  return { message_id: readString(value, "message_id")!, counts: normalizeGroupChatReactionCounts(value.counts), items, total, page, page_size: pageSize };
+}
+
+/** Groups identity records without adding names or records not returned by the Backend. */
+export function groupGroupChatReactionDetailsByEmoji(items: readonly GroupChatReactionDetail[]): Array<{ emoji: string; items: GroupChatReactionDetail[] }> {
+  const groups = new Map<string, GroupChatReactionDetail[]>();
+  for (const item of items) {
+    const group = groups.get(item.emoji) ?? [];
+    group.push(item);
+    groups.set(item.emoji, group);
+  }
+  return Array.from(groups, ([emoji, groupedItems]) => ({ emoji, items: groupedItems }));
+}
+
+/** Keeps reaction identity cache entries isolated by Group and message. */
+export function groupChatReactionDetailsQueryKey(groupId: string, messageId: string): readonly ["group-chat", "reaction-details", string, string] {
+  return ["group-chat", "reaction-details", groupId, messageId];
 }
 
 /** Builds the exact reaction mutation body and enforces the documented emoji length. */
@@ -898,20 +1084,61 @@ export function canPinGroupChatMessage(message: GroupChatMessage, canPinMessages
   return message.status.trim().toLowerCase() === "visible" && message.message_type.trim().toLowerCase() !== "system";
 }
 
+function normalizeGroupChatMessageReader(value: unknown): GroupChatMessageReader | null {
+  if (!isRecord(value)) return null;
+  const userId = readString(value, "user_id");
+  if (!userId) return null;
+  const displayName = readString(value, "display_name");
+  const readAtValue = value.read_at;
+  const readAt = readAtValue === null || readAtValue === undefined
+    ? null
+    : typeof readAtValue === "string" && Number.isFinite(Date.parse(readAtValue))
+      ? readAtValue.trim()
+      : null;
+  return {
+    user_id: userId,
+    display_name: displayName,
+    read_at: readAt,
+    read_at_is_approximate: value.read_at_is_approximate === true,
+  };
+}
+
 /** Normalizes the read-status response without exposing untrusted identifiers as names. */
 export function normalizeGroupChatMessageReadStatus(value: unknown): GroupChatMessageReadStatus | null {
-  if (!isRecord(value) || !Array.isArray(value.seen_by)) return null;
+  if (!isRecord(value)) return null;
   const messageId = readString(value, "message_id");
   const label = readString(value, "label");
   const seenByCount = typeof value.seen_by_count === "number" && Number.isFinite(value.seen_by_count) && value.seen_by_count >= 0 ? value.seen_by_count : null;
   const recipientCount = typeof value.recipient_count === "number" && Number.isFinite(value.recipient_count) && value.recipient_count >= 0 ? value.recipient_count : null;
   if (!messageId || !label || seenByCount === null || recipientCount === null) return null;
+  const seenByValue = value.seen_by;
+  if (seenByValue !== null && seenByValue !== undefined && !Array.isArray(seenByValue)) return null;
+  const seenBy = Array.from(new Set((seenByValue ?? []).filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean)));
+  const readersByUserId = new Map<string, GroupChatMessageReader>();
+  if (Array.isArray(value.readers)) {
+    for (const item of value.readers) {
+      const reader = normalizeGroupChatMessageReader(item);
+      if (!reader) continue;
+      const existing = readersByUserId.get(reader.user_id);
+      if (!existing) {
+        readersByUserId.set(reader.user_id, reader);
+      } else {
+        readersByUserId.set(reader.user_id, {
+          user_id: reader.user_id,
+          display_name: existing.display_name || reader.display_name,
+          read_at: existing.read_at || reader.read_at,
+          read_at_is_approximate: existing.read_at_is_approximate || reader.read_at_is_approximate,
+        });
+      }
+    }
+  }
   return {
     message_id: messageId,
     seen_by_count: seenByCount,
     recipient_count: recipientCount,
     label,
-    seen_by: Array.from(new Set(value.seen_by.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean))),
+    seen_by: seenBy,
+    readers: Array.from(readersByUserId.values()),
   };
 }
 
@@ -975,17 +1202,46 @@ export function shouldFetchGroupChatMessageReadStatusOnDemand(messageId: string 
   return allowed && Boolean(messageId?.trim());
 }
 
-/** Resolves seen-by IDs only through the authorized Group member directory. */
-export function getGroupChatReadStatusMemberNames(
+export interface GroupChatReadStatusMember {
+  user_id: string;
+  name: string;
+  read_at: string | null;
+  read_at_is_approximate: boolean;
+}
+
+/** Resolves reader identities only through Backend data or the authorized Group member directory. */
+export function getGroupChatReadStatusMembers(
   readStatus: GroupChatMessageReadStatus,
   members: readonly Pick<GroupChatMember, "user_id" | "name">[],
-): string[] {
+): GroupChatReadStatusMember[] {
   const namesByUserId = new Map(
     members
       .filter((member) => Boolean(member.user_id?.trim()) && Boolean(member.name?.trim()))
       .map((member) => [member.user_id!.trim(), member.name.trim()]),
   );
-  return readStatus.seen_by.map((userId) => namesByUserId.get(userId) ?? "Group member");
+  const readersByUserId = new Map(readStatus.readers.map((reader) => [reader.user_id, reader]));
+  const memberIds = [...readStatus.readers.map((reader) => reader.user_id), ...(readStatus.seen_by ?? [])];
+  const seenIds = new Set<string>();
+  return memberIds.reduce<GroupChatReadStatusMember[]>((result, userId) => {
+    if (seenIds.has(userId)) return result;
+    seenIds.add(userId);
+    const reader = readersByUserId.get(userId);
+    result.push({
+      user_id: userId,
+      name: reader?.display_name?.trim() || namesByUserId.get(userId) || "Group member",
+      read_at: reader?.read_at ?? null,
+      read_at_is_approximate: reader?.read_at_is_approximate === true,
+    });
+    return result;
+  }, []);
+}
+
+/** Resolves seen-by IDs only through the authorized Group member directory. */
+export function getGroupChatReadStatusMemberNames(
+  readStatus: GroupChatMessageReadStatus,
+  members: readonly Pick<GroupChatMember, "user_id" | "name">[],
+): string[] {
+  return getGroupChatReadStatusMembers(readStatus, members).map((member) => member.name);
 }
 
 /** Returns true when a visible non-system message may be moderated by an authorized active member. */
@@ -1233,12 +1489,14 @@ export function normalizeGroupChatPermissions(value: unknown): GroupChatPermissi
     can_set_legal_hold: readPermission("can_set_legal_hold"),
     can_report: readPermission("can_report"),
     can_mute_group: readPermission("can_mute_group"),
+    can_read_history: readPermission("can_read_history"),
+    can_change_history_visibility: readPermission("can_change_history_visibility"),
   };
 }
 
 /** Returns whether the backend authorizes closing an open Group Chat. */
-export function canCloseGroupChat(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_close"> }): boolean {
-  return input.status?.trim().toLowerCase() !== "closed" && input.permissions.can_close === true;
+export function canCloseGroupChat(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_close"> } & Partial<Pick<GroupChatSummary, "membership_status" | "consent_status" | "history_access">>): boolean {
+  return !isGroupChatReadOnly(input) && input.status?.trim().toLowerCase() !== "closed" && input.permissions.can_close === true;
 }
 
 /** Keeps owner explanation separate from the backend-authoritative leave permission. */
@@ -1249,18 +1507,23 @@ export function getGroupChatLeaveAction(input: { myRole: string | null; ownerUse
 }
 
 /** Returns whether the backend authorizes editing open Group Chat details. */
-export function canEditGroupChat(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_edit_group"> }): boolean {
-  return input.status?.trim().toLowerCase() !== "closed" && input.permissions.can_edit_group === true;
+export function canEditGroupChat(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_edit_group"> } & Partial<Pick<GroupChatSummary, "membership_status" | "consent_status" | "history_access">>): boolean {
+  return !isGroupChatReadOnly(input) && input.status?.trim().toLowerCase() !== "closed" && input.permissions.can_edit_group === true;
 }
 
 /** Returns whether the backend authorizes changing open Group Chat settings. */
-export function canUpdateGroupChatSettings(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_change_settings"> }): boolean {
-  return input.status?.trim().toLowerCase() !== "closed" && input.permissions.can_change_settings === true;
+export function canUpdateGroupChatSettings(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_change_settings"> } & Partial<Pick<GroupChatSummary, "membership_status" | "consent_status" | "history_access">>): boolean {
+  return !isGroupChatReadOnly(input) && input.status?.trim().toLowerCase() !== "closed" && input.permissions.can_change_settings === true;
+}
+
+/** Returns true only when the Backend-authorized active member may change program history visibility. */
+export function canChangeGroupChatHistoryVisibility(input: { kind: string | null; status: string | null; membership_status: GroupChatSummary["membership_status"]; permissions: Pick<GroupChatPermissions, "can_change_history_visibility"> } & Partial<Pick<GroupChatSummary, "consent_status" | "history_access">>): boolean {
+  return input.kind?.trim().toLowerCase() !== "care" && input.membership_status === "active" && !isGroupChatReadOnly(input) && input.status?.trim().toLowerCase() !== "closed" && input.permissions.can_change_history_visibility === true;
 }
 
 /** Returns whether the backend authorizes reopening a closed Group Chat. */
-export function canReopenGroupChat(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_reopen"> }): boolean {
-  return input.status?.trim().toLowerCase() === "closed" && input.permissions.can_reopen === true;
+export function canReopenGroupChat(input: { status: string | null; permissions: Pick<GroupChatPermissions, "can_reopen"> } & Partial<Pick<GroupChatSummary, "membership_status" | "consent_status" | "history_access">>): boolean {
+  return !isGroupChatReadOnly(input) && input.status?.trim().toLowerCase() === "closed" && input.permissions.can_reopen === true;
 }
 
 /** Returns a user-facing validation message for a Group Chat reopen reason. */
@@ -1284,9 +1547,32 @@ export function buildUpdateGroupDetailsPayload(name: string, description: string
   return { name: name.trim(), description: description.trim(), ...(normalizedAvatarUrl ? { avatar_url: normalizedAvatarUrl } : {}) };
 }
 
-/** Builds the minimal PATCH payload for Group Chat posting permissions. */
-export function buildUpdateGroupSettingsPayload(adminsOnlyPosting: boolean): UpdateGroupSettingsPayload {
-  return { admins_only_posting: adminsOnlyPosting };
+export type GroupChatDetailsChangedField = "name" | "description" | "avatar";
+
+/** Identifies only the editable Group fields changed by the current successful form submission. */
+export function getGroupChatDetailsChangedFields(input: { currentName: string; previousName: string; currentDescription: string; previousDescription: string | null; avatarSelected: boolean }): readonly GroupChatDetailsChangedField[] {
+  const changed: GroupChatDetailsChangedField[] = [];
+  if (input.currentName.trim() !== input.previousName.trim()) changed.push("name");
+  if (input.currentDescription.trim() !== (input.previousDescription ?? "").trim()) changed.push("description");
+  if (input.avatarSelected) changed.push("avatar");
+  return changed;
+}
+
+/** Formats the verified field changes for the Group Details success message. */
+export function formatGroupChatDetailsUpdateMessage(fields: readonly GroupChatDetailsChangedField[]): string {
+  if (fields.length === 0) return "Group details saved. No field values changed.";
+  const labels: Record<GroupChatDetailsChangedField, string> = { name: "Name", description: "description", avatar: "avatar" };
+  return `Group updated: ${fields.map((field) => labels[field]).join(", ")}.`;
+}
+
+/** Builds the minimal PATCH payload for posting and explicitly requested history settings. */
+export function buildUpdateGroupSettingsPayload(adminsOnlyPosting: boolean | null | undefined, historyVisibility?: GroupChatHistoryVisibility | null, historyVisibleFrom?: string | null, reason?: string | null): UpdateGroupSettingsPayload {
+  return {
+    ...(adminsOnlyPosting === undefined ? {} : { admins_only_posting: adminsOnlyPosting }),
+    ...(historyVisibility === undefined ? {} : { history_visibility: historyVisibility }),
+    ...(historyVisibleFrom === undefined ? {} : { history_visible_from: historyVisibleFrom }),
+    ...(reason === undefined ? {} : { reason }),
+  };
 }
 
 /** Builds the report body while requiring a trimmed reason and preserving nullable fields. */
@@ -1298,6 +1584,8 @@ export function buildGroupChatReportPayload(messageId: string | null, reason: st
 
 const GROUP_CHAT_COMPLIANCE_REPORT_STATUSES: readonly GroupChatComplianceReportStatus[] = ["open", "reviewing", "resolved", "dismissed"];
 const GROUP_CHAT_COMPLIANCE_REPORT_UPDATE_STATUSES: readonly GroupChatComplianceReportUpdateStatus[] = ["reviewing", "resolved", "dismissed"];
+const GROUP_CHAT_MY_REPORT_STATUSES: readonly GroupChatMyReportStatus[] = ["open", "reviewing", "resolved", "dismissed"];
+const GROUP_CHAT_MY_REPORT_TYPES: readonly GroupChatMyReportType[] = ["message", "group"];
 
 /** Validates a UUID before it is used as a Compliance report or Group filter. */
 export function isValidGroupChatUuid(value: string): boolean {
@@ -1374,6 +1662,9 @@ export const GROUP_CHAT_AUDIT_ACTION_OPTIONS: readonly { value: string; label: s
   { value: "report_filed", label: "Report filed" },
 ];
 
+/** Explains the audit limitation when the Backend omits field-level Group update details. */
+export const GROUP_CHAT_AUDIT_GROUP_UPDATED_FALLBACK = "Group details or settings were updated. The Backend did not return field-level old and new values.";
+
 export interface GroupChatAuditFilterState {
   groupId: string;
   action: string;
@@ -1421,6 +1712,12 @@ export function resolveGroupChatAuditMemberName(userId: string | null, members: 
   return name && name !== "Group member" && !name.startsWith("Invited ") ? name : null;
 }
 
+/** Prefers the audit snapshot while retaining the existing authorized-roster fallback. */
+export function resolveGroupChatAuditIdentityName(snapshotName: string | null, userId: string | null, members: readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[]): string | null {
+  const normalizedSnapshotName = snapshotName?.trim() ?? "";
+  return normalizedSnapshotName || resolveGroupChatAuditMemberName(userId, members);
+}
+
 /** Returns unique affected-member filter options only for named authorized roster records. */
 export function getGroupChatAuditMemberOptions(members: readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[]): readonly Pick<GroupChatMember, "user_id" | "name" | "membership_status">[] {
   const seen = new Set<string>();
@@ -1450,7 +1747,7 @@ function readAuditDetailScalar(details: { [key: string]: GroupChatAuditDetailsVa
 }
 
 /** Selects only known, scalar audit metadata for display; arbitrary nested details remain undisclosed. */
-export function getGroupChatAuditKnownDetails(entry: Pick<GroupChatAuditEntry, "action" | "details">): readonly GroupChatAuditKnownDetail[] {
+export function getGroupChatAuditKnownDetails(entry: Pick<GroupChatAuditEntry, "action" | "details"> & Pick<Partial<GroupChatAuditEntry>, "report_description">): readonly GroupChatAuditKnownDetail[] {
   const action = entry.action.trim();
   if (action === "ownership_transferred" || action === "owner_reassigned") {
     const details: GroupChatAuditKnownDetail[] = [];
@@ -1470,7 +1767,11 @@ export function getGroupChatAuditKnownDetails(entry: Pick<GroupChatAuditEntry, "
   }
   if (action === "report_filed") {
     const reason = readAuditDetailScalar(entry.details, ["reason"]);
-    return reason ? [{ label: "Report reason", value: reason }] : [];
+    const details: GroupChatAuditKnownDetail[] = [];
+    if (reason) details.push({ label: "Report reason", value: reason });
+    const reportDescription = entry.report_description?.trim();
+    if (reportDescription) details.push({ label: "Report description", value: reportDescription });
+    return details;
   }
   return [];
 }
@@ -1486,6 +1787,17 @@ export function buildGroupChatComplianceReportsQuery(params: GroupChatCompliance
   const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   if (params.status) query.set("status", params.status);
   if (groupId) query.set("group_id", groupId);
+  return query;
+}
+
+/** Builds the confirmed authenticated-member report-list query without local filtering. */
+export function buildMyGroupChatReportsQuery(params: GroupChatMyReportListParams = {}): URLSearchParams | null {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) return null;
+  if (params.status !== undefined && !GROUP_CHAT_MY_REPORT_STATUSES.includes(params.status)) return null;
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (params.status) query.set("status", params.status);
   return query;
 }
 
@@ -1591,15 +1903,19 @@ export function normalizeGroupChatAuditEntry(value: unknown, expectedConversatio
   const id = readString(value, "id");
   const conversationId = readString(value, "conversation_id");
   const actorId = readNullableAuditUuid(value, "actor_id");
+  const actorName = value.actor_name === undefined ? null : readNullableAuditText(value, "actor_name");
   const targetUserId = readNullableAuditUuid(value, "target_user_id");
+  const targetUserName = value.target_user_name === undefined ? null : readNullableAuditText(value, "target_user_name");
   const messageId = readNullableAuditUuid(value, "message_id");
   const actorRole = readNullableAuditText(value, "actor_role");
   const action = readString(value, "action");
   const reason = readNullableAuditText(value, "reason");
   const details = normalizeGroupChatAuditDetails(value.details);
+  const reportDescriptionValue = value.report_description === undefined ? null : readNullableAuditText(value, "report_description");
+  const reportDescription = reportDescriptionValue === "" ? null : reportDescriptionValue;
   const createdAt = readString(value, "created_at");
-  if (!isValidGroupChatUuid(id) || !isValidGroupChatUuid(conversationId) || conversationId.toLowerCase() !== expectedConversationId.trim().toLowerCase() || actorId === undefined || targetUserId === undefined || messageId === undefined || actorRole === undefined || !action || reason === undefined || details === undefined || !createdAt || Number.isNaN(Date.parse(createdAt))) return null;
-  return { id, conversation_id: conversationId, actor_id: actorId, actor_role: actorRole, action, target_user_id: targetUserId, message_id: messageId, reason, details, created_at: createdAt };
+  if (!isValidGroupChatUuid(id) || !isValidGroupChatUuid(conversationId) || conversationId.toLowerCase() !== expectedConversationId.trim().toLowerCase() || actorId === undefined || actorName === undefined || targetUserId === undefined || targetUserName === undefined || messageId === undefined || actorRole === undefined || !action || reason === undefined || details === undefined || reportDescription === undefined || !createdAt || Number.isNaN(Date.parse(createdAt))) return null;
+  return { id, conversation_id: conversationId, actor_id: actorId, actor_name: actorName, actor_role: actorRole, action, target_user_id: targetUserId, target_user_name: targetUserName, message_id: messageId, reason, details, report_description: reportDescription, created_at: createdAt };
 }
 
 /** Strictly normalizes the `{ items, total }` Group Chat audit response. */
@@ -1682,6 +1998,40 @@ export function normalizeGroupChatComplianceReportList(value: unknown): GroupCha
   }
   if (value.total < items.length) return null;
   return { items, total: value.total };
+}
+
+function normalizeMyGroupChatReportStatusStep(value: unknown): GroupChatMyReportStatusStep | null {
+  if (!isRecord(value)) return null;
+  const status = readString(value, "status") as GroupChatMyReportStatus;
+  const at = readString(value, "at");
+  return GROUP_CHAT_MY_REPORT_STATUSES.includes(status) && at !== null && !Number.isNaN(Date.parse(at)) ? { status, at } : null;
+}
+
+/** Normalizes the reporter-visible fields while excluding compliance-only data. */
+export function normalizeMyGroupChatReport(value: unknown): GroupChatMyReport | null {
+  if (!isRecord(value)) return null;
+  const id = readString(value, "id");
+  const groupId = readString(value, "group_id");
+  const groupName = value.group_name === null || value.group_name === undefined ? null : readString(value, "group_name");
+  const reportType = readString(value, "report_type") as GroupChatMyReportType;
+  const messageId = value.message_id === null || value.message_id === undefined ? null : readString(value, "message_id");
+  const reason = readString(value, "reason");
+  const details = value.details === null || value.details === undefined ? null : readString(value, "details");
+  const status = readString(value, "status") as GroupChatMyReportStatus;
+  const submittedAt = readString(value, "submitted_at");
+  const updatedAt = readString(value, "updated_at");
+  const resolutionSummary = value.resolution_summary === null || value.resolution_summary === undefined ? null : readString(value, "resolution_summary");
+  const history = value.history === undefined ? undefined : Array.isArray(value.history) ? value.history.map(normalizeMyGroupChatReportStatusStep) : null;
+  if (!isValidGroupChatUuid(id) || !isValidGroupChatUuid(groupId) || !GROUP_CHAT_MY_REPORT_TYPES.includes(reportType) || (messageId !== null && !isValidGroupChatUuid(messageId)) || !reason || !GROUP_CHAT_MY_REPORT_STATUSES.includes(status) || !submittedAt || Number.isNaN(Date.parse(submittedAt)) || !updatedAt || Number.isNaN(Date.parse(updatedAt)) || (value.details !== null && value.details !== undefined && details === null) || (value.resolution_summary !== null && value.resolution_summary !== undefined && resolutionSummary === null) || history === null || history?.some((item) => item === null)) return null;
+  return { id, group_id: groupId, group_name: groupName, report_type: reportType, message_id: messageId, reason, details, status, submitted_at: submittedAt, updated_at: updatedAt, resolution_summary: resolutionSummary, ...(history === undefined ? {} : { history: history as GroupChatMyReportStatusStep[] }) };
+}
+
+/** Normalizes the confirmed page-based member report response. */
+export function normalizeMyGroupChatReportList(value: unknown): GroupChatMyReportListResponse | null {
+  if (!isRecord(value) || !Array.isArray(value.items) || typeof value.total !== "number" || !Number.isInteger(value.total) || value.total < 0 || typeof value.page !== "number" || !Number.isInteger(value.page) || value.page < 1 || typeof value.page_size !== "number" || !Number.isInteger(value.page_size) || value.page_size < 1 || value.page_size > 100 || value.total < value.items.length) return null;
+  const items = value.items.map(normalizeMyGroupChatReport);
+  if (items.some((item) => item === null)) return null;
+  return { items: items as GroupChatMyReport[], total: value.total, page: value.page, page_size: value.page_size };
 }
 
 /** Normalizes the strict Group Chat report response without exposing unsupported fields. */
@@ -1780,6 +2130,26 @@ export function normalizeGroupChatConsentNotice(value: unknown): GroupChatConsen
   };
 }
 
+/** Labels and explanations for the Backend-authored consent notice fields. */
+export const GROUP_CHAT_CONSENT_NOTICE_COPY = {
+  visibility: {
+    label: "Who can see this Group",
+    description: "The Backend reports this as the number of active members who can see this Group. People who are invited but have not accepted see nothing.",
+  },
+  whatMembersCanSee: {
+    label: "What Group content members can see",
+    description: "This is the Backend-provided description of content visible to active members. Access to private Group message history remains controlled by the Backend's membership and permission rules.",
+  },
+  emergency: {
+    label: "Emergency information supplied by the Backend",
+    description: "The text and contact number below come from the Backend; no alternate contact information is added here.",
+  },
+  guardian: {
+    label: "Guardian consent required to join",
+    description: "The Backend indicates whether guardian consent is required before a person joins this Group.",
+  },
+} as const;
+
 /** Normalizes the authenticated user's personal consent-history response. */
 export function normalizeGroupChatConsentList(value: unknown): GroupChatConsentListResponse {
   const source = isRecord(value) && Array.isArray(value.items) ? value.items : [];
@@ -1810,7 +2180,26 @@ export function normalizeGroupChatDataRequestList(value: unknown): GroupChatData
 }
 
 /** Builds the confirmed personal data-request payload without adding unsupported fields. */
+export const GROUP_CHAT_DATA_REQUEST_NOTE_MAX_LENGTH = 500;
+
+/** Recognizes only the confirmed backend validation location for an overlong data-request note. */
+export function isGroupChatDataRequestNoteTooLongError(value: unknown): boolean {
+  if (!isRecord(value) || !Array.isArray(value.detail)) return false;
+  return value.detail.some((item) => isRecord(item) && item.type === "string_too_long" && Array.isArray(item.loc) && item.loc.includes("body") && item.loc.includes("note"));
+}
+
+export function formatGroupChatDataRequestNoteCounter(note: string): string {
+  return `${note.length} / ${GROUP_CHAT_DATA_REQUEST_NOTE_MAX_LENGTH}`;
+}
+
+/** Removes the temporary note-limit enhancements without assigning the invalid -1 maxLength sentinel. */
+export function cleanupGroupChatDataRequestNoteTextarea(textarea: { removeAttribute: (name: string) => void }): void {
+  textarea.removeAttribute("aria-describedby");
+  textarea.removeAttribute("maxLength");
+}
+
 export function buildCreateGroupChatDataRequestPayload(conversationId: string | null, note: string | null): CreateGroupChatDataRequestPayload {
+  if ((note?.length ?? 0) > GROUP_CHAT_DATA_REQUEST_NOTE_MAX_LENGTH) throw new Error("Note must be 500 characters or fewer.");
   return { conversation_id: conversationId?.trim() || null, note: note?.trim() || null };
 }
 
@@ -1822,8 +2211,8 @@ export function mergeGroupChatDataRequestsForDisplay(requests: readonly GroupCha
 }
 
 /** Keeps the data-request form from submitting again while its request is pending. */
-export function canSubmitGroupChatDataRequest(isPending: boolean): boolean {
-  return !isPending;
+export function canSubmitGroupChatDataRequest(isPending: boolean, note = ""): boolean {
+  return !isPending && note.length <= GROUP_CHAT_DATA_REQUEST_NOTE_MAX_LENGTH;
 }
 
 /** Computes the contract's seven-day expiry when older records do not include expires_at. */

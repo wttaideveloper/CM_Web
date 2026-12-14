@@ -65,6 +65,16 @@ test("formats management timestamps in explicit viewer timezones", () => {
   assert.equal(formatGroupChatManagementTimestamp(value, { timeZone: "Europe/London" }), new Intl.DateTimeFormat(undefined, { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)));
 });
 
+test("formats Audit Trail instants consistently for UTC, explicit offsets, and Backend-naive UTC values", () => {
+  const expectedFor = (value: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  const utcValue = "2026-11-25T06:24:00Z";
+  assert.equal(formatGroupChatManagementTimestamp(utcValue, { timeZone: "UTC" }), expectedFor(utcValue, "UTC"));
+  assert.equal(formatGroupChatManagementTimestamp(utcValue, { timeZone: "Asia/Kolkata" }), expectedFor(utcValue, "Asia/Kolkata"));
+  assert.equal(formatGroupChatManagementTimestamp(utcValue, { timeZone: "America/New_York" }), expectedFor(utcValue, "America/New_York"));
+  assert.equal(formatGroupChatManagementTimestamp("2026-11-25T11:54:00+05:30", { timeZone: "UTC" }), expectedFor("2026-11-25T11:54:00+05:30", "UTC"));
+  assert.equal(formatGroupChatManagementTimestamp("2026-11-25T06:24:00", { timeZone: "Asia/Kolkata" }), expectedFor(utcValue, "Asia/Kolkata"));
+});
+
 test("handles management midnight rollover and daylight-saving transitions", () => {
   assert.match(formatGroupChatManagementTimestamp("2026-11-12T23:30:00Z", { timeZone: "Asia/Kolkata" }), /13 Nov 2026/);
   assert.match(formatGroupChatManagementTimestamp("2026-03-08T07:30:00Z", { timeZone: "America/New_York" }), /3:30/);

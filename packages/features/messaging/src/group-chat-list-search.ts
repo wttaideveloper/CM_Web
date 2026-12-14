@@ -1,4 +1,4 @@
-import type { GroupChatSummary } from "./group-chat/group-chat.types";
+import type { GroupChatContextType, GroupChatMembershipStatus, GroupChatSummary } from "./group-chat/group-chat.types";
 
 /** Empty/loading presentation states for the authenticated Group list. */
 export type GroupChatListEmptyState = "loading" | "none" | "no-groups" | "no-matches";
@@ -42,11 +42,16 @@ export function resolveGroupChatListEmptyState(input: {
 }
 
 /** Builds an account-, tenant-, search-, and page-scoped Group list cache key. */
-export function groupChatGroupListQueryKey(userScope: string, tenantScope: string, search: string, page: number) {
-  return ["group-chat", "groups", userScope, tenantScope, search.trim(), page] as const;
+export function groupChatGroupListQueryKey(userScope: string, tenantScope: string, search: string, page: number, membership: GroupChatMembershipStatus | "all" = "all", contextType = "" as GroupChatContextType | "", contextId = "") {
+  return ["group-chat", "groups", userScope, tenantScope, search.trim(), page, membership, ...(contextType || contextId ? [contextType, contextId] : [])] as const;
 }
 
 /** Allows stale placeholders only across searches/pages for the same authenticated account and tenant. */
-export function canReuseGroupChatListPlaceholder(previousQueryKey: readonly unknown[] | undefined, userScope: string, tenantScope: string): boolean {
-  return previousQueryKey?.[0] === "group-chat" && previousQueryKey[1] === "groups" && previousQueryKey[2] === userScope && previousQueryKey[3] === tenantScope;
+export function canReuseGroupChatListPlaceholder(previousQueryKey: readonly unknown[] | undefined, userScope: string, tenantScope: string, contextType: GroupChatContextType | "" = "", contextId = ""): boolean {
+  return previousQueryKey?.[0] === "group-chat" && previousQueryKey[1] === "groups" && previousQueryKey[2] === userScope && previousQueryKey[3] === tenantScope && (previousQueryKey[7] ?? "") === contextType && (previousQueryKey[8] ?? "") === contextId;
+}
+
+/** Builds the account- and tenant-scoped key for the unpaginated context filter options. */
+export function groupChatContextOptionsQueryKey(userScope: string, tenantScope: string, membership: GroupChatMembershipStatus | "all" = "all", archived = false) {
+  return ["group-chat", "context-options", userScope, tenantScope, membership, archived] as const;
 }

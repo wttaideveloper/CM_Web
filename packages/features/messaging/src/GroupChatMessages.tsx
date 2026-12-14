@@ -5,20 +5,23 @@ import { useSearchParams } from "next/navigation";
 import { useAuth } from "@ihp/auth";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createGroupChatReport, downloadGroupChatAttachment, editGroupChatMessage, getGroupChatMessageReadStatus, getGroupChatReactions, hideGroupChatMessage, listGroupChatMessages, listGroupChatPinnedMessages, markGroupChatRead, pinGroupChatMessage, replaceGroupChatMessageReaction, retractGroupChatMessage, sendGroupChatAttachmentMessage, sendGroupChatTextMessage, unpinGroupChatMessage, uploadGroupChatAttachment } from "./group-chat/group-chat.service";
+import { createGroupChatReport, downloadGroupChatAttachment, editGroupChatMessage, getGroupChatMessageReadStatus, getGroupChatMessageReactionDetails, getGroupChatReactions, hideGroupChatMessage, listGroupChatMessages, listGroupChatPinnedMessages, markGroupChatRead, pinGroupChatMessage, replaceGroupChatMessageReaction, retractGroupChatMessage, sendGroupChatAttachmentMessage, sendGroupChatTextMessage, unpinGroupChatMessage, uploadGroupChatAttachment } from "./group-chat/group-chat.service";
 import { groupChatReadStatusQueryKey, mergeGroupChatReadStatusCache, reconcileGroupChatReadState, resolveGroupChatReadThroughBoundary, shouldForceGroupChatReadStatusRefresh, shouldQueueGroupChatReadStatuses, shouldReconcileGroupChatReadAfterReconnect, type GroupChatReadReconciliationState } from "./group-chat/group-chat-read-state";
-import { buildEditGroupChatMessagePayload, buildGroupChatReportPayload, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReportGroupChatMessage, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, formatGroupChatAttachmentSummary, getGroupChatMessageDisplayText, getGroupChatPostingRestrictionState, getGroupChatReadStatusMemberNames, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, GROUP_CHAT_REPORT_REASONS, mergeGroupChatMessagePages, normalizeGroupChatReactionCounts, resolveGroupChatAttachmentMetadata, shouldFetchGroupChatMessageReadStatus, shouldFetchGroupChatMessageReadStatusOnDemand } from "./group-chat-models";
+import { buildEditGroupChatMessagePayload, buildGroupChatReportPayload, canDisplayGroupChatHistory, canEditGroupChatMessage, canHideGroupChatMessage, canPinGroupChatMessage, canReactToGroupChatMessage, canReplyToGroupChatMessage, canReportGroupChatMessage, canRetractGroupChatMessage, canSendGroupChatMessage, canShowGroupChatReadStatusIndicator, formatGroupChatAttachmentSummary, getGroupChatMessageDisplayText, getGroupChatPostingRestrictionState, getGroupChatReadStatusMembers, getGroupChatReadStatusTickState, getGroupChatReadSummaryTickState, getGroupChatReplyPreview, getGroupChatReplyReferencePreview, groupChatReactionDetailsQueryKey, groupGroupChatReactionDetailsByEmoji, GROUP_CHAT_REPORT_REASONS, mergeGroupChatMessagePages, normalizeGroupChatReactionCounts, resolveGroupChatAttachmentMetadata, shouldFetchGroupChatMemberOnlyResources, shouldFetchGroupChatMessageReadStatus, shouldFetchGroupChatMessageReadStatusOnDemand } from "./group-chat-models";
 import { getGroupChatScrollTopAfterPrepend, isGroupChatNearBottom, shouldFollowGroupChatLatest, shouldScrollGroupChatToLatestOnEntry, GROUP_CHAT_SCROLL_TOP_THRESHOLD, type GroupChatScrollMetrics } from "./group-chat-scroll";
 import { createBrowserGroupChatSpeechRecognition, createGroupChatSpeechController, toggleGroupChatSpeech, type GroupChatSpeechController, type GroupChatSpeechError } from "./group-chat-speech";
 import { GroupChatAudioPlayer, GroupChatVoiceComposer } from "./GroupChatVoiceMessage";
+import GroupChatMessageHeader from "./GroupChatMessageHeader";
 import { GroupChatAnchoredPopup } from "./GroupChatAnchoredPopup";
 import { GroupChatReadStatusContent } from "./GroupChatReadStatusContent";
-import { dismissGroupChatPopup, toggleGroupChatPopup } from "./group-chat-popup-position";
+import { dismissGroupChatPopup, isGroupChatReactionDetailsOpen, toggleGroupChatPopup } from "./group-chat-popup-position";
 import { getGroupChatCenteredScrollTop, getGroupChatPinnedListMaxHeight, getGroupChatPinnedNavigationStage, GROUP_CHAT_PINNED_HIGHLIGHT_MS } from "./group-chat-pinned-navigation";
 import { canSubmitGroupChatText, handleGroupChatComposerKeyDown } from "./group-chat-composer";
 import { getGroupChatMessageSendRefreshKeys } from "./group-chat-list-search";
+import { groupChatMyReportsQueryKeyPrefix } from "./group-chat-my-reports";
 import { formatGroupChatMessageTimestamp, getGroupChatMessageDateSeparatorKeys } from "./group-chat-timestamps";
-import type { GroupChatAttachment, GroupChatAttachmentType, GroupChatMember, GroupChatMessage, GroupChatMessageReadStatus, GroupChatReadSummary, GroupChatReactionSettings } from "./group-chat/group-chat.types";
+import type { GroupChatAttachment, GroupChatAttachmentType, GroupChatMember, GroupChatMessage, GroupChatMessageReadStatus, GroupChatReactionDetail, GroupChatReactionDetailsResponse, GroupChatReadSummary, GroupChatReactionSettings } from "./group-chat/group-chat.types";
+import type { GroupChatReadStatusMember } from "./group-chat-models";
 
 type Props = {
   groupId: string;
@@ -32,6 +35,7 @@ type Props = {
   canHideMessages: boolean | null;
   canPinMessages: boolean | null;
   canReport: boolean | null;
+  readOnly?: boolean;
   currentMemberKind: string | null;
   currentMemberStatus: string | null;
   lifecycleRefreshPending?: boolean;
@@ -39,14 +43,29 @@ type Props = {
   reconnectRefreshKey: number;
   readThroughMessageId: string | null;
   conversationEntryKey?: number;
+  onOpenSubmittedReports?: (reportId?: string) => void;
 };
 
-type GroupChatContextualOverlay = { kind: "menu" | "reaction" | "read-status"; messageId: string };
+type GroupChatContextualOverlay = { kind: "menu" | "reaction" | "reaction-details" | "read-status"; messageId: string };
 
 const messageKey = (groupId: string) => ["group-chat", "messages", groupId];
 const pinnedKey = (groupId: string) => ["group-chat", "pinned", groupId];
 const readStatusKey = (groupId: string, userScope: string, tenantScope: string, messageId: string) => `${userScope}:${tenantScope}:${groupId}:${messageId}`;
 const READ_STATUS_AUTO_CONCURRENCY = 2;
+
+function mergeGroupChatReactionDetailsPages(pages: readonly GroupChatReactionDetailsResponse[]): GroupChatReactionDetail[] {
+  const seen = new Set<string>();
+  const items: GroupChatReactionDetail[] = [];
+  for (const page of pages) {
+    for (const item of page.items) {
+      const key = `${item.user_id}:${item.emoji}:${item.reacted_at}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(item);
+    }
+  }
+  return items;
+}
 
 type EditVariables = { groupId: string; messageId: string; content: string };
 type MessageActionVariables = { groupId: string; messageId: string };
@@ -132,22 +151,26 @@ function GroupChatAttachmentMessage({ message }: { message: GroupChatMessage }) 
   const voiceLabel = t("voice.previewTitle");
   const audioAriaLabel = hasFileName ? `${voiceLabel}: ${metadata.file_name}` : voiceLabel;
 
-  return <div className={isAudio ? "mt-1 w-full max-w-[360px] min-w-0 overflow-hidden rounded-xl border border-[#d7e5df] bg-[#f8fbf9] p-2.5 text-[#16332b]" : "mt-1 max-w-[320px] rounded-xl border border-[#d7e5df] bg-[#f8fbf9] p-2 text-[#16332b]"}>
+  return <div className={isAudio ? "mt-1 w-full max-w-[min(100%,42rem)] min-w-0 overflow-hidden rounded-xl border border-[#d7e5df] bg-[#f8fbf9] p-2 text-[#16332b]" : "mt-1 max-w-[320px] rounded-xl border border-[#d7e5df] bg-[#f8fbf9] p-2 text-[#16332b]"}>
     {isImage && previewUrl ? <img src={previewUrl} alt={getMessageAttachmentFileName(message)} className="max-h-56 w-full rounded-lg object-contain" onError={() => { setPreviewUrl(null); setPreviewError("Image preview unavailable"); }} /> : null}
-    {isAudio ? <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-2">
+    {isAudio ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="min-w-0 flex-1 basis-44">
         <span className="shrink-0 rounded-full bg-[#e8f6ee] px-2 py-1 text-[10px] font-semibold text-[#1f6a58]">{voiceLabel}</span>
         <span className="min-w-0 truncate text-xs font-semibold" title={hasFileName ? metadata.file_name : undefined} aria-label={hasFileName ? metadata.file_name : undefined}>{metadata.file_name}</span>
+        <p className="mt-1 truncate text-[11px] text-[#52736a]" title={attachmentId ? formatGroupChatAttachmentSummary(metadata) : "File unavailable"}>{attachmentId ? formatGroupChatAttachmentSummary(metadata) : "File unavailable"}</p>
       </div>
-      <p className="mt-1 truncate text-[11px] text-[#52736a]">{attachmentId ? formatGroupChatAttachmentSummary(metadata) : "File unavailable"}</p>
-      {attachmentId ? <GroupChatAudioPlayer key={attachmentId} attachmentId={attachmentId} label={audioAriaLabel} /> : null}
+      {attachmentId ? <div className="min-w-0 flex-[1.6_1_18rem]"><GroupChatAudioPlayer key={attachmentId} attachmentId={attachmentId} label={audioAriaLabel} /></div> : null}
+      <div className="flex shrink-0 gap-1.5">
+        <button type="button" disabled={!attachmentId} onClick={() => void openAttachment(false)} className="whitespace-nowrap rounded-full bg-white px-2 py-1 text-[10px] font-semibold text-[#1f6a58] shadow-sm disabled:opacity-50">Open</button>
+        <button type="button" disabled={!attachmentId} onClick={() => void openAttachment(true)} className="whitespace-nowrap rounded-full bg-white px-2 py-1 text-[10px] font-semibold text-[#1f6a58] shadow-sm disabled:opacity-50">Download</button>
+      </div>
     </div> : null}
     {isImage && !previewUrl && !previewError ? <p className="px-1 py-3 text-xs text-[#52736a]">Loading image preview...</p> : null}
     {previewError ? <p className="px-1 py-1 text-xs text-[#8f3b2f]">{previewError}</p> : null}
-    {isAudio ? <div className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-1.5 border-t border-[#d7e5df] pt-2"><button type="button" disabled={!attachmentId} onClick={() => void openAttachment(false)} className="whitespace-nowrap rounded-full bg-white px-2 py-1 text-[10px] font-semibold text-[#1f6a58] shadow-sm disabled:opacity-50">Open</button><button type="button" disabled={!attachmentId} onClick={() => void openAttachment(true)} className="whitespace-nowrap rounded-full bg-white px-2 py-1 text-[10px] font-semibold text-[#1f6a58] shadow-sm disabled:opacity-50">Download</button></div> : <div className="mt-1 flex items-center justify-between gap-2">
+    {!isAudio ? <div className="mt-1 flex items-center justify-between gap-2">
       <div className="min-w-0"><p className="truncate text-xs font-semibold">{metadata.file_name}</p><p className="text-[11px] text-[#52736a]">{attachmentId ? formatGroupChatAttachmentSummary(metadata) : "File unavailable"}</p></div>
       <div className="flex shrink-0 gap-1.5"><button type="button" disabled={!attachmentId} onClick={() => void openAttachment(false)} className="rounded-full bg-white px-2 py-1 text-[10px] font-semibold text-[#1f6a58] shadow-sm disabled:opacity-50">Open</button><button type="button" disabled={!attachmentId} onClick={() => void openAttachment(true)} className="rounded-full bg-white px-2 py-1 text-[10px] font-semibold text-[#1f6a58] shadow-sm disabled:opacity-50">Download</button></div>
-    </div>}
+    </div> : null}
     {message.content?.trim() ? <p className="mt-2 whitespace-pre-wrap break-words text-[13px]">{message.content}</p> : null}
   </div>;
 }
@@ -158,6 +181,10 @@ function getPinnedMessagePreview(message: GroupChatMessage): string {
   if (message.status.trim().toLowerCase() !== "visible") return "Original message unavailable.";
   if (message.attachment_id) {
     const type = getMessageAttachmentType(message);
+    if (type === "audio") {
+      const fileName = resolveGroupChatAttachmentMetadata(message).file_name;
+      return fileName === "Attachment" ? "Audio attachment" : fileName;
+    }
     return `${type.charAt(0).toUpperCase()}${type.slice(1)} attachment`;
   }
   return getGroupChatMessageDisplayText(message);
@@ -167,13 +194,17 @@ type ReactionControlsProps = {
   message: GroupChatMessage;
   settings: GroupChatReactionSettings | null;
   pickerOpen: boolean;
+  detailsOpen: boolean;
+  canViewDetails: boolean;
   mutationPending: boolean;
   onTogglePicker: () => void;
   onToggleReaction: (emoji: string) => void;
+  onOpenReactionDetails: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
+  detailsTriggerRef: RefObject<HTMLButtonElement | null>;
 };
 
-function GroupChatReactionControls({ message, settings, pickerOpen, mutationPending, onTogglePicker, onToggleReaction, triggerRef }: ReactionControlsProps) {
+function GroupChatReactionControls({ message, settings, pickerOpen, detailsOpen, canViewDetails, mutationPending, onTogglePicker, onToggleReaction, onOpenReactionDetails, triggerRef, detailsTriggerRef }: ReactionControlsProps) {
   const counts = normalizeGroupChatReactionCounts(message.reactions);
   const entries = Object.entries(counts);
   const canControl = settings?.enabled === true && settings.emojis.length > 0 && canReactToGroupChatMessage(message);
@@ -186,6 +217,7 @@ function GroupChatReactionControls({ message, settings, pickerOpen, mutationPend
       const canToggleExisting = canControl && (settings?.emojis.includes(emoji) || isSelected);
       return canToggleExisting ? <button key={emoji} type="button" disabled={mutationPending} aria-pressed={isSelected} onClick={() => onToggleReaction(emoji)} className={`rounded-full border px-1.5 py-0.5 text-[11px] transition ${isSelected ? "border-[#1f6a58] bg-[#d8f3e4] text-[#16332b]" : "border-[#d7e5df] bg-white/80 text-[#52736a]"} disabled:opacity-50`}>{emoji} {count}</button> : <span key={emoji} className="rounded-full border border-[#d7e5df] bg-white/70 px-1.5 py-0.5 text-[11px] text-[#52736a]">{emoji} {count}</span>;
     })}
+    {canViewDetails && entries.length > 0 ? <button ref={detailsTriggerRef} type="button" aria-label="View reaction members" title="View reaction members" aria-haspopup="dialog" aria-expanded={detailsOpen} onClick={onOpenReactionDetails} className="rounded-full border border-[#d7e5df] bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold text-[#52736a] hover:border-[#1f6a58] hover:text-[#1f6a58] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58]">ⓘ</button> : null}
     {canControl ? <button ref={triggerRef} type="button" aria-label="Add reaction" aria-haspopup="menu" aria-expanded={pickerOpen} disabled={mutationPending} onClick={onTogglePicker} className="rounded-full border border-[#d7e5df] bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold text-[#52736a] hover:border-[#1f6a58] hover:text-[#1f6a58] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58] disabled:opacity-50">+</button> : null}
   </div>;
 }
@@ -216,10 +248,21 @@ type MessageBubbleProps = {
   onConfirmAction: () => void;
   onCancelAction: () => void;
   reactionSettings: GroupChatReactionSettings | null;
+  readOnly: boolean;
   reactionPickerOpen: boolean;
+  reactionDetailsOpen: boolean;
+  reactionDetailsLoading: boolean;
+  reactionDetailsError: boolean;
+  reactionDetailsItems: readonly GroupChatReactionDetail[];
+  reactionDetailsHasNextPage: boolean;
+  reactionDetailsLoadingMore: boolean;
   reactionMutationPending: boolean;
   onToggleReactionPicker: () => void;
   onToggleReaction: (emoji: string) => void;
+  onOpenReactionDetails: () => void;
+  onCloseReactionDetails: () => void;
+  onRetryReactionDetails: () => void;
+  onLoadMoreReactionDetails: () => void;
   readStatusEligible: boolean;
   readStatusOpen: boolean;
   readStatus: GroupChatMessageReadStatus | null;
@@ -227,6 +270,7 @@ type MessageBubbleProps = {
   readStatusLoading: boolean;
   readStatusError: boolean;
   readStatusNames: readonly string[];
+  readStatusMembers: readonly GroupChatReadStatusMember[];
   onToggleReadStatus: () => void;
   onRetryReadStatus: () => void;
   onCloseReadStatus: () => void;
@@ -234,9 +278,10 @@ type MessageBubbleProps = {
   popupBoundaryRef: RefObject<HTMLElement | null>;
 };
 
-function MessageBubble({ message, isOwnMessage, isFirstUnread, actions, menuOpen, pendingAction, editMode, editDraft, editError, hideReason, mutationPending, replyTarget, highlighted, onToggleMenu, onCloseMenu, onCloseReactionPicker, onSelectAction, onReplyReference, onEditDraftChange, onSaveEdit, onCancelEdit, onHideReasonChange, onConfirmAction, onCancelAction, reactionSettings, reactionPickerOpen, reactionMutationPending, onToggleReactionPicker, onToggleReaction, readStatusEligible, readStatusOpen, readStatus, readSummary, readStatusLoading, readStatusError, readStatusNames, onToggleReadStatus, onRetryReadStatus, onCloseReadStatus, messageRef, popupBoundaryRef }: MessageBubbleProps) {
+function MessageBubble({ message, isOwnMessage, isFirstUnread, actions, menuOpen, pendingAction, editMode, editDraft, editError, hideReason, mutationPending, replyTarget, highlighted, onToggleMenu, onCloseMenu, onCloseReactionPicker, onSelectAction, onReplyReference, onEditDraftChange, onSaveEdit, onCancelEdit, onHideReasonChange, onConfirmAction, onCancelAction, reactionSettings, readOnly, reactionPickerOpen, reactionDetailsOpen, reactionDetailsLoading, reactionDetailsError, reactionDetailsItems, reactionDetailsHasNextPage, reactionDetailsLoadingMore, reactionMutationPending, onToggleReactionPicker, onToggleReaction, onOpenReactionDetails, onCloseReactionDetails, onRetryReactionDetails, onLoadMoreReactionDetails, readStatusEligible, readStatusOpen, readStatus, readSummary, readStatusLoading, readStatusError, readStatusNames, readStatusMembers, onToggleReadStatus, onRetryReadStatus, onCloseReadStatus, messageRef, popupBoundaryRef }: MessageBubbleProps) {
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const reactionTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const reactionDetailsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const readStatusTriggerRef = useRef<HTMLButtonElement | null>(null);
   const isSystemMessage = message.message_type.trim().toLowerCase() === "system";
   const status = message.status.trim().toLowerCase();
@@ -268,23 +313,15 @@ function MessageBubble({ message, isOwnMessage, isFirstUnread, actions, menuOpen
         {actions.length > 0 ? <div className="absolute right-1 top-1 z-10">
           <button ref={menuTriggerRef} type="button" aria-label={`Message actions for ${message.sender_name}`} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={`group-message-menu-${message.id}`} title="Message actions" disabled={mutationPending} onClick={onToggleMenu} className="flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-[#52736a] opacity-75 shadow-sm transition-opacity hover:bg-white hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58] group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"><svg aria-hidden="true" viewBox="0 0 18 6" className="h-2.5 w-4" fill="currentColor"><circle cx="3" cy="3" r="1.5" /><circle cx="9" cy="3" r="1.5" /><circle cx="15" cy="3" r="1.5" /></svg></button>
         </div> : null}
-        <div className={`mb-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-4 ${isOwnMessage ? "text-[#d8f3e4]" : "text-[#7f9d94]"}`}>
-          <span className="min-w-0 truncate font-semibold">{message.sender_name}</span>
-          {message.is_edited ? <span className="shrink-0 italic">Edited</span> : null}
-          {message.pinned && !unavailable ? <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${isOwnMessage ? "bg-[#d8f3e4] text-[#16332b]" : "bg-[#e8f6ee] text-[#1f6a58]"}`}>Pinned</span> : null}
-          <span className="ml-auto flex shrink-0 items-center gap-1">
-            <time dateTime={message.created_at} title={timestamp.fullTime} aria-label={`Sent ${timestamp.fullTime}`}>{timestamp.compactTime}</time>
-            {readStatusEligible && (readStatus || readSummary) ? <button ref={readStatusTriggerRef} type="button" aria-label="View message info" title={`View message info. Sent ${timestamp.fullTime}`} aria-expanded={readStatusOpen} onClick={onToggleReadStatus} className={`rounded px-0.5 text-[14px] font-bold leading-none transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d8f3e4] ${readStatusTickClass}`}>{readStatusTick}</button> : null}
-          </span>
-        </div>
+        <GroupChatMessageHeader senderName={message.sender_name} isOwnMessage={isOwnMessage} isEdited={message.is_edited} isPinned={message.pinned} unavailable={unavailable} createdAt={message.created_at} compactTime={timestamp.compactTime} fullTime={timestamp.fullTime} readStatusEligible={readStatusEligible} hasReadStatus={Boolean(readStatus || readSummary)} readStatusOpen={readStatusOpen} readStatusTick={readStatusTick} readStatusTickClass={readStatusTickClass} readStatusTriggerRef={readStatusTriggerRef} onToggleReadStatus={onToggleReadStatus} />
         {!unavailable && message.reply_to ? <div className={`mb-1.5 border-l-2 pl-2 text-xs ${isOwnMessage ? "border-[#d8f3e4] text-[#e5f8eb]" : "border-[#8ccaa2] text-[#52736a]"}`}>
           {replyTarget ? <button type="button" onClick={() => onReplyReference(message.reply_to!.id)} className="block max-w-full text-left hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d8f3e4]"><span className={`block truncate font-semibold ${isOwnMessage ? "text-white" : "text-[#1f6a58]"}`}>{message.reply_to.sender_name}</span><span className="block truncate">{getGroupChatReplyReferencePreview(message.reply_to, replyTarget)}</span></button> : <div><span className={`block truncate font-semibold ${isOwnMessage ? "text-white" : "text-[#1f6a58]"}`}>{message.reply_to.sender_name}</span><span className="block truncate">{getGroupChatReplyReferencePreview(message.reply_to)}</span></div>}
         </div> : null}
-        {editMode ? <div><label className="sr-only" htmlFor={`edit-group-message-${message.id}`}>Edit message</label><textarea id={`edit-group-message-${message.id}`} value={editDraft} onChange={(event) => onEditDraftChange(event.target.value)} disabled={mutationPending} className="min-h-20 w-full resize-y rounded-lg border border-[#b7dfc7] bg-white p-2 text-sm text-[#16332b] outline-none focus:border-[#1f6a58]" />{editError ? <p className="mt-1 text-xs text-[#b42318]" role="alert">{editError}</p> : null}<div className="mt-2 flex gap-2"><button type="button" disabled={mutationPending || !editDraft.trim()} onClick={onSaveEdit} className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-[#1f6a58] disabled:opacity-50">{mutationPending ? "Saving..." : "Save"}</button><button type="button" disabled={mutationPending} onClick={onCancelEdit} className="rounded-full border border-white/70 px-3 py-1.5 text-xs font-semibold text-current">Cancel</button></div></div> : unavailable ? <p className="italic opacity-80">{getGroupChatMessageDisplayText(message)}</p> : message.attachment_id ? <GroupChatAttachmentMessage message={message} /> : <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1"><p className="min-w-0 flex-[1_1_auto] whitespace-pre-wrap break-words">{getGroupChatMessageDisplayText(message)}</p><GroupChatReactionControls message={message} settings={reactionSettings} pickerOpen={reactionPickerOpen} mutationPending={reactionMutationPending} onTogglePicker={onToggleReactionPicker} onToggleReaction={onToggleReaction} triggerRef={reactionTriggerRef} /></div>}
-        {editMode || unavailable || message.attachment_id ? <GroupChatReactionControls message={message} settings={reactionSettings} pickerOpen={reactionPickerOpen} mutationPending={reactionMutationPending} onTogglePicker={onToggleReactionPicker} onToggleReaction={onToggleReaction} triggerRef={reactionTriggerRef} /> : null}
+        {editMode ? <div><label className="sr-only" htmlFor={`edit-group-message-${message.id}`}>Edit message</label><textarea id={`edit-group-message-${message.id}`} value={editDraft} onChange={(event) => onEditDraftChange(event.target.value)} disabled={mutationPending} className="min-h-20 w-full resize-y rounded-lg border border-[#b7dfc7] bg-white p-2 text-sm text-[#16332b] outline-none focus:border-[#1f6a58]" />{editError ? <p className="mt-1 text-xs text-[#b42318]" role="alert">{editError}</p> : null}<div className="mt-2 flex gap-2"><button type="button" disabled={mutationPending || !editDraft.trim()} onClick={onSaveEdit} className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-[#1f6a58] disabled:opacity-50">{mutationPending ? "Saving..." : "Save"}</button><button type="button" disabled={mutationPending} onClick={onCancelEdit} className="rounded-full border border-white/70 px-3 py-1.5 text-xs font-semibold text-current">Cancel</button></div></div> : unavailable ? <p className="italic opacity-80">{getGroupChatMessageDisplayText(message)}</p> : message.attachment_id ? <GroupChatAttachmentMessage message={message} /> : <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1"><p className="min-w-0 flex-[1_1_auto] whitespace-pre-wrap break-words">{getGroupChatMessageDisplayText(message)}</p><GroupChatReactionControls message={message} settings={reactionSettings} pickerOpen={reactionPickerOpen} detailsOpen={reactionDetailsOpen} canViewDetails={!readOnly} mutationPending={reactionMutationPending} onTogglePicker={onToggleReactionPicker} onToggleReaction={onToggleReaction} onOpenReactionDetails={onOpenReactionDetails} triggerRef={reactionTriggerRef} detailsTriggerRef={reactionDetailsTriggerRef} /></div>}
+        {editMode || unavailable || message.attachment_id ? <GroupChatReactionControls message={message} settings={reactionSettings} pickerOpen={reactionPickerOpen} detailsOpen={reactionDetailsOpen} canViewDetails={!readOnly} mutationPending={reactionMutationPending} onTogglePicker={onToggleReactionPicker} onToggleReaction={onToggleReaction} onOpenReactionDetails={onOpenReactionDetails} triggerRef={reactionTriggerRef} detailsTriggerRef={reactionDetailsTriggerRef} /> : null}
         {readStatusOpen ? <GroupChatAnchoredPopup anchorRef={readStatusTriggerRef} boundaryRef={popupBoundaryRef} alignment="end" className="w-64 rounded-xl border border-[#d7e5df] bg-white p-3 text-left text-[#16332b] shadow-lg" id={`group-read-status-${message.id}`} role="dialog" ariaLabel="Read status" onDismiss={onCloseReadStatus}>
           <div className="flex items-start justify-between gap-3"><p className="text-xs font-bold uppercase tracking-wide text-[#52736a]">Read status</p><button type="button" aria-label="Close read status" onClick={onCloseReadStatus} className="rounded-full px-1 text-sm text-[#52736a] hover:bg-[#e8f6ee]">×</button></div>
-          <GroupChatReadStatusContent readSummary={readSummary} readStatus={readStatus} readStatusLoading={readStatusLoading} readStatusError={readStatusError} readStatusNames={readStatusNames} onRetryReadStatus={onRetryReadStatus} />
+          <GroupChatReadStatusContent readSummary={readSummary} readStatus={readStatus} readStatusLoading={readStatusLoading} readStatusError={readStatusError} readStatusNames={readStatusNames} readStatusMembers={readStatusMembers} onRetryReadStatus={onRetryReadStatus} />
         </GroupChatAnchoredPopup> : null}
       </article>
       {menuOpen ? <GroupChatAnchoredPopup anchorRef={menuTriggerRef} boundaryRef={popupBoundaryRef} alignment={isOwnMessage ? "end" : "start"} className="w-56 rounded-xl border border-[#d7e5df] bg-white p-2 text-sm text-[#16332b] shadow-xl" id={`group-message-menu-${message.id}`} role="menu" ariaLabel="Message actions" onDismiss={onCloseMenu}>
@@ -297,13 +334,18 @@ function MessageBubble({ message, isOwnMessage, isFirstUnread, actions, menuOpen
       {reactionPickerOpen && reactionSettings?.enabled ? <GroupChatAnchoredPopup anchorRef={reactionTriggerRef} boundaryRef={popupBoundaryRef} className="w-56 rounded-xl border border-[#d7e5df] bg-white p-2 shadow-xl" id={`group-reaction-picker-${message.id}`} role="menu" ariaLabel="Available reactions" onDismiss={onCloseReactionPicker}>
         <div className="flex flex-wrap gap-1">{reactionSettings.emojis.map((emoji) => { const isSelected = message.my_reactions.includes(emoji); return <button key={emoji} type="button" role="menuitemcheckbox" aria-label={isSelected ? `Remove ${emoji} reaction` : `React with ${emoji}`} aria-checked={isSelected} disabled={reactionMutationPending} onClick={() => onToggleReaction(emoji)} className={`rounded-lg px-2 py-1 text-base hover:bg-[#e8f6ee] ${isSelected ? "bg-[#d8f3e4]" : ""}`}>{emoji}</button>; })}</div>
       </GroupChatAnchoredPopup> : null}
+      {reactionDetailsOpen ? <GroupChatAnchoredPopup anchorRef={reactionDetailsTriggerRef} boundaryRef={popupBoundaryRef} alignment="end" className="w-72 rounded-xl border border-[#d7e5df] bg-white p-3 text-left text-[#16332b] shadow-xl" id={`group-reaction-details-${message.id}`} role="dialog" ariaLabel="Reaction members" onDismiss={onCloseReactionDetails}>
+        <div className="flex items-start justify-between gap-3"><p className="text-xs font-bold uppercase tracking-wide text-[#52736a]">Reaction members</p><button type="button" aria-label="Close reaction members" onClick={onCloseReactionDetails} className="rounded-full px-1 text-sm text-[#52736a] hover:bg-[#e8f6ee]">×</button></div>
+        {reactionDetailsLoading ? <p className="mt-2 text-xs text-[#52736a]" role="status">Loading reaction members...</p> : reactionDetailsError ? <div className="mt-2 text-xs text-[#7a271a]" role="alert"><p>Reaction members are unavailable right now.</p><button type="button" onClick={onRetryReactionDetails} className="mt-1 font-semibold underline">Try again</button></div> : reactionDetailsItems.length === 0 ? <p className="mt-2 text-xs text-[#52736a]">No reaction members were returned.</p> : <div className="mt-2 space-y-2">{groupGroupChatReactionDetailsByEmoji(reactionDetailsItems).map((group) => <section key={group.emoji}><p className="text-xs font-semibold text-[#1f6a58]">{group.emoji} <span className="font-normal text-[#52736a]">({group.items.length})</span></p><ul className="mt-1 space-y-1">{group.items.map((item) => <li key={`${item.user_id}:${item.emoji}:${item.reacted_at}`} className="truncate text-xs" title={item.display_name?.trim() || "Name unavailable"}>{item.display_name?.trim() || "Name unavailable"}</li>)}</ul></section>)}</div>}
+        {reactionDetailsHasNextPage ? <button type="button" disabled={reactionDetailsLoadingMore} onClick={onLoadMoreReactionDetails} className="mt-3 rounded-full border border-[#d7e5df] px-3 py-1 text-xs font-semibold text-[#1f6a58] disabled:opacity-50">{reactionDetailsLoadingMore ? "Loading more..." : "Load more"}</button> : null}
+      </GroupChatAnchoredPopup> : null}
       </div>
     </div> : null}
   </div>;
 }
 
 /** Renders REST-only Group Chat history and text messaging without using Direct Chat or Socket.IO. */
-export default function GroupChatMessages({ groupId, userScope, tenantScope, groupStatus, groupKind, memberDirectory, canPost, postingMuted, canHideMessages, canPinMessages, canReport, currentMemberKind, currentMemberStatus, lifecycleRefreshPending = false, readStatusRefreshKey, reconnectRefreshKey, readThroughMessageId, conversationEntryKey = 0 }: Props) {
+export default function GroupChatMessages({ groupId, userScope, tenantScope, groupStatus, groupKind, memberDirectory, canPost, postingMuted, canHideMessages, canPinMessages, canReport, readOnly = false, currentMemberKind, currentMemberStatus, lifecycleRefreshPending = false, readStatusRefreshKey, reconnectRefreshKey, readThroughMessageId, conversationEntryKey = 0, onOpenSubmittedReports }: Props) {
   const searchParams = useSearchParams();
   const { userId } = useAuth();
   const { t } = useTranslation("groupChatSpeech");
@@ -321,6 +363,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
     }),
   );
   const [readError, setReadError] = useState<string | null>(null);
+  const [submittedReportId, setSubmittedReportId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
@@ -372,7 +415,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
   readStatusByMessageRef.current = readStatusByMessage;
   const groupIsClosed = groupStatus?.trim().toLowerCase() === "closed";
   const postingRestriction = getGroupChatPostingRestrictionState(groupStatus, canPost, postingMuted, lifecycleRefreshPending);
-  const effectiveCanPost = postingRestriction.blocked ? false : canPost;
+  const effectiveCanPost = readOnly || postingRestriction.blocked ? false : canPost;
   const historyQuery = useInfiniteQuery({
     queryKey: messageKey(groupId),
     initialPageParam: null as string | null,
@@ -383,17 +426,34 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
   const reactionQuery = useQuery({
     queryKey: ["group-chat", "reactions", groupId],
     queryFn: ({ signal }) => getGroupChatReactions(groupId, signal),
-    enabled: Boolean(groupId.trim()),
+    enabled: shouldFetchGroupChatMemberOnlyResources(groupId, readOnly),
     retry: false,
   });
   const pinnedQuery = useQuery({
     queryKey: pinnedKey(groupId),
     queryFn: ({ signal }) => listGroupChatPinnedMessages(groupId, signal),
-    enabled: Boolean(groupId.trim()),
+    enabled: shouldFetchGroupChatMemberOnlyResources(groupId, readOnly),
     retry: false,
   });
   const pages = historyQuery.data?.pages ?? [];
   const messages = mergeGroupChatMessagePages(pages);
+  const reactionDetailsMessageId = openPopup?.kind === "reaction-details" ? openPopup.messageId : null;
+  const reactionDetailsMessage = reactionDetailsMessageId ? messages.find((message) => message.id === reactionDetailsMessageId) ?? null : null;
+  const reactionDetailsQuery = useInfiniteQuery({
+    queryKey: groupChatReactionDetailsQueryKey(groupId, reactionDetailsMessageId ?? ""),
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }) => getGroupChatMessageReactionDetails(groupId, reactionDetailsMessageId!, { page: pageParam, pageSize: 50, signal }),
+    getNextPageParam: (lastPage) => lastPage.page * lastPage.page_size < lastPage.total ? lastPage.page + 1 : undefined,
+    enabled: shouldFetchGroupChatMemberOnlyResources(groupId, readOnly) && Boolean(reactionDetailsMessageId && reactionDetailsMessage),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const reactionDetailsItems = mergeGroupChatReactionDetailsPages(reactionDetailsQuery.data?.pages ?? []);
+  useEffect(() => {
+    setOpenPopup((current) => current?.kind === "reaction-details" ? null : current);
+  }, [groupId, readOnly]);
+  const historicalHistoryVerified = canDisplayGroupChatHistory({ readOnly, isFetchedAfterMount: historyQuery.isFetchedAfterMount, isSuccess: historyQuery.isSuccess, isFetching: historyQuery.isFetching });
   const dateSeparatorKeys = getGroupChatMessageDateSeparatorKeys(messages.map((message) => message.created_at));
   const notificationMessageId = searchParams.get("tab") === "groups" && searchParams.get("groupId") === groupId
     ? searchParams.get("messageId")?.trim() ?? null
@@ -565,12 +625,14 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
       return createGroupChatReport(targetGroupId, payload);
     },
     retry: false,
-    onSuccess: (_report, variables) => {
+    onSuccess: (report, variables) => {
       if (variables.groupId !== groupId) return;
       setOpenPopup(null);
       setPendingAction(null);
       setHideReason("");
       setActionError("Report submitted. It has not been resolved yet.");
+      setSubmittedReportId(report.id);
+      void queryClient.invalidateQueries({ queryKey: groupChatMyReportsQueryKeyPrefix(userScope, tenantScope) });
     },
     onError: (error: Error, variables) => {
       if (variables.groupId === groupId) setActionError(error.message);
@@ -581,9 +643,12 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
     retry: false,
     onSuccess: async (_result, variables) => {
       if (variables.groupId !== groupId) return;
-      setOpenPopup(null);
+      setOpenPopup((current) => isGroupChatReactionDetailsOpen(current, variables.messageId) ? current : null);
       setActionError(null);
-      await queryClient.invalidateQueries({ queryKey: messageKey(groupId), refetchType: "active" });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: messageKey(groupId), refetchType: "active" }),
+        queryClient.invalidateQueries({ queryKey: groupChatReactionDetailsQueryKey(groupId, variables.messageId), exact: true, refetchType: "active" }),
+      ]);
     },
     onError: async (error: Error, variables) => {
       if (variables.groupId !== groupId) return;
@@ -772,6 +837,12 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
     node.style.height = `${Math.min(node.scrollHeight, maxHeight)}px`;
     node.style.overflowY = node.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [draft]);
+
+  useEffect(() => {
+    if (!readOnly) return;
+    queryClient.removeQueries({ queryKey: ["group-chat", "reactions", groupId] });
+    queryClient.removeQueries({ queryKey: pinnedKey(groupId) });
+  }, [groupId, queryClient, readOnly]);
 
   const loadOlder = useCallback(() => {
     const node = scrollRef.current;
@@ -1042,55 +1113,57 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
   const reactionSettings = reactionQuery.data ?? null;
   const reactionMutationPending = reactionMutation.isPending;
   const toggleReaction = (message: GroupChatMessage, emoji: string) => {
-    if (!reactionSettings?.enabled || !reactionSettings.emojis.includes(emoji) || !canReactToGroupChatMessage(message) || reactionMutation.isPending) return;
+    if (readOnly || !reactionSettings?.enabled || !reactionSettings.emojis.includes(emoji) || !canReactToGroupChatMessage(message) || reactionMutation.isPending) return;
     reactionMutation.mutate({ groupId, messageId: message.id, emoji, currentReactions: message.my_reactions });
   };
-  const pinnedMessages = pinnedQuery.data?.items ?? [];
-  const pinnedCount = pages[0]?.pinned_count ?? pinnedQuery.data?.pinned_count ?? 0;
+  const pinnedMessages = readOnly ? [] : pinnedQuery.data?.items ?? [];
+  const pinnedCount = readOnly ? 0 : pages[0]?.pinned_count ?? pinnedQuery.data?.pinned_count ?? 0;
   const getMessageActions = (message: GroupChatMessage): readonly MessageAction[] => {
     const actions: MessageAction[] = [];
-    if (!attachmentFile && canReplyToGroupChatMessage(message, groupStatus, effectiveCanPost, postingMuted === true)) actions.push("reply");
-    if (canEditGroupChatMessage(message, userId)) actions.push("edit");
-    if (canRetractGroupChatMessage(message, userId)) actions.push("retract");
-    if (canHideGroupChatMessage(message, canHideMessages, currentMemberStatus)) actions.push("hide");
-    if (canReportGroupChatMessage(message, canReport, currentMemberStatus)) actions.push("report");
-    if (canPinGroupChatMessage(message, canPinMessages, currentMemberKind)) actions.push(message.pinned ? "unpin" : "pin");
+    if (!readOnly && !attachmentFile && canReplyToGroupChatMessage(message, groupStatus, effectiveCanPost, postingMuted === true)) actions.push("reply");
+    if (!readOnly && canEditGroupChatMessage(message, userId)) actions.push("edit");
+    if (!readOnly && canRetractGroupChatMessage(message, userId)) actions.push("retract");
+    if (!readOnly && canHideGroupChatMessage(message, canHideMessages, currentMemberStatus)) actions.push("hide");
+    if (!readOnly && canReportGroupChatMessage(message, canReport, currentMemberStatus)) actions.push("report");
+    if (!readOnly && canPinGroupChatMessage(message, canPinMessages, currentMemberKind)) actions.push(message.pinned ? "unpin" : "pin");
     if (canShowGroupChatReadStatusIndicator(message, userId, groupKind, currentMemberKind, currentMemberStatus)) actions.push("read-status");
     return actions;
   };
 
   return <div className="flex min-h-0 flex-1 flex-col" aria-label="Group conversation">
     {pages[0]?.unread_count ? <div className="flex shrink-0 justify-end"><span className="rounded-full bg-[#e8f6ee] px-2.5 py-1 text-xs font-semibold text-[#1f6a58]">{pages[0].unread_count} unread</span></div> : null}
-    <div className="mt-0.5 shrink-0">
+    {!readOnly ? <div className="mt-0.5 shrink-0">
       <button type="button" aria-expanded={pinnedPanelOpen} onClick={() => setPinnedPanelOpenConversation((openConversation) => openConversation === pinnedConversationKey ? null : pinnedConversationKey)} className="rounded-full border border-[#d7e5df] bg-[#f8fbf9] px-2.5 py-1 text-[11px] font-semibold text-[#1f6a58] hover:border-[#1f6a58]">Pinned messages ({pinnedCount})</button>
       {pinnedPanelOpen ? <section className="mt-2 rounded-xl border border-[#d7e5df] bg-[#f8fbf9] p-2" aria-label="Pinned messages">
-        {pinnedQuery.isPending ? <p className="p-2 text-xs text-[#52736a]">Loading pinned messages...</p> : pinnedQuery.isError ? <div className="p-2 text-xs text-[#7a271a]" role="alert"><p>Pinned messages are unavailable right now.</p><button type="button" onClick={() => void pinnedQuery.refetch()} className="mt-1 font-semibold underline">Try again</button></div> : pinnedMessages.length === 0 ? <p className="p-2 text-xs text-[#52736a]">No pinned messages.</p> : <div className="space-y-1 overflow-y-auto overscroll-contain" style={{ maxHeight: getGroupChatPinnedListMaxHeight(pinnedMessages.length) }} aria-label="Pinned message list">{pinnedMessages.map((message) => <div key={message.id} className="flex h-11 shrink-0 items-center gap-2 rounded-lg bg-white px-2"><button type="button" onClick={() => jumpToPinnedMessage(message.id)} aria-label={`Jump to ${message.sender_name}'s pinned message`} className="min-w-0 flex-1 text-left"><span className="block truncate text-xs font-semibold text-[#16332b]">{message.sender_name}</span><span className="block truncate text-xs text-[#52736a]">{getPinnedMessagePreview(message)}</span></button><span aria-hidden="true" className="text-[10px] font-semibold text-[#1f6a58]">Jump</span></div>)}</div>}
+        {pinnedQuery.isPending ? <p className="p-2 text-xs text-[#52736a]">Loading pinned messages...</p> : pinnedQuery.isError ? <div className="p-2 text-xs text-[#7a271a]" role="alert"><p>Pinned messages are unavailable right now.</p><button type="button" onClick={() => void pinnedQuery.refetch()} className="mt-1 font-semibold underline">Try again</button></div> : pinnedMessages.length === 0 ? <p className="p-2 text-xs text-[#52736a]">No pinned messages.</p> : <div className="space-y-1 overflow-y-auto overscroll-contain" style={{ maxHeight: getGroupChatPinnedListMaxHeight(pinnedMessages.length) }} aria-label="Pinned message list">{pinnedMessages.map((message) => { const preview = getPinnedMessagePreview(message); return <div key={message.id} className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-white px-2 py-1"><button type="button" onClick={() => jumpToPinnedMessage(message.id)} aria-label={`Jump to ${message.sender_name}'s pinned message: ${preview}`} title={preview} className="min-w-0 flex-1 text-left"><span className="block truncate text-xs font-semibold text-[#16332b]">{message.sender_name}</span><span className="block truncate text-xs text-[#52736a]">{preview}</span></button><span aria-hidden="true" className="shrink-0 text-[10px] font-semibold text-[#1f6a58]">Jump</span></div>; })}</div>}
       </section> : null}
-    </div>
-    {pinnedNavigation?.groupId === groupId && !messages.some((message) => message.id === pinnedNavigation.messageId) ? <p className="mt-1 shrink-0 text-xs text-[#52736a]" role="status" aria-live="polite">Finding pinned message in conversation history...</p> : null}
-    {pinnedNavigationError?.groupId === groupId ? <p className="mt-1 shrink-0 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-2 text-xs text-[#7a271a]" role="alert">{pinnedNavigationError.message}</p> : null}
+    </div> : null}
+    {!readOnly && pinnedNavigation?.groupId === groupId && !messages.some((message) => message.id === pinnedNavigation.messageId) ? <p className="mt-1 shrink-0 text-xs text-[#52736a]" role="status" aria-live="polite">Finding pinned message in conversation history...</p> : null}
+    {!readOnly && pinnedNavigationError?.groupId === groupId ? <p className="mt-1 shrink-0 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-2 text-xs text-[#7a271a]" role="alert">{pinnedNavigationError.message}</p> : null}
     {notificationMessageId && !notificationMessageLoaded && !historyQuery.isPending ? <p className="mt-1 shrink-0 rounded-lg border border-[#d7e5df] bg-[#f9fcfa] p-2 text-xs text-[#52736a]" role="status" aria-live="polite">Message not located in loaded history. Load older messages to search further.</p> : null}
     {restrictionMessage ? <p className={`mt-1 shrink-0 rounded-lg p-2 text-xs [@media(min-height:801px)]:mt-2 ${postingRestriction.reason === "muted" ? "border border-[#f3d5d1] bg-[#fff7f6] text-[#7a271a]" : groupIsClosed || postingRestriction.reason === "permission-refresh" ? "border border-[#f1d8ad] bg-[#fffaf0] text-[#8b5e00]" : "border border-[#d7e5df] bg-white text-[#52736a]"}`} role="status">{restrictionMessage}</p> : null}
     {readError ? <p className="mt-1 shrink-0 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-2 text-xs [@media(min-height:801px)]:mt-2" role="alert">{readError}</p> : null}
     {actionError ? <p className="mt-1 shrink-0 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-2 text-xs [@media(min-height:801px)]:mt-2" role="alert">{actionError}</p> : null}
-    {reactionQuery.isPending ? <p className="mt-1 shrink-0 rounded-lg border border-[#d7e5df] bg-white p-2 text-xs [@media(min-height:801px)]:mt-2" role="status">Loading reactions...</p> : null}
-    {reactionQuery.isError ? <p className="mt-1 shrink-0 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-2 text-xs [@media(min-height:801px)]:mt-2" role="alert">Reactions are unavailable right now. <button type="button" onClick={() => void reactionQuery.refetch()} className="font-semibold underline">Try again</button></p> : null}
-    {historyQuery.isPending ? <div className="mt-1 min-h-0 flex-1 animate-pulse rounded-lg bg-[#f9fcfa] [@media(min-height:801px)]:mt-2" aria-busy="true" aria-label="Loading messages" /> : <>
+    {submittedReportId && onOpenSubmittedReports ? <button type="button" onClick={() => onOpenSubmittedReports(submittedReportId)} className="mt-1 self-start text-xs font-semibold text-[#1f6a58] underline">View my submitted reports</button> : null}
+    {!readOnly && reactionQuery.isPending ? <p className="mt-1 shrink-0 rounded-lg border border-[#d7e5df] bg-white p-2 text-xs [@media(min-height:801px)]:mt-2" role="status">Loading reactions...</p> : null}
+    {!readOnly && reactionQuery.isError ? <p className="mt-1 shrink-0 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-2 text-xs [@media(min-height:801px)]:mt-2" role="alert">Reactions are unavailable right now. <button type="button" onClick={() => void reactionQuery.refetch()} className="font-semibold underline">Try again</button></p> : null}
+    {historyQuery.isPending || (readOnly && !historicalHistoryVerified && !historyQuery.isError) ? <div className="mt-1 min-h-0 flex-1 animate-pulse rounded-lg bg-[#f9fcfa] [@media(min-height:801px)]:mt-2" aria-busy="true" aria-label="Loading messages" /> : <>
       {historyQuery.isError ? <div className="mt-2 shrink-0 rounded-lg border border-[#f3d5d1] bg-[#fff7f6] p-2 text-xs text-[#7a271a]" role="alert"><p>{historyQuery.error.message}</p><button type="button" onClick={() => void historyQuery.refetch()} className="mt-1 font-semibold underline">Try again</button></div> : null}
-      {historyQuery.isError && messages.length === 0 ? null : <div className="relative mt-1 min-h-0 flex-1 [@media(min-height:801px)]:mt-2">
+      {historyQuery.isError || (readOnly && !historicalHistoryVerified) ? null : <div className="relative mt-1 min-h-0 flex-1 [@media(min-height:801px)]:mt-2">
       <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-y-auto px-1 py-2" aria-live="polite">
       <div className="flex min-h-full flex-col justify-end gap-1">
       {historyQuery.hasNextPage ? <button type="button" disabled={historyQuery.isFetchingNextPage} onClick={loadOlder} className="mx-auto block rounded-full border border-[#d7e5df] px-3 py-1.5 text-xs font-semibold text-[#1f6a58] disabled:opacity-50">{historyQuery.isFetchingNextPage ? "Loading older messages..." : "Load older messages"}</button> : null}
       {messages.length === 0 ? <p className="py-12 text-center text-sm text-[#52736a]">No messages yet.</p> : messages.map((message, index) => {
         const actions = getMessageActions(message);
-        const messagePendingAction = pendingAction?.messageId === message.id ? pendingAction.action : null;
-        const messageIsEditing = editingMessageId === message.id;
+        const messagePendingAction = !readOnly && pendingAction?.messageId === message.id ? pendingAction.action : null;
+        const messageIsEditing = !readOnly && editingMessageId === message.id;
         const readSummaryUnavailable = message.read_summary?.available === false;
         const readStatusIndicatorEligible = !readSummaryUnavailable && canShowGroupChatReadStatusIndicator(message, userId, groupKind, currentMemberKind, currentMemberStatus);
         const readStatusOpen = readStatusMessageId === message.id && selectedReadStatusMessage !== null && readStatusAllowed;
         const messageReadStatus = (readStatusOpen && readStatusQuery.data?.message_id === message.id ? readStatusQuery.data : null) ?? readStatusByMessage[readStatusKey(groupId, userScope, tenantScope, message.id)] ?? queryClient.getQueryData<GroupChatMessageReadStatus>(groupChatReadStatusQueryKey(groupId, userScope, tenantScope, message.id)) ?? null;
         const messageReadSummary = message.read_summary ?? null;
-        const messageReadStatusNames = messageReadStatus ? getGroupChatReadStatusMemberNames(messageReadStatus, memberDirectory) : [];
+        const messageReadStatusMembers = messageReadStatus ? getGroupChatReadStatusMembers(messageReadStatus, memberDirectory) : [];
+        const messageReadStatusNames = messageReadStatusMembers.map((member) => member.name);
         const dateSeparatorKey = dateSeparatorKeys[index];
         return <Fragment key={message.id}>
           {dateSeparatorKey ? <div className="my-2 flex items-center justify-center" role="separator" aria-label={`Messages from ${formatGroupChatMessageTimestamp(message.created_at).date}`}><time dateTime={message.created_at} className="rounded-full bg-[#f4faf7] px-2.5 py-0.5 text-[10px] font-semibold text-[#7f9d94]">{formatGroupChatMessageTimestamp(message.created_at).date}</time></div> : null}
@@ -1110,11 +1183,18 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
           mutationPending={mutationPending}
           replyTarget={message.reply_to ? messages.find((candidate) => candidate.id === message.reply_to?.id) ?? null : null}
           highlighted={highlightedMessageId === `${groupId}:${message.id}`}
-          reactionSettings={reactionSettings}
-          reactionPickerOpen={openPopup?.kind === "reaction" && openPopup.messageId === message.id}
+          reactionSettings={readOnly ? null : reactionSettings}
+          readOnly={readOnly}
+          reactionPickerOpen={!readOnly && openPopup?.kind === "reaction" && openPopup.messageId === message.id}
+          reactionDetailsOpen={!readOnly && openPopup?.kind === "reaction-details" && openPopup.messageId === message.id}
+          reactionDetailsLoading={!readOnly && openPopup?.kind === "reaction-details" && openPopup.messageId === message.id && reactionDetailsQuery.isPending}
+          reactionDetailsError={!readOnly && openPopup?.kind === "reaction-details" && openPopup.messageId === message.id && reactionDetailsQuery.isError}
+          reactionDetailsItems={reactionDetailsItems}
+          reactionDetailsHasNextPage={!readOnly && openPopup?.kind === "reaction-details" && openPopup.messageId === message.id && Boolean(reactionDetailsQuery.hasNextPage)}
+          reactionDetailsLoadingMore={reactionDetailsQuery.isFetchingNextPage}
           reactionMutationPending={reactionMutationPending}
           onToggleReactionPicker={() => {
-            if (reactionMutationPending || !reactionSettings?.enabled) return;
+            if (readOnly || reactionMutationPending || !reactionSettings?.enabled) return;
             const next = toggleGroupChatPopup(openPopup, { kind: "reaction", messageId: message.id });
             setOpenPopup(next);
             if (next?.kind === "reaction") {
@@ -1123,10 +1203,23 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
               setActionError(null);
             }
           }}
+          onOpenReactionDetails={() => {
+            if (readOnly || mutationPending) return;
+            const next = toggleGroupChatPopup(openPopup, { kind: "reaction-details", messageId: message.id });
+            setOpenPopup(next);
+            if (next?.kind === "reaction-details") {
+              setPendingAction(null);
+              setHideReason("");
+              setActionError(null);
+            }
+          }}
           onToggleReaction={(emoji) => {
-            setOpenPopup(dismissGroupChatPopup());
+            setOpenPopup((current) => isGroupChatReactionDetailsOpen(current, message.id) ? current : dismissGroupChatPopup());
             toggleReaction(message, emoji);
           }}
+          onCloseReactionDetails={() => setOpenPopup(dismissGroupChatPopup())}
+          onRetryReactionDetails={() => void reactionDetailsQuery.refetch()}
+          onLoadMoreReactionDetails={() => { if (reactionDetailsQuery.hasNextPage && !reactionDetailsQuery.isFetchingNextPage) void reactionDetailsQuery.fetchNextPage(); }}
           onToggleMenu={() => {
             if (mutationPending) return;
             const next = toggleGroupChatPopup(openPopup, { kind: "menu", messageId: message.id });
@@ -1144,6 +1237,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
           onCloseReactionPicker={() => setOpenPopup(dismissGroupChatPopup())}
           onReplyReference={locateReplyTarget}
           onSelectAction={(action) => {
+            if (readOnly && action !== "read-status") return;
             setActionError(null);
             if (action === "reply") {
               setReplyingTo(message);
@@ -1175,6 +1269,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
           }}
           onEditDraftChange={(value) => { setEditDraft(value); setEditError(null); }}
           onSaveEdit={() => {
+            if (readOnly) return;
             const payload = buildEditGroupChatMessagePayload(editDraft);
             if (!payload) { setEditError("Message content cannot be empty."); return; }
             editMutation.mutate({ groupId, messageId: message.id, content: payload.content });
@@ -1182,6 +1277,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
           onCancelEdit={() => { setEditingMessageId(null); setEditDraft(""); setEditError(null); setActionError(null); }}
           onHideReasonChange={(value) => { setHideReason(value); setActionError(null); }}
           onConfirmAction={() => {
+            if (readOnly) return;
             if (messagePendingAction === "retract") retractMutation.mutate({ groupId, messageId: message.id });
             if (messagePendingAction === "hide" && hideReason.trim()) hideMutation.mutate({ groupId, messageId: message.id, reason: hideReason });
             if (messagePendingAction === "report" && hideReason.trim()) reportMutation.mutate({ groupId, messageId: message.id, reason: hideReason, details: "" });
@@ -1194,6 +1290,7 @@ export default function GroupChatMessages({ groupId, userScope, tenantScope, gro
           readStatusLoading={readStatusOpen && readStatusQuery.isPending && !messageReadStatus}
           readStatusError={readStatusOpen && readStatusQuery.isError}
           readStatusNames={messageReadStatusNames}
+          readStatusMembers={messageReadStatusMembers}
           onToggleReadStatus={() => {
             setOpenPopup(toggleGroupChatPopup(openPopup, { kind: "read-status", messageId: message.id }));
             setPendingAction(null);

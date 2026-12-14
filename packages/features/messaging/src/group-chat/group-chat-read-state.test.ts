@@ -10,6 +10,7 @@ const status = (messageId: string, seenByCount: number) => ({
   recipient_count: 2,
   label: seenByCount === 2 ? "Read by all" : "Not read by all",
   seen_by: [],
+  readers: [],
 });
 
 test("merges a refreshed receipt without clearing other confirmed message states", () => {

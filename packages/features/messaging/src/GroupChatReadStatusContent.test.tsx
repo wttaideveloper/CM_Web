@@ -17,6 +17,7 @@ const readStatus = {
   recipient_count: 1,
   label: "Read by all recipients",
   seen_by: ["reader-1"],
+  readers: [],
 } as const;
 
 describe("Group Chat read-status popup content", () => {
@@ -62,5 +63,18 @@ describe("Group Chat read-status popup content", () => {
     expect(markup.match(/1 of 1 recipients read/g)).toHaveLength(1);
     expect(markup).toContain("Enterprise Admin Acc");
     expect(markup).not.toContain("seen");
+  });
+
+  it("renders Backend reader names and exact or approximate read times", () => {
+    const markup = renderToStaticMarkup(<GroupChatReadStatusContent readSummary={null} readStatus={readStatus} readStatusLoading={false} readStatusError={false} readStatusNames={[]} readStatusMembers={[
+      { user_id: "reader-1", name: "Backend Reader", read_at: "2026-12-09T09:24:00Z", read_at_is_approximate: false },
+      { user_id: "reader-2", name: "Approximate Reader", read_at: "2026-12-09T09:25:00Z", read_at_is_approximate: true },
+    ]} onRetryReadStatus={vi.fn()} />);
+
+    expect(markup).toContain("Backend Reader");
+    expect(markup).toContain("Read at");
+    expect(markup).toContain("Approximate Reader");
+    expect(markup).toContain("Read around");
+    expect(markup).toContain('dateTime="2026-12-09T09:24:00Z"');
   });
 });

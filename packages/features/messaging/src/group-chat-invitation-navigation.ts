@@ -1,4 +1,11 @@
-import type { GroupChatInvitation } from "./group-chat/group-chat.types.ts";
+import type { GroupChatInvitation, GroupChatSentInvitationStatus } from "./group-chat/group-chat.types.ts";
+
+export type GroupChatSentInvitationStatusFilter = GroupChatSentInvitationStatus | "all";
+
+/** Separates sent-invitation cache entries by account, tenant, page, and Backend-supported status filter. */
+export function groupChatSentInvitationQueryKey(userScope: string, tenantScope: string, page: number, status: GroupChatSentInvitationStatusFilter, groupId?: string): readonly unknown[] {
+  return ["group-chat", "invitations", "sent", userScope, tenantScope, page, status, groupId ?? ""];
+}
 
 /** Selects only an explicit invitation or one unambiguous Group match from a single-page list. */
 export function resolveGroupChatInvitationSelection(
