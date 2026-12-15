@@ -163,6 +163,11 @@ export function buildServiceBookingMeetingUrl(bookingId: string): string {
   return bookingPath(bookingId, "/meeting");
 }
 
+/** Builds the documented Enterprise Admin meeting generation/retry path. */
+export function buildServiceBookingMeetingGenerateUrl(bookingId: string): string {
+  return bookingPath(bookingId, "/meeting/generate");
+}
+
 /** Builds the booking-specific reschedule history path. */
 export function buildServiceBookingReschedulesUrl(bookingId: string): string {
   return bookingPath(bookingId, "/reschedules");
@@ -265,6 +270,8 @@ export async function readServiceBookingApiError(response: Response): Promise<Se
     ? detail.trim().slice(0, 300)
     : isRecord(detail) && typeof detail.message === "string" && detail.message.trim()
       ? detail.message.trim().slice(0, 300)
+      : rawBody.trim() && !contentType.includes("text/html")
+        ? rawBody.trim().slice(0, 300)
       : `Unable to load Service Bookings (HTTP ${response.status}).`;
 
   return new ServiceBookingApiError(message, response.status, code);
@@ -364,6 +371,31 @@ export async function getServiceBookingMeeting(
   signal?: AbortSignal,
 ): Promise<ServiceBookingMeeting> {
   return normalizeServiceBookingMeetingResponse(await getServiceBookingJson(bookingId, "/meeting", signal));
+}
+
+/** Creates or retries one booking meeting without invoking generation during reads. */
+export async function generateServiceBookingMeeting(
+  bookingId: string,
+  signal?: AbortSignal,
+): Promise<ServiceBookingMeeting> {
+  const response = await fetch(buildServiceBookingMeetingGenerateUrl(bookingId), {
+    method: "POST",
+    cache: "no-store",
+    credentials: "include",
+    signal,
+  });
+
+  if (!response.ok) throw await readServiceBookingApiError(response);
+  return normalizeServiceBookingMeetingResponse(await response.json());
+}
+
+/** Converts documented meeting-generation failures to safe, actionable UI copy. */
+export function serviceBookingMeetingGenerationErrorMessage(error: unknown): string {
+  if (!(error instanceof ServiceBookingApiError)) return "Meeting generation failed. The existing fallback remains available.";
+  if (error.status === 401 || error.status === 403) return "You are not authorized to generate this booking meeting.";
+  if (error.status === 409) return error.message || "Meeting generation is unavailable until a connected provider is selected.";
+  if (error.status === 422) return "The booking meeting generation request was rejected by the backend.";
+  return error.message || "Meeting generation failed. The existing fallback remains available.";
 }
 
 /** Loads the booking-specific reschedule records in backend order. */

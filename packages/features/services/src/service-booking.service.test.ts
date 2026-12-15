@@ -6,6 +6,7 @@ import {
   buildServiceBookingCancellationApprovalUrl,
   buildServiceBookingCancellationRejectionUrl,
   buildServiceBookingHistoryUrl,
+  buildServiceBookingMeetingGenerateUrl,
   buildServiceBookingStatusUrl,
   buildEnterpriseServiceBookingCancellationRequestsUrl,
   buildEnterpriseServiceBookingsUrl,
@@ -16,12 +17,14 @@ import {
   getProviderAssignedServiceBookings,
   getServiceBookingDetail,
   getServiceBookingHistory,
+  generateServiceBookingMeeting,
   approveServiceBookingCancellation,
   normalizeServiceBookingCancellationRequestListResponse,
   normalizeServiceBookingDetailResponse,
   normalizeServiceBookingHistoryResponse,
   normalizeServiceBookingListResponse,
   ServiceBookingApiError,
+  serviceBookingMeetingGenerationErrorMessage,
   serviceBookingStatusErrorMessage,
   updateServiceBookingStatus,
   rejectServiceBookingCancellation,
@@ -356,7 +359,85 @@ test("keeps out-of-order page responses independent", async () => {
 test("builds encoded detail and history paths", () => {
   assert.equal(buildServiceBookingDetailUrl("booking/1"), "/api/v1/service-bookings/booking%2F1");
   assert.equal(buildServiceBookingHistoryUrl("booking/1"), "/api/v1/service-bookings/booking%2F1/history");
+  assert.equal(buildServiceBookingMeetingGenerateUrl("booking/1"), "/api/v1/service-bookings/booking%2F1/meeting/generate");
   assert.equal(buildServiceBookingStatusUrl("booking/1"), "/api/v1/service-bookings/booking%2F1/status");
+});
+
+test("creates a booking meeting with the documented authenticated POST and no request body", async () => {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input, init) => {
+    requests.push({ url: String(input), init });
+    return jsonResponse({
+      booking_id: "booking-1",
+      virtual: true,
+      status: "created",
+      link_source: "generated",
+      meeting_link: "https://meet.example.test/booking-1",
+      provider: "google_meet",
+      provider_label: "Google Meet",
+      passcode: null,
+      dial_in: null,
+      instructions: null,
+      auto_generate: true,
+      shared_with_slot: false,
+      connection_status: "connected",
+      last_error: null,
+      attempts: 1,
+      needs_attention: false,
+      generated_at: "2026-12-03T07:41:34.578Z",
+      manual_fallback: null,
+    });
+  }) as typeof fetch;
+
+  const result = await generateServiceBookingMeeting("booking-1");
+
+  assert.equal(result.status, "created");
+  assert.equal(requests[0]?.url, "/api/v1/service-bookings/booking-1/meeting/generate");
+  assert.equal(requests[0]?.init?.method, "POST");
+  assert.equal(requests[0]?.init?.credentials, "include");
+  assert.equal(requests[0]?.init?.body, undefined);
+});
+
+test("keeps provider failures and manual fallback in the typed generation response", async () => {
+  globalThis.fetch = (async () => jsonResponse({
+    booking_id: "booking-1",
+    virtual: true,
+    status: "failed",
+    link_source: "none",
+    meeting_link: null,
+    provider: "google_meet",
+    provider_label: "Google Meet",
+    passcode: null,
+    dial_in: null,
+    instructions: null,
+    auto_generate: true,
+    shared_with_slot: false,
+    connection_status: "connected",
+    last_error: "Provider authorization expired",
+    attempts: 2,
+    needs_attention: true,
+    generated_at: null,
+    manual_fallback: "https://fallback.example.test/booking-1",
+  })) as typeof fetch;
+
+  const result = await generateServiceBookingMeeting("booking-1");
+
+  assert.equal(result.status, "failed");
+  assert.equal(result.manual_fallback, "https://fallback.example.test/booking-1");
+  assert.equal(result.last_error, "Provider authorization expired");
+});
+
+test("surfaces disconnected-provider and authorization failures without retrying implicitly", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return jsonResponse({ detail: "Meeting provider needs reconnecting." }, 409);
+  }) as typeof fetch;
+
+  await assert.rejects(() => generateServiceBookingMeeting("booking-1"), /needs reconnecting/);
+  assert.equal(calls, 1);
+  assert.match(serviceBookingMeetingGenerationErrorMessage(new ServiceBookingApiError("Forbidden", 403)), /not authorized/i);
+  assert.match(serviceBookingMeetingGenerationErrorMessage(new ServiceBookingApiError("Meeting provider needs reconnecting.", 409)), /needs reconnecting/);
 });
 
 test("serializes only the documented enterprise cancellation request pagination", () => {

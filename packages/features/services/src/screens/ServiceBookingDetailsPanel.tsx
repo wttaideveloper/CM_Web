@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { formatCurrency } from "@ihp/shared";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -12,8 +12,11 @@ import {
   getServiceBookingDetail,
   getServiceBookingHistory,
   getServiceBookingMeeting,
+  generateServiceBookingMeeting,
   ServiceBookingApiError,
+  serviceBookingMeetingGenerationErrorMessage,
 } from "../service-booking.service";
+import { getServiceBookingMeetingGenerationAction, type ServiceBookingMeetingGenerationAction } from "../service-booking-meeting.models";
 import { serviceBookingCopy } from "../service-booking-copy.en";
 import { ServiceBookingReschedulingPanel } from "./ServiceBookingReschedulingPanel";
 
@@ -36,6 +39,7 @@ const BOOKING_MEETING_FIELDS = ["virtual", "provider", "provider_label", "status
 /** Loads and renders one read-only Enterprise Service Booking detail and its history. */
 export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enabled = true, sectionRef, autoScrollToDetails = false, displayTimeZone, variant = "enterprise", renderProviderActions }: ServiceBookingDetailsPanelProps) {
   const detailsElementRef = useRef<HTMLElement | null>(null);
+  const queryClient = useQueryClient();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const detailQuery = useQuery({
@@ -62,6 +66,17 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enable
     enabled: historyEndpointEnabled,
     staleTime: 15_000,
     retry: retryRead,
+  });
+  const meetingGenerationMutation = useMutation({
+    mutationFn: ({ id }: { id: string }) => generateServiceBookingMeeting(id),
+    retry: false,
+    onSettled: async (_meeting, _error, variables) => {
+      if (!variables) return;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["enterprise-service-booking-detail", variables.id] }),
+        queryClient.invalidateQueries({ queryKey: ["service-booking-meeting", variables.id] }),
+      ]);
+    },
   });
 
   useEffect(() => {
@@ -99,7 +114,13 @@ export function ServiceBookingDetailsPanel({ bookingId, onClearSelection, enable
           meeting={meetingQuery.data ?? detailQuery.data.meeting}
           meetingLoading={meetingQueryEnabled && meetingQuery.isPending}
           meetingError={meetingQueryEnabled ? meetingQuery.error : null}
-          onRetryMeeting={() => void meetingQuery.refetch()}
+          onRefreshMeeting={() => void meetingQuery.refetch()}
+          meetingGenerationAction={variant === "enterprise" ? getServiceBookingMeetingGenerationAction(meetingQuery.data ?? detailQuery.data.meeting) : null}
+          meetingGenerationPending={meetingGenerationMutation.isPending}
+          meetingGenerationError={meetingGenerationMutation.error}
+          onGenerateMeeting={() => {
+            if (!meetingGenerationMutation.isPending && bookingId && variant === "enterprise") meetingGenerationMutation.mutate({ id: bookingId });
+          }}
           history={detailQuery.data.history ?? historyQuery.data ?? []}
           historyLoading={historyEndpointEnabled && historyQuery.isPending}
           historyError={historyEndpointEnabled ? historyQuery.error : null}
@@ -139,7 +160,11 @@ function BookingDetailsContent({
   meeting,
   meetingLoading,
   meetingError,
-  onRetryMeeting,
+  onRefreshMeeting,
+  meetingGenerationAction,
+  meetingGenerationPending,
+  meetingGenerationError,
+  onGenerateMeeting,
   history,
   historyLoading,
   historyError,
@@ -154,7 +179,11 @@ function BookingDetailsContent({
   meeting: Record<string, unknown> | null;
   meetingLoading: boolean;
   meetingError: unknown;
-  onRetryMeeting: () => void;
+  onRefreshMeeting: () => void;
+  meetingGenerationAction: ServiceBookingMeetingGenerationAction | null;
+  meetingGenerationPending: boolean;
+  meetingGenerationError: unknown;
+  onGenerateMeeting: () => void;
   history: ServiceBookingHistoryItem[];
   historyLoading: boolean;
   historyError: unknown;
@@ -166,7 +195,7 @@ function BookingDetailsContent({
   renderProviderActions?: (booking: ServiceBookingDetail) => ReactNode;
 }) {
   if (variant === "provider") {
-    return <ProviderBookingDetailsContent booking={booking} meeting={meeting} meetingLoading={meetingLoading} meetingError={meetingError} onRetryMeeting={onRetryMeeting} history={history} historyLoading={historyLoading} historyError={historyError} onRetryHistory={onRetryHistory} displayTimeZone={displayTimeZone} showBookingNavigation={showBookingNavigation} renderProviderActions={renderProviderActions} />;
+    return <ProviderBookingDetailsContent booking={booking} meeting={meeting} meetingLoading={meetingLoading} meetingError={meetingError} onRefreshMeeting={onRefreshMeeting} meetingGenerationAction={null} meetingGenerationPending={false} meetingGenerationError={null} onGenerateMeeting={() => undefined} history={history} historyLoading={historyLoading} historyError={historyError} onRetryHistory={onRetryHistory} displayTimeZone={displayTimeZone} showBookingNavigation={showBookingNavigation} renderProviderActions={renderProviderActions} />;
   }
 
   return (
@@ -213,7 +242,7 @@ function BookingDetailsContent({
       <DetailSection title={serviceBookingCopy.section.delivery}>
         <p className="mb-3 text-sm font-semibold text-[#06201c]">{formatServiceBookingEnum(booking.delivery_mode)}</p>
         {booking.delivery_mode === "in_person" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.venue} fields={VENUE_FIELDS} emptyLabel={serviceBookingCopy.noVenueDetails} /> : null}
-        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <MeetingDetails value={meeting} loading={meetingLoading} error={meetingError} onRetry={onRetryMeeting} /> : null}
+        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <MeetingDetails value={meeting} loading={meetingLoading} error={meetingError} onRefresh={onRefreshMeeting} generationAction={meetingGenerationAction} generationPending={meetingGenerationPending} generationError={meetingGenerationError} onGenerate={onGenerateMeeting} /> : null}
         <DetailGrid className="mt-3" fields={[["Can join", booking.can_join ? serviceBookingCopy.yes : serviceBookingCopy.no], ["Join restriction", booking.join_blocked_reason]]} />
       </DetailSection>
 
@@ -318,7 +347,11 @@ function ProviderBookingDetailsContent({
   meeting,
   meetingLoading,
   meetingError,
-  onRetryMeeting,
+  onRefreshMeeting,
+  meetingGenerationAction,
+  meetingGenerationPending,
+  meetingGenerationError,
+  onGenerateMeeting,
   history,
   historyLoading,
   historyError,
@@ -331,7 +364,11 @@ function ProviderBookingDetailsContent({
   meeting: Record<string, unknown> | null;
   meetingLoading: boolean;
   meetingError: unknown;
-  onRetryMeeting: () => void;
+  onRefreshMeeting: () => void;
+  meetingGenerationAction: ServiceBookingMeetingGenerationAction | null;
+  meetingGenerationPending: boolean;
+  meetingGenerationError: unknown;
+  onGenerateMeeting: () => void;
   history: ServiceBookingHistoryItem[];
   historyLoading: boolean;
   historyError: unknown;
@@ -398,7 +435,7 @@ function ProviderBookingDetailsContent({
       <DetailSection title={serviceBookingCopy.section.delivery}>
         <p className="text-sm font-semibold text-[#06201c]">{formatServiceBookingEnum(booking.delivery_mode)}</p>
         {booking.delivery_mode === "in_person" || booking.delivery_mode === "hybrid" ? <RecordFields value={booking.venue} fields={VENUE_FIELDS} emptyLabel={serviceBookingCopy.noVenueDetails} showEmpty={false} className="mt-3" /> : null}
-        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <MeetingDetails value={meeting} loading={meetingLoading} error={meetingError} onRetry={onRetryMeeting} className="mt-3" showEmpty={false} /> : null}
+        {booking.delivery_mode === "virtual" || booking.delivery_mode === "hybrid" ? <MeetingDetails value={meeting} loading={meetingLoading} error={meetingError} onRefresh={onRefreshMeeting} generationAction={meetingGenerationAction} generationPending={meetingGenerationPending} generationError={meetingGenerationError} onGenerate={onGenerateMeeting} className="mt-3" showEmpty={false} /> : null}
       </DetailSection>
 
       <DetailSection title={serviceBookingCopy.section.activity}>
@@ -470,28 +507,35 @@ function RecordFields({ value, fields, emptyLabel, className = "", showEmpty = t
   return displayFields.length > 0 ? <DetailGrid fields={displayFields} className={className} /> : showEmpty ? <p className={`text-sm text-[#52736a] ${className}`}>{emptyLabel}</p> : null;
 }
 
-function MeetingDetails({ value, loading = false, error = null, onRetry, className = "", showEmpty = true }: { value: Record<string, unknown> | null; loading?: boolean; error?: unknown; onRetry?: () => void; className?: string; showEmpty?: boolean }) {
+function MeetingDetails({ value, loading = false, error = null, onRefresh, generationAction, generationPending = false, generationError = null, onGenerate, className = "", showEmpty = true }: { value: Record<string, unknown> | null; loading?: boolean; error?: unknown; onRefresh?: () => void; generationAction?: ServiceBookingMeetingGenerationAction | null; generationPending?: boolean; generationError?: unknown; onGenerate?: () => void; className?: string; showEmpty?: boolean }) {
   const status = meetingDisplayStatus(value);
   const dialIn = meetingDisplayValue(value?.dial_in);
-  const bookingMeeting = Boolean(value && "booking_id" in value);
+  const bookingMeeting = Boolean(value && ("booking_id" in value || "auto_generate" in value || "manual_fallback" in value));
   return (
     <div className={className}>
       {loading ? <p role="status" className="mb-3 text-sm text-[#52736a]">Loading booking-specific meeting details…</p> : null}
-      {error ? <MeetingReadError error={error} onRetry={onRetry} /> : null}
+      {error ? <MeetingReadError error={error} onRefresh={onRefresh} /> : null}
+      {generationError ? <MeetingGenerationError error={generationError} /> : null}
       {status ? <p className="mb-3 text-sm font-semibold text-[#31594d]">{status}</p> : null}
       <RecordFields value={value} fields={bookingMeeting ? BOOKING_MEETING_FIELDS : MEETING_FIELDS} emptyLabel={serviceBookingCopy.noMeetingDetails} showEmpty={showEmpty && !loading} />
       {dialIn !== null ? <DetailGrid fields={[["Dial in", dialIn]]} className="mt-3" /> : null}
+      {generationAction && onGenerate ? <button type="button" disabled={generationPending} onClick={onGenerate} className="mt-3 rounded-lg border border-[#1f6a58] px-3 py-2 text-sm font-semibold text-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-60">{generationPending ? "Generating meeting…" : generationAction === "retry" ? "Retry generation" : "Generate meeting"}</button> : null}
+      {!error && onRefresh ? <button type="button" onClick={onRefresh} disabled={generationPending} className="ml-3 mt-3 rounded-lg border border-[#d7e5df] px-3 py-2 text-sm font-semibold text-[#31594d] disabled:cursor-not-allowed disabled:opacity-60">Refresh meeting status</button> : null}
     </div>
   );
 }
 
-function MeetingReadError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+function MeetingReadError({ error, onRefresh }: { error: unknown; onRefresh?: () => void }) {
   const message = error instanceof ServiceBookingApiError && error.status === 403
     ? "Booking meeting details are not authorized for this role."
     : error instanceof ServiceBookingApiError && error.status === 404
       ? "No booking-specific meeting details were found."
       : "Booking-specific meeting details could not be loaded.";
-  return <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#8f3b2f]"><span>{message}</span>{onRetry ? <button type="button" onClick={onRetry} className="font-semibold underline">Retry</button> : null}</div>;
+  return <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#8f3b2f]"><span>{message}</span>{onRefresh ? <button type="button" onClick={onRefresh} className="font-semibold underline">Refresh meeting status</button> : null}</div>;
+}
+
+function MeetingGenerationError({ error }: { error: unknown }) {
+  return <p role="alert" className="mb-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#8f3b2f]">{serviceBookingMeetingGenerationErrorMessage(error)} Existing generated links and manual fallback were not changed.</p>;
 }
 
 function meetingDisplayValue(value: unknown): string | number | null {

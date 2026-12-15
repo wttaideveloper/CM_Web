@@ -23,6 +23,8 @@ export type ServiceBookingMeeting = {
   manual_fallback: string | null;
 };
 
+export type ServiceBookingMeetingGenerationAction = "generate" | "retry";
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -76,4 +78,27 @@ export function normalizeServiceBookingMeetingResponse(value: unknown): ServiceB
     generated_at: nullableTimestamp(value.generated_at, "generated_at"),
     manual_fallback: nullableString(value.manual_fallback, "manual_fallback"),
   };
+}
+
+/**
+ * Chooses the documented Enterprise Admin action without replacing an existing
+ * generated or manual meeting link.
+ */
+export function getServiceBookingMeetingGenerationAction(
+  value: Record<string, unknown> | null | undefined,
+): ServiceBookingMeetingGenerationAction | null {
+  if (!value) return null;
+
+  const meetingLink = typeof value.meeting_link === "string" && value.meeting_link.trim()
+    ? value.meeting_link.trim()
+    : typeof value.url === "string" && value.url.trim()
+      ? value.url.trim()
+      : null;
+  if (meetingLink) return null;
+
+  const status = typeof value.status === "string" ? value.status.trim().toLowerCase() : "";
+  const needsAttention = value.needs_attention === true;
+  if (needsAttention || status === "failed" || status === "error") return "retry";
+  if (status === "" || status === "none" || status === "manual") return "generate";
+  return null;
 }

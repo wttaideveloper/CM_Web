@@ -13,12 +13,17 @@ vi.mock("next/navigation", () => ({
 }));
 
 const queryOptions: Array<{ queryKey: readonly unknown[]; enabled?: boolean }> = [];
+const mutation = { error: null as unknown, isPending: false, mutate: vi.fn() };
+const invalidateQueries = vi.fn();
+let mutationOptions: { onSettled?: (data: unknown, error: unknown, variables: { id: string } | undefined) => Promise<void> | void } | null = null;
 let detail = {} as ServiceBookingDetail;
 let meetingData: Record<string, unknown> | null = null;
 let meetingError: unknown = null;
 let meetingPending = false;
 
 vi.mock("@tanstack/react-query", () => ({
+  useMutation: vi.fn((options: typeof mutationOptions) => { mutationOptions = options; return mutation; }),
+  useQueryClient: vi.fn(() => ({ invalidateQueries })),
   useQuery: vi.fn((options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryOptions.push(options);
     if (options.queryKey[0] === "enterprise-service-booking-history") {
@@ -34,6 +39,8 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("../service-booking.service", () => ({
   getServiceBookingDetail: vi.fn(),
   getServiceBookingHistory: vi.fn(),
+  generateServiceBookingMeeting: vi.fn(),
+  serviceBookingMeetingGenerationErrorMessage: vi.fn(() => "Meeting generation failed."),
   ServiceBookingApiError: class ServiceBookingApiError extends Error {},
 }));
 
@@ -95,11 +102,11 @@ const makeDetail = (status: ServiceBookingDetail["status"]): ServiceBookingDetai
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
-function renderPanel(enabled = true, autoScrollToDetails = false) {
+function renderPanel(enabled = true, autoScrollToDetails = false, variant: "enterprise" | "provider" = "enterprise") {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  act(() => root?.render(<ServiceBookingDetailsPanel bookingId="booking-1" enabled={enabled} autoScrollToDetails={autoScrollToDetails} onClearSelection={vi.fn()} />));
+  act(() => root?.render(<ServiceBookingDetailsPanel bookingId="booking-1" enabled={enabled} autoScrollToDetails={autoScrollToDetails} variant={variant} onClearSelection={vi.fn()} />));
 }
 
 beforeEach(() => {
@@ -109,6 +116,11 @@ beforeEach(() => {
   meetingData = null;
   meetingError = null;
   meetingPending = false;
+  mutation.error = null;
+  mutation.isPending = false;
+  mutation.mutate.mockReset();
+  invalidateQueries.mockReset();
+  mutationOptions = null;
 });
 
 afterEach(() => {
@@ -198,7 +210,8 @@ describe("ServiceBookingDetailsPanel", () => {
     expect(container?.textContent).toContain("Meeting ready");
     expect(container?.textContent).toContain("Google Meet");
     expect(container?.textContent).toContain("generated");
-    expect(container?.textContent).not.toContain("Retry meeting");
+    expect(container?.textContent).not.toContain("Retry generation");
+    expect(container?.textContent).not.toContain("Generate meeting");
 
     if (root) act(() => root?.unmount());
     container?.remove();
@@ -218,6 +231,51 @@ describe("ServiceBookingDetailsPanel", () => {
     renderPanel();
     expect(container?.textContent).toContain("Meeting generation failed");
     expect(container?.textContent).toContain("Provider authorization expired");
+  });
+
+  it("shows Enterprise Admin generation actions but keeps Provider details read-only", () => {
+    detail.meeting = { provider: null, status: "none", link_source: "none", needs_attention: false };
+    renderPanel();
+    expect(container?.textContent).toContain("Generate meeting");
+    const generateButton = Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent?.includes("Generate meeting"));
+    act(() => generateButton?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+
+    if (root) act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    mutation.mutate.mockReset();
+
+    detail.meeting = { provider: null, status: "none", link_source: "none", needs_attention: false };
+    renderPanel(true, false, "provider");
+    expect(container?.textContent).not.toContain("Generate meeting");
+    expect(container?.textContent).not.toContain("Retry generation");
+    expect(mutation.mutate).not.toHaveBeenCalled();
+  });
+
+  it("exposes Retry generation only for failed manual-fallback state", () => {
+    detail.meeting = { provider: "Google Meet", status: "failed", link_source: "none", needs_attention: true, manual_fallback: "https://fallback.example.test" };
+    renderPanel();
+    expect(container?.textContent).toContain("Retry generation");
+    expect(container?.textContent).toContain("https://fallback.example.test");
+    expect(container?.textContent).toContain("Refresh meeting status");
+  });
+
+  it("disables generation while the explicit mutation is pending", () => {
+    mutation.isPending = true;
+    detail.meeting = { provider: null, status: "none", link_source: "none", needs_attention: false };
+    renderPanel();
+    const generateButton = Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent?.includes("Generating meeting"));
+    expect(generateButton?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("refreshes booking and meeting queries after generation settles", async () => {
+    detail.meeting = { provider: null, status: "none", link_source: "none", needs_attention: false };
+    renderPanel();
+    await act(async () => { await mutationOptions?.onSettled?.(null, new Error("provider unavailable"), { id: "booking-1" }); });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["enterprise-service-booking-detail", "booking-1"] });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["service-booking-meeting", "booking-1"] });
   });
 
   it("scrolls to the loaded detail panel and honors the reduced-motion preference", () => {
