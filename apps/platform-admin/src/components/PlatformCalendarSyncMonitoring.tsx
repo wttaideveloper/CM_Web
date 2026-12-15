@@ -6,6 +6,7 @@ import {
   getPlatformCalendarSyncOverview,
   platformCalendarSyncErrorMessage,
 } from "@/lib/platform-calendar-sync-monitoring";
+import PlatformIntegrationReadiness from "./PlatformIntegrationReadiness";
 import PlatformMeetingProvidersPanel from "./PlatformMeetingProvidersPanel";
 
 const OVERVIEW_QUERY_KEY = ["platform", "calendar-sync", "overview"] as const;
@@ -31,6 +32,7 @@ export default function PlatformCalendarSyncMonitoring() {
       {query.isPending ? <LoadingState /> : null}
       {query.isError ? <ErrorState message={platformCalendarSyncErrorMessage(query.error)} onRetry={() => void query.refetch()} /> : null}
       {query.data ? <OverviewContent overview={query.data} /> : null}
+      <PlatformIntegrationReadiness />
       <PlatformMeetingProvidersPanel />
     </main>
   );
