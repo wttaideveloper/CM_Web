@@ -1,5 +1,20 @@
 export { CurrentEnterpriseProvider, useCurrentEnterprise } from "./CurrentEnterpriseContext";
+export { isEnterpriseOnboardingExemptRoute } from "./enterprise-route-access";
+export { EnterpriseOnboardingBoundary, type EnterpriseOnboardingCopy } from "./EnterpriseOnboardingBoundary";
 export { TenantProvider, useTenant } from "./TenantContext";
+export {
+  EnterpriseOnboardingApiError,
+  enterpriseOnboardingErrorKind,
+  getEnterpriseSetupState,
+  normalizeEnterpriseSetupState,
+  setupEnterprise,
+  type EnterpriseSetupPrefill,
+  type EnterpriseSetupRequest,
+  type EnterpriseSetupResult,
+  type EnterpriseSetupState,
+  type EnterpriseSetupStateName,
+  type EnterpriseSetupTenant,
+} from "./enterprise-onboarding.service";
 export {
   getTenantMe,
   getTenantMembers,

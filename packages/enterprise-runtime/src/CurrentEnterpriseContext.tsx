@@ -1,83 +1,69 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
 import { useAuth } from "@ihp/auth";
-import { searchEnterprisesByTenantId, type EnterpriseDto } from "@ihp/enterprises";
+import type { EnterpriseDto } from "@ihp/enterprises";
 
 import { useTenant } from "./TenantContext";
+import {
+  getEnterpriseSetupState,
+  type EnterpriseSetupState,
+} from "./enterprise-onboarding.service";
 
 type CurrentEnterpriseContextValue = {
   currentEnterprise: EnterpriseDto | null;
   enterpriseId: string | null;
   isLoadingEnterprise: boolean;
   enterpriseError: string | null;
+  enterpriseSetupState: EnterpriseSetupState | null;
+  enterpriseResolutionError: unknown;
   refreshCurrentEnterprise: () => Promise<void>;
 };
 
 const CurrentEnterpriseContext = createContext<CurrentEnterpriseContextValue | null>(null);
 
 export function CurrentEnterpriseProvider({ children }: { children: ReactNode }) {
-  const { authenticated } = useAuth();
+  const { authenticated, authReady, userId } = useAuth();
   const { tenantId, isLoadingTenant, tenantError } = useTenant();
-  const [currentEnterprise, setCurrentEnterprise] = useState<EnterpriseDto | null>(null);
-  const [isLoadingEnterprise, setIsLoadingEnterprise] = useState(true);
-  const [enterpriseError, setEnterpriseError] = useState<string | null>(null);
+  const enabled = authenticated && authReady && !isLoadingTenant && Boolean(tenantId);
+  const enterpriseQuery = useQuery({
+    queryKey: ["enterprise", "me", userId ?? "unauthenticated", tenantId ?? "unresolved"],
+    queryFn: ({ signal }) => getEnterpriseSetupState(signal),
+    enabled,
+    staleTime: 30_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+  const enterpriseSetupState = enabled ? enterpriseQuery.data ?? null : null;
+  const currentEnterprise: EnterpriseDto | null = enterpriseSetupState?.state === "ready"
+    ? enterpriseSetupState.enterprise
+    : null;
+  const isLoadingEnterprise = authenticated && (isLoadingTenant || (enabled && enterpriseQuery.isPending));
+  const enterpriseResolutionError = enabled && enterpriseQuery.isError ? enterpriseQuery.error : null;
 
   const refreshCurrentEnterprise = useCallback(async () => {
-    if (!authenticated) {
-      setCurrentEnterprise(null);
-      setEnterpriseError(null);
-      setIsLoadingEnterprise(false);
-      return;
-    }
+    if (!enabled) return;
+    const result = await enterpriseQuery.refetch();
+    if (result.error) throw result.error;
+  }, [enabled, enterpriseQuery]);
 
-    if (isLoadingTenant) {
-      setCurrentEnterprise(null);
-      setEnterpriseError(null);
-      setIsLoadingEnterprise(true);
-      return;
-    }
-
-    if (!tenantId) {
-      setCurrentEnterprise(null);
-      setEnterpriseError(tenantError ?? "No organization is available for this account.");
-      setIsLoadingEnterprise(false);
-      return;
-    }
-
-    setIsLoadingEnterprise(true);
-    setEnterpriseError(null);
-
-    try {
-      const enterprises = await searchEnterprisesByTenantId(tenantId);
-
-      if (enterprises.length === 0) {
-        setCurrentEnterprise(null);
-        setEnterpriseError("No enterprise is linked to this organization yet.");
-        return;
-      }
-
-      if (enterprises.length > 1) {
-        setCurrentEnterprise(null);
-        setEnterpriseError("Multiple enterprises are linked to this organization. Enterprise selection is required.");
-        return;
-      }
-
-      setCurrentEnterprise(enterprises[0]);
-    } catch (error) {
-      setCurrentEnterprise(null);
-      setEnterpriseError(error instanceof Error ? error.message : "Unable to resolve the current enterprise.");
-    } finally {
-      setIsLoadingEnterprise(false);
-    }
-  }, [authenticated, isLoadingTenant, tenantError, tenantId]);
-
-  useEffect(() => {
-    // Enterprise resolution intentionally follows tenant loading rather than session loading.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refreshCurrentEnterprise();
-  }, [refreshCurrentEnterprise]);
+  const enterpriseError = enterpriseResolutionError instanceof Error
+    ? enterpriseResolutionError.message
+    : tenantError
+      ? tenantError
+      : enterpriseSetupState?.state === "multiple"
+        ? "Multiple enterprises are linked to this organization. Contact support before selecting one."
+        : enterpriseSetupState?.state === "deactivated"
+          ? "The linked enterprise is unavailable. Contact support before continuing."
+          : enterpriseSetupState?.state === "tenant_not_active"
+            ? "The organization is not active yet. Complete organization approval before setting up an enterprise."
+            : enterpriseSetupState?.state === "setup_required"
+              ? "The tenant owner must complete enterprise setup before this portal is available."
+              : enterpriseQuery.isError || (!isLoadingTenant && authenticated && !tenantId)
+                ? "Unable to resolve the current enterprise."
+                : null;
 
   const value = useMemo<CurrentEnterpriseContextValue>(
     () => ({
@@ -85,9 +71,11 @@ export function CurrentEnterpriseProvider({ children }: { children: ReactNode })
       enterpriseId: currentEnterprise?.id ?? null,
       isLoadingEnterprise,
       enterpriseError,
+      enterpriseSetupState,
+      enterpriseResolutionError,
       refreshCurrentEnterprise,
     }),
-    [currentEnterprise, enterpriseError, isLoadingEnterprise, refreshCurrentEnterprise],
+    [currentEnterprise, enterpriseError, enterpriseResolutionError, enterpriseSetupState, isLoadingEnterprise, refreshCurrentEnterprise],
   );
 
   return <CurrentEnterpriseContext.Provider value={value}>{children}</CurrentEnterpriseContext.Provider>;

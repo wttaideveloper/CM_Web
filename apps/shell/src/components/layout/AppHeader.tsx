@@ -171,6 +171,7 @@ function getInitials(name: string | undefined, email: string | undefined) {
 type AppHeaderProps = {
   onMenuClick: () => void;
   header: ShellHeaderConfig;
+  restrictEnterpriseActions?: boolean;
 };
 
 type HeaderRealtimeState = Pick<
@@ -188,19 +189,20 @@ type HeaderRealtimeState = Pick<
 
 const noOpRealtimeAction = async () => undefined;
 
-export default function AppHeader({ onMenuClick, header }: AppHeaderProps) {
-  return <AppHeaderContent onMenuClick={onMenuClick} header={header} />;
+export default function AppHeader({ onMenuClick, header, restrictEnterpriseActions = false }: AppHeaderProps) {
+  return <AppHeaderContent onMenuClick={onMenuClick} header={header} restrictEnterpriseActions={restrictEnterpriseActions} />;
 }
 
-export function RealtimeAppHeader({ onMenuClick, header }: AppHeaderProps) {
+export function RealtimeAppHeader({ onMenuClick, header, restrictEnterpriseActions = false }: AppHeaderProps) {
   const realtime = useAdminSocket();
 
-  return <AppHeaderContent onMenuClick={onMenuClick} header={header} realtime={realtime} />;
+  return <AppHeaderContent onMenuClick={onMenuClick} header={header} restrictEnterpriseActions={restrictEnterpriseActions} realtime={realtime} />;
 }
 
 function AppHeaderContent({
   onMenuClick,
   header,
+  restrictEnterpriseActions = false,
   realtime,
 }: AppHeaderProps & { realtime?: HeaderRealtimeState }) {
   const router = useRouter();
@@ -230,6 +232,10 @@ function AppHeaderContent({
   const hasMoreNotifications =
     notificationPagination !== null &&
     notificationPagination.page < notificationPagination.total_pages;
+  const showEnterpriseHeaderActions = header.portal !== "enterprise" || !restrictEnterpriseActions;
+  const visibleProfileItems = restrictEnterpriseActions
+    ? header.profileItems.filter((item) => item.label === "View Profile" || item.action === "logout")
+    : header.profileItems;
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -321,6 +327,7 @@ function AppHeaderContent({
         <button
           type="button"
           onClick={onMenuClick}
+          hidden={restrictEnterpriseActions}
           className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] lg:hidden"
           aria-label="Open menu"
         >
@@ -359,7 +366,7 @@ function AppHeaderContent({
       )}
       right={(
         <>
-        <div className="relative">
+        {showEnterpriseHeaderActions ? <div className="relative">
           <button
             type="button"
             onClick={() => toggleMenu("notifications")}
@@ -477,9 +484,9 @@ function AppHeaderContent({
               <ChevronRightIcon />
             </Link>
           </div>
-        </div>
+        </div> : null}
 
-        {messagesRoute ? (
+        {showEnterpriseHeaderActions && messagesRoute ? (
           <Link
             href={messagesRoute}
             className="relative flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]"
@@ -495,7 +502,7 @@ function AppHeaderContent({
           </Link>
         ) : null}
 
-        <div className="relative">
+        {showEnterpriseHeaderActions ? <div className="relative">
           <button
             type="button"
             onClick={() => toggleMenu("settings")}
@@ -525,7 +532,7 @@ function AppHeaderContent({
               </button>
             ))}
           </div>
-        </div>
+        </div> : null}
 
         <div className="relative">
           <button
@@ -545,7 +552,7 @@ function AppHeaderContent({
                 : "pointer-events-none scale-95 opacity-0"
             }`}
           >
-            {header.profileItems.map((item) => (
+            {visibleProfileItems.map((item) => (
               <button
                 key={item.label}
                 type="button"

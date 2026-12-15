@@ -1,0 +1,41 @@
+/** English Enterprise onboarding copy for the Enterprise Admin guard. */
+const enterpriseOnboardingEnglish = {
+  title: "Set up your Enterprise",
+  description: "Confirm the business details for your organization before continuing to the Enterprise dashboard.",
+  prefillDescription: "These details were provided during organization registration. Review them and correct anything that has changed.",
+  shortName: "Business short name",
+  legalName: "Business legal name",
+  email: "Business email",
+  currency: "Base currency",
+  optional: "optional",
+  submit: "Create Enterprise",
+  submitting: "Creating Enterprise...",
+  retry: "Retry resolution",
+  completed: "Enterprise setup completed. Resolving your dashboard...",
+  completedRetry: "Enterprise setup completed, but the current Enterprise could not be refreshed yet. Retry resolution before submitting again.",
+  profileReminder: {
+    title: "Complete your Enterprise profile",
+    description: "A few important details are still missing. Adding them helps your team and customers understand this Enterprise.",
+    missingLabel: "Missing information",
+    fields: { description: "Business description", phone: "Business phone", category: "Business category", address: "Business address", primaryContactName: "Primary contact name" },
+    edit: "Edit Enterprise",
+    maybeLater: "Maybe later",
+  },
+  loadingTitle: "Loading Enterprise...",
+  loadingDescription: "Please wait while we resolve your organization's Enterprise.",
+  unavailableTitle: "Enterprise unavailable",
+  noEnterprise: "No Enterprise is linked to this organization yet.",
+  ownerRequired: "Only the tenant owner can complete Enterprise setup.",
+  tenantInactive: "This organization is not active yet. Complete organization approval before continuing.",
+  multiple: "Multiple Enterprises are linked to this organization. Contact support before selecting one.",
+  deactivated: "The linked Enterprise is deactivated. Contact support before continuing.",
+  errors: {
+    emailUsed: "That business email is already used by another Enterprise.",
+    invalid: "Review the required fields and enter a valid business email.",
+    unauthorized: "Your account is not authorized to complete Enterprise setup.",
+    unavailable: "Enterprise setup is temporarily unavailable. Please retry shortly.",
+    generic: "Enterprise setup could not be completed. Please retry.",
+  },
+} as const;
+
+export default enterpriseOnboardingEnglish;

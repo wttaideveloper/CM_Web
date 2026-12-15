@@ -1,14 +1,18 @@
 "use client";
 
 import { EnterpriseDetailsScreen } from "@ihp/enterprises";
+import { resolveEnterprisePortalRole, useAuth } from "@ihp/auth";
+import { useTranslation } from "react-i18next";
 
 import {
   loadEnterpriseProductSummaries,
   loadEnterpriseServiceSummaries,
 } from "@/adapters/enterprise-screen-loaders";
-import CurrentEnterpriseGuard from "@/components/CurrentEnterpriseGuard";
+import CurrentEnterpriseGuard, { buildEnterpriseProfileReminderCopy } from "@/components/CurrentEnterpriseGuard";
 
 export default function EnterprisePage() {
+  const { user } = useAuth();
+  const { t } = useTranslation("enterpriseOnboarding");
   return (
     <CurrentEnterpriseGuard>
       {({ enterpriseId }) => (
@@ -21,6 +25,7 @@ export default function EnterprisePage() {
           serviceCreateHref="/admin/services/create"
           enterpriseProductsLoader={loadEnterpriseProductSummaries}
           enterpriseServicesLoader={loadEnterpriseServiceSummaries}
+          profileReminder={{ canEdit: resolveEnterprisePortalRole(user?.membership?.tenantRole ?? user?.roles?.tenantRole) === "owner", copy: buildEnterpriseProfileReminderCopy(t) }}
           emptyValue="—"
         />
       )}

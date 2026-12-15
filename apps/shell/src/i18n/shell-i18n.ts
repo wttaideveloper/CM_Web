@@ -6,6 +6,7 @@ import { enterpriseEventsEnglish } from "@ihp/enterprise-events";
 import { enterpriseTrainingsEnglish } from "@ihp/enterprise-trainings";
 import { productTaxClassEnglish } from "@ihp/products";
 import { groupChatSpeechEnglish } from "@ihp/messaging/locales/en";
+import enterpriseOnboardingEnglish from "./locales/en/enterprise-onboarding";
 
 if (!i18n.isInitialized) {
   void i18n.use(initReactI18next).init({
@@ -16,6 +17,7 @@ if (!i18n.isInitialized) {
         enterpriseTrainings: enterpriseTrainingsEnglish,
         productTaxClass: productTaxClassEnglish,
         groupChatSpeech: groupChatSpeechEnglish,
+        enterpriseOnboarding: enterpriseOnboardingEnglish,
       },
     },
     lng: "en",
