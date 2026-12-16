@@ -18,6 +18,7 @@ import {
   updateCalendarSyncSettings,
 } from "./calendar-sync.service";
 import type { CalendarSyncCalendar, CalendarSyncItemList, CalendarSyncInviteList, CalendarSyncStatus } from "./calendar-sync.models";
+import { formatCalendarSyncTimestamp as formatTimestamp } from "./calendar-sync-formatters";
 
 const ITEMS_PAGE_SIZE = 50;
 const INVITES_PAGE_SIZE = 50;
@@ -132,5 +133,3 @@ function Pagination({ page, totalPages, onPageChange }: { page: number; totalPag
 function StateMessage({ title, error = false, onRetry }: { title: string; error?: boolean; onRetry?: () => void }) { return <div className={`mt-4 rounded-xl border p-4 text-sm ${error ? "border-[#f3d5d1] bg-[#fff7f6] text-[#8f3b2f]" : "border-[#edf3f0] bg-[#f9fcfa] text-[#52736a]"}`} role={error ? "alert" : "status"}>{title}{onRetry ? <button type="button" onClick={onRetry} className="ml-3 font-bold underline">Retry</button> : null}</div>; }
 
 function Notice({ children, tone }: { children: ReactNode; tone: "info" | "success" | "warning" }) { const styles = tone === "warning" ? "border-[#e8d9a8] bg-[#fffaf0] text-[#805900]" : tone === "success" ? "border-[#bce8d1] bg-[#effaf4] text-[#167550]" : "border-[#cfe4da] bg-[#f4fbf7] text-[#31594d]"; return <div role="status" className={`rounded-xl border px-4 py-3 text-sm font-medium ${styles}`}>{children}</div>; }
-
-function formatTimestamp(value: string | null): string { if (!value) return "Not provided"; const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleString(); }

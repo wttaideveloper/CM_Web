@@ -47,6 +47,63 @@ const item = {
   updated_at: "2026-12-03T04:30:00Z",
 };
 
+const populatedSynchronizationHistoryResponse = {
+  items: [{
+    id: "44444444-4444-4444-8444-444444444444",
+    resource_type: "event",
+    resource_id: "55555555-5555-4555-8555-555555555555",
+    scope: null,
+    title: "Google Calendar event",
+    starts_at: "2026-12-03T10:00:00+05:30",
+    provider: "google",
+    external_id: "google-event-1",
+    status: "synced",
+    attempts: 0,
+    last_error: null,
+    synced_at: "2026-12-03T04:30:00Z",
+    updated_at: "2026-12-03T04:30:00Z",
+  }],
+  total: 1,
+  page: 1,
+  page_size: 50,
+};
+
+const populatedInvitationHistoryResponse = {
+  items: [
+    {
+      id: "66666666-6666-4666-8666-666666666666",
+      recipient_email: "customer@example.com",
+      method: "REQUEST",
+      sequence: 1,
+      resource_type: "service_booking",
+      resource_id: "77777777-7777-4777-8777-777777777777",
+      scope: null,
+      status: "sent",
+      attempts: 0,
+      last_error: null,
+      sent_at: "2026-12-03T04:30:00Z",
+      created_at: "2026-12-03T04:29:00Z",
+    },
+    {
+      id: "88888888-8888-4888-8888-888888888888",
+      recipient_email: "customer@example.com",
+      method: "CANCEL",
+      sequence: 2,
+      resource_type: "service_booking",
+      resource_id: "77777777-7777-4777-8777-777777777777",
+      scope: null,
+      status: "sent",
+      attempts: 0,
+      last_error: null,
+      sent_at: null,
+      created_at: "2026-12-03T04:31:00Z",
+    },
+  ],
+  total: 2,
+  page: 1,
+  page_size: 50,
+};
+
 describe("Calendar Sync response contracts", () => {
   it("normalizes a connected status and preserves provider availability", () => {
     expect(normalizeCalendarSyncStatus(status)).toEqual(status);
@@ -94,6 +151,21 @@ describe("Calendar Sync response contracts", () => {
     }).items[0]?.method).toBe("REQUEST");
   });
 
+  it("accepts the populated staging synchronization history shape with nullable item fields", () => {
+    const normalized = normalizeCalendarSyncItems(populatedSynchronizationHistoryResponse);
+    expect(normalized).toEqual(populatedSynchronizationHistoryResponse);
+    expect(normalized.items[0]?.scope).toBeNull();
+    expect(normalized.items[0]?.last_error).toBeNull();
+  });
+
+  it("accepts populated invitation history with nullable fields and both invitation methods", () => {
+    const normalized = normalizeCalendarSyncInvites(populatedInvitationHistoryResponse);
+    expect(normalized).toEqual(populatedInvitationHistoryResponse);
+    expect(normalized.items.map((invite) => invite.method)).toEqual(["REQUEST", "CANCEL"]);
+    expect(normalized.items[0]?.scope).toBeNull();
+    expect(normalized.items[1]?.sent_at).toBeNull();
+  });
+
   it("normalizes connect, resync and retry responses", () => {
     expect(normalizeCalendarSyncConnectResponse({ provider: "google", authorization_url: "https://accounts.google.com/oauth", expires_in_seconds: 300 }).expires_in_seconds).toBe(300);
     expect(normalizeCalendarSyncResyncResult({ created: 1, updated: 2, removed: 0, failed: 1, skipped: 3 }).failed).toBe(1);
@@ -105,7 +177,9 @@ describe("Calendar Sync response contracts", () => {
     expect(() => normalizeCalendarSyncItems({ items: [item], total: -1, page: 1, page_size: 50 })).toThrow();
     expect(() => normalizeCalendarSyncItems({ items: [item], total: 1, page: 0, page_size: 50 })).toThrow();
     expect(() => normalizeCalendarSyncItems({ items: [{ ...item, attempts: -1 }], total: 1, page: 1, page_size: 50 })).toThrow();
+    expect(() => normalizeCalendarSyncItems({ items: [{ ...item, scope: "" }], total: 1, page: 1, page_size: 50 })).toThrow(/scope/);
     expect(() => normalizeCalendarSyncInvites({ items: [], total: 0, page: 1, page_size: 50 })).not.toThrow();
+    expect(() => normalizeCalendarSyncInvites({ items: [{ ...populatedInvitationHistoryResponse.items[0], scope: "" }], total: 1, page: 1, page_size: 50 })).toThrow(/scope/);
     expect(() => normalizeCalendarSyncInvites({ items: [{ ...item, method: "INVALID" }], total: 1, page: 1, page_size: 50 })).toThrow();
   });
 });
