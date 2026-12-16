@@ -76,6 +76,7 @@ function isModuleEnabled(key: string, values: CreateEventFormValues): boolean {
 
 function hasValue(value: unknown, requiredBoolean = false): boolean {
   if (value === null || value === undefined) return false;
+  if (typeof value === "number") return Number.isFinite(value);
   if (typeof value === "string") return value.trim() !== "";
   if (Array.isArray(value)) {
     return value.some((item) => {

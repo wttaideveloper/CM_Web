@@ -134,7 +134,7 @@ export function formatEventScheduleDateTime(value: string | null | undefined, ti
   }).formatToParts(parsed.date);
   const getPart = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
 
-  return `${getPart("day")} ${getPart("month")} ${getPart("year")} · ${getPart("hour")}:${getPart("minute")} ${getPart("dayPeriod")}`.trim();
+  return `${getPart("day")} ${getPart("month")} ${getPart("year")} · ${getPart("hour")}:${getPart("minute")} ${getPart("dayPeriod").toUpperCase()}`.trim();
 }
 
 /** Formats UTC attendance audit timestamps in the browser's local timezone. */

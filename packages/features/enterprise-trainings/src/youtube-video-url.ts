@@ -1,3 +1,21 @@
+/** Returns a privacy-enhanced Vimeo embed URL for supported Vimeo watch links. */
+export function getVimeoEmbedUrl(value: string): string | null {
+  const input = value.trim();
+  if (!input) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(input.includes("://") ? input : `https://${input}`);
+  } catch {
+    return null;
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  if (hostname !== "vimeo.com" && hostname !== "player.vimeo.com") return null;
+  const videoId = parsed.pathname.split("/").filter(Boolean).find((segment) => /^\d+$/.test(segment));
+  return videoId ? `https://player.vimeo.com/video/${videoId}` : null;
+}
+
 /** Return a privacy-enhanced YouTube embed URL for supported YouTube watch links. */
 export function getYouTubeEmbedUrl(value: string): string | null {
   const input = value.trim();

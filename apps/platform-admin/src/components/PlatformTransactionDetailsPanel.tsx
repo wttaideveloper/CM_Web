@@ -1,140 +1,158 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { usePlatformEnterpriseTenants } from "@ihp/platform-enterprises";
+import { formatMoneyCellValue, ShortId, StatusPill } from "@ihp/ui";
 import {
-  CommerceApiError,
   getPayment,
-  getPaymentGatewayTransactions,
-  type CommerceJsonValue,
   type PaymentResponse,
 } from "@ihp/commerce";
 
 import { getPaymentStatusLabel, getTransactionActionLabel } from "./platform-transactions";
 import { platformCommerceRequest } from "@/lib/platform-commerce-client";
+import { PaymentReviewActions } from "./PlatformTransactionReviewActions";
+import PlatformPaymentCancelAction from "./PlatformPaymentCancelAction";
+import PlatformPaymentClearingPanel from "./PlatformPaymentClearingPanel";
+import {
+  DetailField,
+  DetailReferenceField,
+  DownloadInvoiceButton,
+  formatDateTime,
+  formatLabel,
+  PaymentLines,
+  TaxBreakdown,
+} from "./PlatformTransactionDetailsParts";
 
-type PlatformTransactionDetailsPanelProps = {
-  paymentId: string;
-  onClose: () => void;
-};
-
-/** Loads and displays read-only payment and gateway details for a selected payment. */
-export default function PlatformTransactionDetailsPanel({ paymentId, onClose }: PlatformTransactionDetailsPanelProps) {
-  const paymentQuery = useQuery({
-    queryKey: ["commerce", "payment", paymentId],
-    queryFn: () => getPayment(paymentId, platformCommerceRequest),
-    enabled: Boolean(paymentId),
-    retry: false,
-    staleTime: 30_000,
-  });
-  const gatewayQuery = useQuery({
-    queryKey: ["commerce", "payment", paymentId, "gateway-transactions"],
-    queryFn: () => getPaymentGatewayTransactions(paymentId, platformCommerceRequest),
-    enabled: Boolean(paymentId),
-    retry: false,
-    staleTime: 30_000,
-  });
-
+export default function PlatformTransactionDetailsPanel({ paymentId, onClose }: { paymentId: string; onClose: () => void }) {
+  const query = useQuery({ queryKey: ["platform-commerce", "payments", "detail", paymentId], queryFn: () => getPayment(paymentId, platformCommerceRequest), retry: false, staleTime: 30_000 });
   return (
-    <section className="mt-5 rounded-2xl border border-[#d7e5df] bg-[#f9fcfa] p-5" aria-labelledby="transaction-details-title">
+    <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" role="region" aria-labelledby="payment-detail-title" aria-busy={query.isFetching}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 id="transaction-details-title" className="text-lg font-bold text-[#06201c]">Transaction details</h2>
-          <p className="mt-1 break-all text-sm text-[#52736a]">Payment ID: {paymentId}</p>
+          <h2 id="payment-detail-title" className="text-lg font-bold text-[#06201c]">Payment details</h2>
+          <p className="mt-1 text-sm text-[#52736a]">Payment <ShortId value={paymentId} /></p>
         </div>
         <button type="button" onClick={onClose} className="rounded-full border border-[#d7e5df] px-3 py-1.5 text-sm font-semibold text-[#52736a]">Close</button>
       </div>
-
-      <div className="mt-4 space-y-4">
-        {paymentQuery.isPending ? <LoadingBlock label="Loading payment details..." /> : null}
-        {paymentQuery.isError ? <ErrorBlock error={paymentQuery.error} onRetry={() => paymentQuery.refetch()} label="Payment details" isRetrying={paymentQuery.isFetching} /> : null}
-        {paymentQuery.data ? <PaymentDetails payment={paymentQuery.data} /> : null}
-
-        {gatewayQuery.isPending ? <LoadingBlock label="Loading gateway transaction history..." /> : null}
-        {gatewayQuery.isError ? <ErrorBlock error={gatewayQuery.error} onRetry={() => gatewayQuery.refetch()} label="Gateway transaction history" isRetrying={gatewayQuery.isFetching} /> : null}
-        {gatewayQuery.data !== undefined && !gatewayQuery.isError ? <GatewayHistory value={gatewayQuery.data} /> : null}
-      </div>
+      {query.isPending ? <p className="mt-4 text-sm text-[#52736a]" role="status">Loading payment details...</p> : null}
+      {query.isError ? <p className="mt-4 text-sm text-[#b42318]" role="alert">Payment details could not be loaded.</p> : null}
+      {query.data ? <PaymentDetails payment={query.data} /> : null}
     </section>
   );
 }
-
 function PaymentDetails({ payment }: { payment: PaymentResponse }) {
+  const tenantsQuery = usePlatformEnterpriseTenants();
+  const tenantName = payment.tenant_id ? tenantsQuery.data?.items?.find((tenant) => tenant.id === payment.tenant_id)?.name : null;
   const fields = [
-    ["Status", getPaymentStatusLabel(payment)],
-    ["Purchase type", payment.purchase_type],
-    ["Purchase reference", payment.purchase_id],
-    ["Customer reference", payment.customer_email ?? payment.customer_user_id ?? "Not supplied"],
-    ["Enterprise / tenant", payment.tenant_id ?? "Not supplied"],
-    ["Original amount", `${payment.total_amount} ${payment.item_currency}`],
-    ["Charged amount", `${payment.charge_total} ${payment.charge_currency}`],
-    ["Base-currency amount", `${payment.base_total} ${payment.base_currency}`],
-    ["Exchange rate", payment.exchange_rate],
-    ["Refunded amount", `${payment.refunded_amount} ${payment.charge_currency}`],
-    ["Refundable amount", `${payment.refundable_amount} ${payment.charge_currency}`],
-    ["Gateway / provider", payment.provider],
+    ["Purchase type", formatLabel(payment.purchase_type)],
+    ["Original amount", formatMoneyCellValue(payment.total_amount, payment.item_currency) ?? "Not supplied"],
+    ["Charged amount", formatMoneyCellValue(payment.charge_total, payment.charge_currency) ?? "Not supplied"],
+    ["Tax amount", formatMoneyCellValue(payment.tax_amount, payment.item_currency) ?? "Not supplied"],
+    ["Charged tax", formatMoneyCellValue(payment.charge_tax, payment.charge_currency) ?? "Not supplied"],
+    ["Tax exempt", payment.is_tax_exempt ? "Yes" : "No"],
+    ["Reverse charge", payment.reverse_charge ? "Yes" : "No"],
+    ["Base-currency amount", formatMoneyCellValue(payment.base_total, payment.base_currency) ?? "Not supplied"],
+    ["Exchange rate", formatExchangeRate(payment)],
+    ["Refunded amount", formatMoneyCellValue(payment.refunded_amount, payment.charge_currency) ?? "Not supplied"],
+    ["Refundable amount", formatMoneyCellValue(payment.refundable_amount, payment.charge_currency) ?? "Not supplied"],
+    ["Gateway / provider", formatLabel(payment.provider)],
     ["Payment attempt", String(payment.attempt_no)],
-    ["Invoice reference", payment.invoice_id ?? "Not supplied"],
-    ["Created at", payment.created_at],
+    ["Created at", formatDateTime(payment.created_at)],
   ] as const;
+  const customerName = payment.customer_name?.trim() || payment.user_name?.trim() || payment.buyer_name?.trim() || "Not supplied";
+  const customerEmail = payment.customer_email?.trim() || payment.email?.trim() || "Not supplied";
 
   return (
     <div className="space-y-4">
+      {payment.needs_reconciliation ? (
+        <div role="status" className="rounded-xl border border-[#f5d59c] bg-[#fffaf0] px-4 py-3 text-sm font-medium text-[#8a5300]">
+          This payment is flagged for reconciliation while gateway confirmation is pending.
+        </div>
+      ) : null}
+      {payment.failure_message || payment.failure_code ? (
+        <div role="alert" className="rounded-xl border border-[#f3d5d1] bg-[#fff7f6] px-4 py-3 text-sm text-[#8f3b2f]">
+          <p className="font-semibold">Failure reason</p>
+          <p className="mt-0.5">{[payment.failure_code, payment.failure_message].filter(Boolean).join(" — ")}</p>
+        </div>
+      ) : null}
+
       <section aria-labelledby="payment-summary-title">
         <h3 id="payment-summary-title" className="text-sm font-bold uppercase tracking-wide text-[#52736a]">Payment summary</h3>
+        <div className="mt-2 flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-[#31594d]">Status</span><StatusPill status={payment.status} label={getPaymentStatusLabel(payment)} /></div>
         <dl className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <DetailReferenceField label="Payment ID" value={payment.id} />
+          <DetailReferenceField label="Purchase reference" value={payment.purchase_id} />
+          <DetailField label="Customer name" value={customerName} />
+          <DetailField label="Customer email" value={customerEmail} />
+          <div className="rounded-xl border border-[#edf3f0] bg-white p-3"><dt className="text-xs font-bold uppercase tracking-wide text-[#52736a]">Enterprise</dt><dd className="mt-1 text-sm text-[#31594d]">{tenantName ?? (payment.tenant_id ? "Enterprise" : "Not supplied")}{payment.tenant_id ? <span className="mt-1 block"><ShortId value={payment.tenant_id} /></span> : null}</dd></div>
+          <DetailField label="Invoice" value={payment.invoice_id ? "Issued" : payment.status === "failed" ? "Not issued (payment failed)" : "Not issued yet"} />
+          {payment.invoice_id ? <DetailReferenceField label="Invoice ID" value={payment.invoice_id} /> : null}
+          <PaymentPurchaseSummary payment={payment} />
           {fields.map(([label, value]) => <DetailField key={label} label={label} value={value} />)}
         </dl>
       </section>
 
-      <section aria-labelledby="payment-actions-title">
-        <h3 id="payment-actions-title" className="text-sm font-bold uppercase tracking-wide text-[#52736a]">Backend-provided actions</h3>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {(payment.actions ?? []).length === 0 ? <p className="text-sm text-[#52736a]">No actions were supplied.</p> : null}
-          {(payment.actions ?? []).map((action) => <button key={action} type="button" disabled className="rounded-full border border-[#d7e5df] px-3 py-1.5 text-xs font-semibold text-[#52736a] disabled:cursor-not-allowed disabled:opacity-60">{getTransactionActionLabel(action)}</button>)}
-        </div>
-      </section>
+      {(payment.actions ?? []).length > 0 ? (
+        <section aria-labelledby="payment-actions-title">
+          <h3 id="payment-actions-title" className="text-sm font-bold uppercase tracking-wide text-[#52736a]">Eligible actions</h3>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(payment.actions ?? []).filter((action) => action !== "download_invoice" && action !== "cancel").map((action) => (
+              <span key={action} className="inline-flex rounded-full bg-[#f1f5f3] px-3 py-1 text-xs font-semibold text-[#31594d]">
+                {getTransactionActionLabel(action)}
+              </span>
+            ))}
+            <PlatformPaymentCancelAction payment={payment} />
+            {(payment.actions ?? []).includes("download_invoice") && payment.invoice_id ? <DownloadInvoiceButton invoiceId={payment.invoice_id} /> : null}
+          </div>
+        </section>
+      ) : null}
 
+      {(payment.actions ?? []).includes("resolve") ? <PaymentReviewActions payment={payment} /> : null}
+      <PlatformPaymentClearingPanel paymentId={payment.id} paymentStatus={payment.status} />
       <TaxBreakdown payment={payment} />
+      <PaymentTaxSnapshot payment={payment} />
       <PaymentLines payment={payment} />
     </div>
   );
 }
 
-function TaxBreakdown({ payment }: { payment: PaymentResponse }) {
+function PaymentPurchaseSummary({ payment }: { payment: PaymentResponse }) {
+  const firstLine = payment.lines[0];
+  const additionalCount = Math.max(0, payment.lines.length - 1);
   return (
-    <section aria-labelledby="payment-tax-title">
-      <h3 id="payment-tax-title" className="text-sm font-bold uppercase tracking-wide text-[#52736a]">Tax breakdown</h3>
-      {payment.tax_breakdown.length === 0 ? <p className="mt-2 text-sm text-[#52736a]">No tax lines supplied.</p> : <div className="mt-2 overflow-x-auto rounded-xl border border-[#edf3f0] bg-white"><table className="min-w-[620px] w-full text-left text-sm"><caption className="sr-only">Tax breakdown for payment {payment.id}</caption><thead className="border-b border-[#edf3f0] text-xs uppercase text-[#52736a]"><tr><th className="px-3 py-2">Type</th><th className="px-3 py-2">Name</th><th className="px-3 py-2">Rate</th><th className="px-3 py-2">Taxable amount</th><th className="px-3 py-2">Tax amount</th></tr></thead><tbody>{payment.tax_breakdown.map((line, index) => <tr key={`${line.tax_type}-${line.name}-${index}`} className="border-b border-[#edf3f0]"><td className="px-3 py-2">{line.tax_type}</td><td className="px-3 py-2">{line.name}</td><td className="px-3 py-2">{line.rate}</td><td className="px-3 py-2">{line.taxable_amount} {payment.item_currency}</td><td className="px-3 py-2">{line.tax_amount} {payment.item_currency}</td></tr>)}</tbody></table></div>}
+    <div className="rounded-xl border border-[#edf3f0] bg-white p-3">
+      <dt className="text-xs font-bold uppercase tracking-wide text-[#52736a]">What the customer bought</dt>
+      <dd className="mt-1 text-sm font-medium text-[#31594d]">{firstLine?.description || formatLabel(payment.purchase_type)}</dd>
+      {firstLine ? <dd className="mt-1 text-xs text-[#52736a]">Quantity: {firstLine.quantity} · {formatLabel(firstLine.category)}</dd> : null}
+      {additionalCount > 0 ? <dd className="mt-1 text-xs text-[#52736a]">+ {additionalCount} more items</dd> : null}
+    </div>
+  );
+}
+
+function PaymentTaxSnapshot({ payment }: { payment: PaymentResponse }) {
+  const record = payment as unknown as {
+    tax_snapshot?: { provider?: string; calculation_id?: string; tax_source?: string } | null;
+    tax_source?: string | null;
+  };
+  const snapshot = record.tax_snapshot;
+  if (!snapshot) return null;
+  return (
+    <section aria-labelledby="payment-tax-snapshot-title">
+      <h3 id="payment-tax-snapshot-title" className="text-sm font-bold uppercase tracking-wide text-[#52736a]">Tax snapshot</h3>
+      <dl className="mt-2 grid gap-3 sm:grid-cols-3">
+        <DetailField label="Provider" value={formatLabel(snapshot.provider)} />
+        <DetailField label="Calculation ID" value={snapshot.calculation_id ?? "Not supplied"} />
+        <DetailField label="Tax source" value={formatLabel(record.tax_source ?? snapshot.tax_source)} />
+      </dl>
     </section>
   );
 }
 
-function PaymentLines({ payment }: { payment: PaymentResponse }) {
-  return (
-    <section aria-labelledby="payment-lines-title">
-      <h3 id="payment-lines-title" className="text-sm font-bold uppercase tracking-wide text-[#52736a]">Payment lines</h3>
-      {payment.lines.length === 0 ? <p className="mt-2 text-sm text-[#52736a]">No payment lines supplied.</p> : <div className="mt-2 space-y-2">{payment.lines.map((line) => <div key={line.ref} className="rounded-xl border border-[#edf3f0] bg-white p-3"><p className="font-semibold text-[#06201c]">{line.description}</p><p className="mt-1 text-sm text-[#52736a]">{line.quantity} × {line.unit_amount} {payment.item_currency} · Gross {line.gross_amount} {payment.item_currency}</p></div>)}</div>}
-    </section>
-  );
-}
-
-function GatewayHistory({ value }: { value: CommerceJsonValue }) {
-  return <section aria-labelledby="gateway-history-title"><h3 id="gateway-history-title" className="text-sm font-bold uppercase tracking-wide text-[#52736a]">Gateway transaction history</h3><pre className="mt-2 max-h-72 overflow-auto rounded-xl border border-[#edf3f0] bg-white p-3 text-xs leading-5 text-[#31594d]">{JSON.stringify(value, null, 2)}</pre></section>;
-}
-
-function DetailField({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-xl border border-[#edf3f0] bg-white p-3"><dt className="text-xs font-bold uppercase tracking-wide text-[#7f9d94]">{label}</dt><dd className="mt-1 break-words text-sm text-[#31594d]">{value || "Not supplied"}</dd></div>;
-}
-
-function LoadingBlock({ label }: { label: string }) {
-  return <p className="rounded-xl border border-[#d7e5df] bg-white p-4 text-sm font-semibold text-[#52736a]" role="status">{label}</p>;
-}
-
-function ErrorBlock({ error, onRetry, label, isRetrying }: { error: unknown; onRetry: () => void; label: string; isRetrying: boolean }) {
-  return <div className="rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-4" role="alert"><p className="text-sm font-semibold text-[#b42318]">{label} failed: {getRequestErrorMessage(error)}</p><button type="button" onClick={onRetry} disabled={isRetrying} className="mt-3 rounded-full border border-[#e7b8b2] px-3 py-1.5 text-xs font-semibold text-[#b42318] disabled:cursor-not-allowed disabled:opacity-60">{isRetrying ? "Retrying..." : "Retry"}</button></div>;
-}
-
-function getRequestErrorMessage(error: unknown): string {
-  if (error instanceof CommerceApiError) return `${error.status} · ${error.message}`;
-  if (error instanceof Error) return error.message;
-  return "Unable to load the backend response.";
+function formatExchangeRate(payment: PaymentResponse): string {
+  if (payment.item_currency && payment.charge_currency && payment.item_currency === payment.charge_currency) {
+    return "1.00 (Same currency)";
+  }
+  const raw = payment.exchange_rate?.trim();
+  if (!raw) return "—";
+  return `${payment.item_currency} 1 = ${raw} ${payment.charge_currency}`.trim();
 }

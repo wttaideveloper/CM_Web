@@ -1,69 +1,75 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CommerceApiError, getCommerceOverview } from "@ihp/commerce";
+import { useTranslation } from "react-i18next";
+import { CommerceApiError, getCommerceOverview, getTaxProviderLogs, listPayments, type TaxProviderLogsParams } from "@ihp/commerce";
 
-import PlatformCurrenciesScreen from "./PlatformCurrenciesScreen";
-import PlatformPaymentSettingsScreen from "./PlatformPaymentSettingsScreen";
-import PlatformTaxManagementScreen from "./PlatformTaxManagementLiveScreen";
-import PlatformTransactionsScreen from "./PlatformTransactionsScreen";
-import PlatformRefundsLiveScreen from "./PlatformRefundsLiveScreen";
-import PlatformInvoicesLiveScreen from "./PlatformInvoicesLiveScreen";
-import PlatformSettlementsLiveScreen from "./PlatformSettlementsLiveScreen";
-import PlatformReportsScreen from "./PlatformReportsLiveScreen";
-import { buildOverviewQueryParams, formatMetricValue, getNeedsAttentionMetrics, getOverviewMetric } from "./platform-commerce-overview";
+import { buildCommerceDrilldownHref, buildOverviewQueryParams, getNeedsAttentionSummary, hasInvalidOverviewDateRange, type OverviewFilterValues } from "./platform-commerce-overview";
+import { buildRecentTransactionsParams } from "./platform-commerce-recent";
 import { platformCommerceRequest } from "../lib/platform-commerce-client";
 import type { PlatformCommerceSection } from "../lib/platform-commerce-routes";
 
-type CommerceFilters = {
-  from: string;
-  to: string;
-  enterprise: string;
-};
+const PlatformCouponsScreen = dynamic(() => import("./PlatformCouponsScreen"), { loading: CommerceSectionFallback });
+const PlatformAgreementsScreen = dynamic(() => import("./PlatformAgreementsScreen"), { loading: CommerceSectionFallback });
+const PlatformSubscriptionsScreen = dynamic(() => import("./PlatformSubscriptionsScreen"), { loading: CommerceSectionFallback });
+const PlatformCurrenciesScreen = dynamic(() => import("./PlatformCurrenciesScreen"), { loading: CommerceSectionFallback });
+const PlatformPaymentSettingsScreen = dynamic(() => import("./PlatformPaymentSettingsScreen"), { loading: CommerceSectionFallback });
+const PlatformTaxProviderConfigScreen = dynamic(() => import("./PlatformTaxProviderConfigScreen"), { loading: CommerceSectionFallback });
+const PlatformTransactionsLiveScreen = dynamic(() => import("./PlatformTransactionsLiveScreen"), { loading: CommerceSectionFallback });
+const PlatformRefundsLiveScreen = dynamic(() => import("./PlatformRefundsLiveScreen"), { loading: CommerceSectionFallback });
+const PlatformInvoicesLiveScreen = dynamic(() => import("./PlatformInvoicesLiveScreen"), { loading: CommerceSectionFallback });
+const PlatformCommerceRecentTransactions = dynamic(() => import("./PlatformCommerceRecentTransactions"), { loading: CommerceSectionFallback });
+const PlatformCommerceOverviewMetrics = dynamic(() => import("./PlatformCommerceOverviewMetrics"), { loading: CommerceSectionFallback });
+const EnterpriseSearchSelect = dynamic(() => import("./EnterpriseSearchSelect"), { loading: CommerceSectionFallback });
+const PlatformSettlementsLiveScreen = dynamic(() => import("./PlatformSettlementsLiveScreen"), { loading: CommerceSectionFallback });
+const PlatformReportsScreen = dynamic(() => import("./PlatformReportsLiveScreen"), { loading: CommerceSectionFallback });
 
-const emptyFilters: CommerceFilters = { from: "", to: "", enterprise: "" };
+function CommerceSectionFallback() {
+  return <div aria-hidden="true" className="min-h-40 animate-pulse rounded-2xl border border-[#e1ebe6] bg-[#f1f5f3]" />;
+}
+
+function formatDateInput(value: Date): string {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function createDefaultFilters(): OverviewFilterValues {
+  const to = new Date();
+  const from = new Date(to);
+  from.setDate(from.getDate() - 29);
+  return { from: formatDateInput(from), to: formatDateInput(to), enterprise: "" };
+}
 
 const sections: Record<PlatformCommerceSection, { title: string; description: string }> = {
-  overview: { title: "Commerce Overview", description: "Backend-authoritative platform commerce activity in the accounting base currency." },
-  "payment-settings": { title: "Payment Settings", description: "Review the gateway configuration surface safely; persistence and connection controls require documented backend APIs." },
-  currencies: { title: "Currencies & Exchange Rates", description: "Review the planned platform currency catalog and exchange-rate configuration surface." },
-  tax: { title: "Tax Management", description: "Review backend-authoritative tax rules, rule versions, tax history and exemption records. Tax calculations and record mutations remain backend-only." },
-  transactions: { title: "Transactions", description: "Review backend-authoritative payment history with read-only details and server-side filters." },
-  refunds: { title: "Refund Management", description: "Review backend-authoritative refund requests and eligibility without performing refund mutations in this phase." },
-  settlements: { title: "Merchant Settlements", description: "Review backend-authoritative settlements and payout operations without performing financial mutations in this phase." },
-  invoices: { title: "Invoices", description: "Review backend-authoritative invoices and note workflows without generating or mutating financial documents in this phase." },
-  reports: { title: "Reports & Audit", description: "Review report categories, reconciliation and finance audit surfaces without fabricating financial records." },
+  overview: { title: "Commerce Overview", description: "Track payment, refund, tax, and settlement activity across the platform." },
+  "payment-settings": { title: "Payment Settings", description: "Review payment gateways and run connection health checks." },
+  currencies: { title: "Currencies & Exchange Rates", description: "Review supported currencies and current exchange rates." },
+  tax: { title: "Tax Management", description: "Configure Stripe Tax, registrations, fallback rules, and test calculation previews." },
+  transactions: { title: "Transactions", description: "Review payments, inspect customer and enterprise details, and follow payment activity." },
+  refunds: { title: "Refund Management", description: "Review refund requests, track their progress, and take eligible actions." },
+  settlements: { title: "Merchant Settlements", description: "Review settlement totals, verify calculations, and manage eligible payout actions." },
+  invoices: { title: "Invoices", description: "View invoice and credit note records, download PDFs, and review invoice templates." },
+  agreements: { title: "Payment Agreements", description: "Create, issue, withdraw, and review payment agreements with enterprises." },
+  subscriptions: { title: "Subscriptions", description: "Create and retire billing plans and review active subscriptions." },
+  coupons: { title: "Coupons", description: "Create and manage discount coupons for the platform and enterprises." },
+  reports: { title: "Reports & Audit", description: "Compare financial reports, review reconciliation results, and inspect audit history." },
 };
 
-type OverviewKpi = {
-  label: string;
-  href: string;
-  icon: string;
-  category: "payments" | "refunds" | "tax" | "settlements";
-  field: "paid" | "waiting" | "failed" | "total" | "pending" | "base_collected";
-};
-
-const kpis: readonly OverviewKpi[] = [
-  { label: "Successful Payments", href: "/commerce/transactions?status=succeeded", icon: "✓", category: "payments", field: "paid" },
-  { label: "Pending Payments", href: "/commerce/transactions?status=processing", icon: "…", category: "payments", field: "waiting" },
-  { label: "Failed Payments", href: "/commerce/transactions?status=failed", icon: "!", category: "payments", field: "failed" },
-  { label: "Total Refunds", href: "/commerce/refunds", icon: "↩", category: "refunds", field: "total" },
-  { label: "Pending Settlements", href: "/commerce/settlements?status=pending", icon: "≡", category: "settlements", field: "pending" },
-  { label: "Tax Collected", href: "/commerce/reports?metric=tax_collected", icon: "%", category: "tax", field: "base_collected" },
-] as const;
-
-function filtersFromQuery(query: { get: (key: string) => string | null }): CommerceFilters {
+function filtersFromQuery(query: { get: (key: string) => string | null }, defaults: OverviewFilterValues): OverviewFilterValues {
   return {
-    from: query.get("from") ?? "",
-    to: query.get("to") ?? "",
-    enterprise: query.get("enterprise") ?? "",
+    from: query.get("from") ?? defaults.from,
+    to: query.get("to") ?? defaults.to,
+    enterprise: query.get("enterprise") ?? defaults.enterprise,
   };
 }
 
-/** Renders the Phase 1 Super Admin commerce navigation and API-safe overview placeholders. */
+/** Renders the Super Admin commerce pages and overview. */
 export default function PlatformCommerceScreen({ section }: { section: PlatformCommerceSection }) {
   const activeSection = section;
   const meta = sections[activeSection];
@@ -73,31 +79,69 @@ export default function PlatformCommerceScreen({ section }: { section: PlatformC
     <main className="w-full min-w-0 overflow-x-hidden bg-white px-4 py-5 sm:px-6 sm:py-6">
       <div className="mx-auto w-full max-w-7xl space-y-5">
         <header>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#7f9d94]">SUPER ADMIN · COMMERCE MANAGEMENT</p>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#52736a]">SUPER ADMIN · COMMERCE MANAGEMENT</p>
           <h1 className="mt-1 text-2xl font-bold text-[#06201c]">{meta.title}</h1>
           <p className="mt-1 max-w-3xl text-sm leading-6 text-[#52736a]">{meta.description}</p>
         </header>
-        {activeSection === "overview" ? <CommerceOverview key={searchParams.toString()} /> : activeSection === "payment-settings" ? <PlatformPaymentSettingsScreen /> : activeSection === "currencies" ? <PlatformCurrenciesScreen /> : activeSection === "tax" ? <PlatformTaxManagementScreen /> : activeSection === "transactions" ? <PlatformTransactionsScreen /> : activeSection === "refunds" ? <PlatformRefundsLiveScreen /> : activeSection === "settlements" ? <PlatformSettlementsLiveScreen /> : activeSection === "invoices" ? <PlatformInvoicesLiveScreen /> : activeSection === "reports" ? <PlatformReportsScreen /> : <ComingSoonSection title={meta.title} />}
+        {activeSection === "overview" ? <CommerceOverview key={searchParams.toString()} /> : activeSection === "payment-settings" ? <PlatformPaymentSettingsScreen /> : activeSection === "currencies" ? <PlatformCurrenciesScreen /> : activeSection === "tax" ? <PlatformTaxProviderConfigScreen /> : activeSection === "transactions" ? <PlatformTransactionsLiveScreen /> : activeSection === "refunds" ? <PlatformRefundsLiveScreen /> : activeSection === "settlements" ? <PlatformSettlementsLiveScreen /> : activeSection === "invoices" ? <PlatformInvoicesLiveScreen /> : activeSection === "agreements" ? <PlatformAgreementsScreen /> : activeSection === "subscriptions" ? <PlatformSubscriptionsScreen /> : activeSection === "coupons" ? <PlatformCouponsScreen /> : activeSection === "reports" ? <PlatformReportsScreen /> : <ComingSoonSection title={meta.title} />}
       </div>
     </main>
   );
 }
 
 function CommerceOverview() {
+  const { t } = useTranslation("platform");
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [filters, setFilters] = useState<CommerceFilters>(() => filtersFromQuery(searchParams));
-  const [appliedFilters, setAppliedFilters] = useState<CommerceFilters>(() => filtersFromQuery(searchParams));
+  const [defaultFilters] = useState(createDefaultFilters);
+  const [filters, setFilters] = useState<OverviewFilterValues>(() => filtersFromQuery(searchParams, defaultFilters));
+  const [appliedFilters, setAppliedFilters] = useState<OverviewFilterValues>(() => filtersFromQuery(searchParams, defaultFilters));
+  const hasInvalidDraftDateRange = hasInvalidOverviewDateRange(filters);
+  const hasInvalidAppliedDateRange = hasInvalidOverviewDateRange(appliedFilters);
   const queryParams = buildOverviewQueryParams(appliedFilters);
   const overviewQuery = useQuery({
     queryKey: ["platform-commerce", "overview", queryParams],
     queryFn: () => getCommerceOverview(queryParams, platformCommerceRequest),
+    enabled: !hasInvalidAppliedDateRange,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const recentParams = useMemo(() => buildRecentTransactionsParams(queryParams), [queryParams]);
+  const recentQuery = useQuery({
+    queryKey: ["commerce", "payments", recentParams],
+    queryFn: () => listPayments(recentParams, platformCommerceRequest),
+    enabled: !hasInvalidAppliedDateRange,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const taxProviderLogParams = useMemo((): TaxProviderLogsParams => ({
+    ...(appliedFilters.from ? { date_from: appliedFilters.from } : {}),
+    ...(appliedFilters.to ? { date_to: appliedFilters.to } : {}),
+    ...(appliedFilters.enterprise.trim() ? { tenant_id: appliedFilters.enterprise.trim() } : {}),
+    page: 1,
+    page_size: 1,
+  }), [appliedFilters.enterprise, appliedFilters.from, appliedFilters.to]);
+  const taxProviderLogsQuery = useQuery({
+    queryKey: ["platform-commerce", "tax", "provider-logs", "overview", taxProviderLogParams],
+    queryFn: async () => {
+      const [transactionFailures, reversalFailures, blockedCalculations] = await Promise.all([
+        getTaxProviderLogs({ ...taxProviderLogParams, event: "transaction_failed" }, platformCommerceRequest),
+        getTaxProviderLogs({ ...taxProviderLogParams, event: "reversal_failed" }, platformCommerceRequest),
+        getTaxProviderLogs({ ...taxProviderLogParams, event: "blocked" }, platformCommerceRequest),
+      ]);
+      return {
+        transactionFailures: transactionFailures.total,
+        reversalFailures: reversalFailures.total,
+        blockedCalculations: blockedCalculations.total,
+      };
+    },
+    enabled: !hasInvalidAppliedDateRange,
     retry: false,
     staleTime: 30_000,
   });
 
-  const syncFilters = (nextFilters: CommerceFilters) => {
+  const syncFilters = (nextFilters: OverviewFilterValues) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(nextFilters)) {
       if (value) query.set(key, value);
@@ -106,64 +150,89 @@ function CommerceOverview() {
     router.replace(queryString ? `${pathname}?${queryString}` : pathname, { scroll: false });
   };
 
-  const updateFilter = (key: keyof CommerceFilters, value: string) => setFilters((current) => ({ ...current, [key]: value }));
-  const hasFilters = Object.values(filters).some(Boolean);
+  const updateFilter = (key: keyof OverviewFilterValues, value: string) => setFilters((current) => ({ ...current, [key]: value }));
+  const applyFilters = () => {
+    if (hasInvalidOverviewDateRange(filters)) return;
+    setAppliedFilters(filters);
+    syncFilters(filters);
+  };
+  const hasCustomFilters = filters.from !== defaultFilters.from
+    || filters.to !== defaultFilters.to
+    || filters.enterprise !== defaultFilters.enterprise;
 
   return (
     <>
       <section className="rounded-2xl border border-[#e1ebe6] bg-white p-4 shadow-sm sm:p-5" aria-labelledby="commerce-filters-title">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div><h2 id="commerce-filters-title" className="text-base font-bold text-[#06201c]">Filter commerce activity</h2><p className="mt-1 text-sm text-[#52736a]">Only the supported date range and enterprise filters are sent to the overview API.</p></div>
-          <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setAppliedFilters(filters); syncFilters(filters); }} className="rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-semibold text-white hover:bg-[#195646]">Apply filters</button><button type="button" disabled={!hasFilters} onClick={() => { setFilters(emptyFilters); setAppliedFilters(emptyFilters); syncFilters(emptyFilters); }} className="rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-45">Reset filters</button></div>
+          <div><h2 id="commerce-filters-title" className="text-base font-bold text-[#06201c]">{t("commerceOverview.filtersTitle")}</h2><p className="mt-1 text-sm text-[#52736a]">{t("commerceOverview.filtersDescription")}</p></div>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row"><button type="button" disabled={hasInvalidDraftDateRange} onClick={applyFilters} className="w-full rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-semibold text-white hover:bg-[#195646] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto">{t("commerceOverview.applyFilters")}</button><button type="button" disabled={!hasCustomFilters} onClick={() => { setFilters(defaultFilters); setAppliedFilters(defaultFilters); syncFilters(defaultFilters); }} className="w-full rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto">{t("commerceOverview.resetFilters")}</button></div>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <label className="text-sm font-semibold text-[#31594d]">From<input type="date" value={filters.from} onChange={(event) => updateFilter("from", event.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] outline-none focus:border-[#1f6a58]" /></label>
-          <label className="text-sm font-semibold text-[#31594d]">To<input type="date" value={filters.to} onChange={(event) => updateFilter("to", event.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] outline-none focus:border-[#1f6a58]" /></label>
-          <label className="text-sm font-semibold text-[#31594d]">Enterprise<input type="search" value={filters.enterprise} onChange={(event) => updateFilter("enterprise", event.target.value)} placeholder="Name or ID" className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] outline-none placeholder:text-[#9eb0a9] focus:border-[#1f6a58]" /></label>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="block text-sm font-semibold text-[#31594d]">{t("commerceOverview.from")}<input type="date" max={filters.to || undefined} aria-invalid={hasInvalidDraftDateRange} aria-describedby={hasInvalidDraftDateRange ? "commerce-filter-date-error" : undefined} value={filters.from} onChange={(event) => updateFilter("from", event.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] outline-none focus:border-[#1f6a58] focus-visible:ring-2 focus-visible:ring-[#bce8d1]" /></label>
+          <label className="block text-sm font-semibold text-[#31594d]">{t("commerceOverview.to")}<input type="date" min={filters.from || undefined} aria-invalid={hasInvalidDraftDateRange} aria-describedby={hasInvalidDraftDateRange ? "commerce-filter-date-error" : undefined} value={filters.to} onChange={(event) => updateFilter("to", event.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] outline-none focus:border-[#1f6a58] focus-visible:ring-2 focus-visible:ring-[#bce8d1]" /></label>
+          <EnterpriseSearchSelect
+            value={filters.enterprise}
+            onChange={(value) => updateFilter("enterprise", value)}
+            label={t("commerceOverview.enterprise")}
+            placeholder={t("commerceOverview.enterprisePlaceholder")}
+            loadingText={t("commerceOverview.enterprisesLoading")}
+            loadErrorText={t("commerceOverview.enterprisesLoadFailed")}
+            noResultsText={t("commerceOverview.noMatchingEnterprises")}
+            manualIdOptionText={t("commerceOverview.useEnterpriseId")}
+          />
         </div>
+        {hasInvalidDraftDateRange ? <p id="commerce-filter-date-error" role="alert" className="mt-3 text-sm text-[#b42318]">{t("commerceOverview.invalidDateRange")}</p> : null}
       </section>
 
-      {overviewQuery.isPending ? <RecentTransactions state="loading" /> : overviewQuery.error ? <OverviewError error={overviewQuery.error} onRetry={() => void overviewQuery.refetch()} /> : overviewQuery.data ? <>
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Commerce key performance indicators">
-          {kpis.map((item) => {
-            const metric = getOverviewMetric(overviewQuery.data, item.category, item.field);
-            return <Link key={item.label} href={item.href} className="group rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-[#b9d8ce] hover:shadow-md"><div className="flex items-center justify-between"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e8f6ee] text-lg font-bold text-[#1f6a58]">{item.icon}</span><span className="text-xs font-semibold text-[#7f9d94] group-hover:text-[#1f6a58]">View details →</span></div><p className="mt-5 text-2xl font-bold text-[#06201c]">{formatMetricValue(metric)}</p><h2 className="mt-1 text-sm font-semibold text-[#52736a]">{item.label}</h2></Link>;
-          })}
-        </section>
-        <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="commerce-needs-attention-title"><h2 id="commerce-needs-attention-title" className="text-lg font-bold text-[#06201c]">Needs attention</h2>{getNeedsAttentionMetrics(overviewQuery.data.needs_attention).length ? <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{getNeedsAttentionMetrics(overviewQuery.data.needs_attention).map((item) => <div key={item.label} className="rounded-xl border border-[#edf3f0] p-3"><dt className="text-xs font-semibold text-[#52736a]">{item.label}</dt><dd className="mt-1 text-xl font-bold text-[#06201c]">{item.value}</dd></div>)}</dl> : <p className="mt-1 text-sm text-[#52736a]">Not supplied</p>}</section>
-        <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="commerce-reporting-currency-title"><h2 id="commerce-reporting-currency-title" className="text-lg font-bold text-[#06201c]">Reporting currency</h2><p className="mt-1 text-sm text-[#52736a]">Backend-provided accounting base currency: <span className="font-semibold text-[#06201c]">{overviewQuery.data.base_currency || "Not supplied"}</span></p></section>
-        <RecentTransactions state="empty" />
-      </> : <RecentTransactions state="empty" />}
+      {hasInvalidAppliedDateRange ? null : overviewQuery.isPending ? <OverviewSkeleton /> : overviewQuery.error ? <OverviewError error={overviewQuery.error} onRetry={() => void overviewQuery.refetch()} /> : overviewQuery.data ? <>
+        <PlatformCommerceOverviewMetrics
+          overview={overviewQuery.data}
+          filters={appliedFilters}
+          taxIssues={taxProviderLogsQuery.data ?? null}
+          taxIssuesPending={taxProviderLogsQuery.isPending}
+        />
+        {(() => {
+          const attention = getNeedsAttentionSummary(
+            overviewQuery.data.needs_attention,
+            taxProviderLogsQuery.data ?? null,
+            taxProviderLogsQuery.isError,
+          );
+          return <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm" aria-labelledby="commerce-needs-attention-title">
+            <h2 id="commerce-needs-attention-title" className="text-lg font-bold text-[#06201c]">{t("commerceOverview.needsAttentionTitle")}</h2>
+            {attention.metrics.length ? <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{attention.metrics.map((item) => <li key={item.labelKey}><Link href={buildCommerceDrilldownHref(item.href, appliedFilters)} className="group block h-full rounded-xl border border-[#edf3f0] p-3 transition hover:border-[#b9d8ce] hover:bg-[#f9fcfa] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"><span className="text-xs font-semibold text-[#52736a]">{t(`commerceOverview.attention.${item.labelKey}`)}</span><span className="mt-1 flex items-center justify-between gap-2"><span className="text-xl font-bold text-[#06201c]">{item.value}</span><span className="text-xs font-semibold text-[#1f6a58]">{t("commerceOverview.view")}</span></span></Link></li>)}</ul> : null}
+            {attention.metrics.length === 0 && !attention.hasUnreportedMetrics && !taxProviderLogsQuery.isPending ? <p className="mt-2 text-sm font-semibold text-[#1f6a58]">{t("commerceOverview.noOutstandingIssues")}</p> : null}
+            {attention.metrics.length === 0 && !attention.hasUnreportedMetrics && taxProviderLogsQuery.isPending ? <p className="mt-2 text-sm text-[#52736a]" role="status">{t("commerceOverview.taxProviderLoading")}</p> : null}
+            {attention.hasUnreportedMetrics ? <p className="mt-2 text-sm text-[#7f5b16]">{t("commerceOverview.attentionUnavailable")}</p> : null}
+          </section>;
+        })()}
+        <PlatformCommerceRecentTransactions payments={recentQuery.data?.items ?? []} isLoading={recentQuery.isPending} isError={recentQuery.isError} onRetry={() => void recentQuery.refetch()} />
+      </> : <PlatformCommerceRecentTransactions payments={[]} isLoading={false} isError={false} onRetry={() => void recentQuery.refetch()} />}
     </>
   );
 }
 
-function OverviewError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const message = error instanceof CommerceApiError ? `${error.status} · ${error.message}` : "Commerce data is temporarily unavailable.";
-  return <section className="rounded-2xl border border-[#f3d5d1] bg-[#fff7f6] p-6 shadow-sm" role="alert"><p className="font-semibold text-[#b42318]">Unable to load Commerce overview</p><p className="mt-1 text-sm text-[#7f2f28]">{message}</p><button type="button" onClick={onRetry} className="mt-4 rounded-full border border-[#dba8a2] px-4 py-2 text-sm font-semibold text-[#9c2f24]">Retry</button></section>;
-}
-
-type TransactionViewState = "loading" | "error" | "empty";
-
-function RecentTransactions({ state }: { state: TransactionViewState }) {
-  if (state === "loading") {
-    return <section className="rounded-2xl border border-[#e1ebe6] bg-white p-6 shadow-sm" aria-live="polite"><p className="text-sm font-semibold text-[#52736a]">Loading transactions...</p></section>;
-  }
-
-  if (state === "error") {
-    return <section className="rounded-2xl border border-[#f3d5d1] bg-[#fff7f6] p-6 shadow-sm" role="alert"><p className="text-sm font-semibold text-[#b42318]">Transactions are unavailable until the Payments API is connected.</p></section>;
-  }
-
+function OverviewSkeleton() {
+  const { t } = useTranslation("platform");
   return (
-    <section className="rounded-2xl border border-[#e1ebe6] bg-white shadow-sm" aria-labelledby="recent-transactions-title">
-       <div className="flex flex-col gap-2 border-b border-[#edf3f0] p-5 sm:flex-row sm:items-center sm:justify-between"><div><h2 id="recent-transactions-title" className="text-lg font-bold text-[#06201c]">Recent Transactions</h2><p className="mt-1 text-sm text-[#52736a]">The overview endpoint does not provide transaction rows. Use Transactions for the paginated payment history.</p></div><Link href="/commerce/transactions" className="rounded-full border border-[#d7e5df] px-3 py-1.5 text-xs font-bold text-[#1f6a58]">Open Transactions</Link></div>
-       <div className="overflow-x-auto">
-         <table className="min-w-[900px] w-full text-left text-sm"><thead className="border-b border-[#e1ebe6] bg-[#f9fcfa] text-xs font-bold uppercase tracking-[0.08em] text-[#52736a]"><tr><th className="px-5 py-3">Transaction ID</th><th className="px-5 py-3">Customer</th><th className="px-5 py-3">Enterprise</th><th className="px-5 py-3">Module</th><th className="px-5 py-3">Amount / Currency</th><th className="px-5 py-3">Payment Status</th><th className="px-5 py-3">Date</th><th className="px-5 py-3">Action</th></tr></thead><tbody><tr><td colSpan={8} className="px-5 py-12 text-center"><p className="font-semibold text-[#06201c]">No transaction rows in overview response</p><p className="mt-1 text-sm text-[#52736a]">Open Transactions to query backend-authoritative payment records.</p></td></tr></tbody></table>
+    <div className="space-y-5" role="status" aria-live="polite" aria-busy="true" aria-label={t("commerceOverview.loadingOverview")}>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-2xl border border-[#e1ebe6] bg-[#f1f5f3]" />)}
       </div>
-    </section>
+      <div className="grid gap-3 lg:grid-cols-2">
+        {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-48 animate-pulse rounded-2xl border border-[#e1ebe6] bg-[#f1f5f3]" />)}
+      </div>
+      <div className="h-40 animate-pulse rounded-2xl border border-[#e1ebe6] bg-[#f1f5f3]" />
+      <div className="h-64 animate-pulse rounded-2xl border border-[#e1ebe6] bg-[#f1f5f3]" />
+    </div>
   );
 }
 
+function OverviewError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const { t } = useTranslation("platform");
+  const message = error instanceof CommerceApiError ? `${error.status} · ${error.message}` : t("commerceOverview.overviewErrorFallback");
+  return <section className="rounded-2xl border border-[#f3d5d1] bg-[#fff7f6] p-6 shadow-sm" role="alert"><p className="font-semibold text-[#b42318]">{t("commerceOverview.overviewErrorTitle")}</p><p className="mt-1 text-sm text-[#7f2f28]">{message}</p><button type="button" onClick={onRetry} className="mt-4 rounded-full border border-[#dba8a2] px-4 py-2 text-sm font-semibold text-[#9c2f24]">{t("commerceOverview.retry")}</button></section>;
+}
+
 function ComingSoonSection({ title }: { title: string }) {
-  return <section className="rounded-2xl border border-[#e1ebe6] bg-white p-8 text-center shadow-sm sm:p-12"><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e8f6ee] text-2xl font-bold text-[#1f6a58]">◌</div><h2 className="mt-5 text-xl font-bold text-[#06201c]">{title} is coming soon</h2><p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-[#52736a]">This Phase 1 route is available for navigation, but its functional implementation will wait for the backend Payments, Currency, Tax, Invoice, Refund or Settlement contract.</p><Link href="/commerce" className="mt-5 inline-flex rounded-full bg-[#1f6a58] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#195646]">Back to Commerce Overview</Link></section>;
+  return <section className="rounded-2xl border border-[#e1ebe6] bg-white p-8 text-center shadow-sm sm:p-12"><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e8f6ee] text-2xl font-bold text-[#1f6a58]">◌</div><h2 className="mt-5 text-xl font-bold text-[#06201c]">{title} is coming soon</h2><p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-[#52736a]">This section is not available yet. Please check back later.</p><Link href="/commerce" className="mt-5 inline-flex rounded-full bg-[#1f6a58] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#195646]">Back to Commerce Overview</Link></section>;
 }

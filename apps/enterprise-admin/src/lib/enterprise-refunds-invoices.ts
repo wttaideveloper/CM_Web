@@ -1,4 +1,4 @@
-import type { InvoiceListParams, InvoiceResponse, InvoiceTemplateResponse, RefundListParams, RefundResponse } from "@ihp/commerce";
+import type { CouponListParams, InvoiceListParams, InvoiceResponse, InvoiceTemplateResponse, RefundListParams, RefundResponse } from "@ihp/commerce";
 
 export const ENTERPRISE_FINANCE_PAGE_SIZE = 25;
 
@@ -10,6 +10,17 @@ export type EnterpriseRefundFilters = {
   overdue: string;
 };
 
+/** Seeds the supported payment filter from module-to-Finance navigation. */
+export function enterpriseRefundFiltersFromQuery(query: { get: (key: string) => string | null }): EnterpriseRefundFilters {
+  return {
+    status: "",
+    paymentId: query.get("payment_id") ?? "",
+    dateFrom: "",
+    dateTo: "",
+    overdue: "",
+  };
+}
+
 export type EnterpriseInvoiceFilters = {
   documentType: "" | "invoice" | "credit_note" | "debit_note";
   paymentId: string;
@@ -17,6 +28,13 @@ export type EnterpriseInvoiceFilters = {
   dateFrom: string;
   dateTo: string;
 };
+
+/** Converts date-only invoice filters into inclusive UTC boundaries. */
+export function enterpriseInvoiceDateTime(value: string, endOfDay = false): string | undefined {
+  if (!value) return undefined;
+  const timestamp = Date.parse(`${value}${endOfDay ? "T23:59:59.999Z" : "T00:00:00.000Z"}`);
+  return Number.isNaN(timestamp) ? undefined : new Date(timestamp).toISOString();
+}
 
 /** Builds documented Refund filters without a browser-controlled tenant identifier. */
 export function buildEnterpriseRefundParams(filters: EnterpriseRefundFilters, page: number): RefundListParams {
@@ -39,8 +57,8 @@ export function buildEnterpriseInvoiceParams(filters: EnterpriseInvoiceFilters, 
     doc_type: filters.documentType || undefined,
     payment_id: filters.paymentId.trim() || undefined,
     search: filters.search.trim() || undefined,
-    date_from: filters.dateFrom || undefined,
-    date_to: filters.dateTo || undefined,
+    date_from: enterpriseInvoiceDateTime(filters.dateFrom),
+    date_to: enterpriseInvoiceDateTime(filters.dateTo, true),
   };
 }
 
@@ -53,6 +71,10 @@ export function enterpriseRefundsInvoicesQueryKeys(accountId: string, tenantId: 
     invoices: (params: InvoiceListParams) => [...root, "invoices", "list", params] as const,
     invoice: (invoiceId: string) => [...root, "invoices", "detail", invoiceId] as const,
     invoiceTemplates: [...root, "invoices", "templates"] as const,
+    coupons: {
+      all: [...root, "coupons"] as const,
+      list: (params: CouponListParams) => [...root, "coupons", "list", params] as const,
+    },
   };
 }
 

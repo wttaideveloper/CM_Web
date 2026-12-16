@@ -20,6 +20,7 @@ export type ServiceDto = {
   max_participants?: number;
   provider_name?: string;
   provider_user_id?: string;
+  tax_class?: string | null;
   instructor_name?: string;
   delivery_format?: string;
   package_price?: number;
@@ -54,6 +55,7 @@ export type CreateServicePayload = {
   max_participants?: number;
   provider_name?: string;
   provider_user_id?: string;
+  tax_class?: string | null;
   instructor_name?: string;
   delivery_format?: string;
   package_price?: number;
@@ -75,6 +77,7 @@ export type UpdateServicePayload = Partial<{
   max_participants: number;
   provider_name: string;
   provider_user_id: string;
+  tax_class: string | null;
   instructor_name: string;
   delivery_format: string;
   package_price: number;

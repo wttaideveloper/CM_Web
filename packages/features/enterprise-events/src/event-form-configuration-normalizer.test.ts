@@ -128,3 +128,32 @@ test("preserves explicit core fields and infers core fields only without source 
   assert.equal(fields.find((field) => field.id === "system-core")?.source, "core");
   assert.equal(fields.find((field) => field.id === "explicit-custom-system")?.source, "custom");
 });
+
+test("uses legacy_renderer when backend common contract falls back to text_input", () => {
+  const normalized = normalizeEventFormContract({
+    configuration_id: "configuration-1",
+    version_id: "version-1",
+    name: "Event form",
+    scope: "global",
+    version: 1,
+    sections: [{
+      id: "sec-1",
+      stable_key: "screening",
+      label: "Screening",
+      position: 1,
+      is_enabled: true,
+      fields: [
+        { id: "f1", source: "custom", stable_key: "cost_type", label: "Screening Cost Type", type: "short_text", renderer: "text_input", legacy_renderer: "radio_group", value_type: "string", required: true, position: 1, options: [] },
+        { id: "f2", source: "custom", stable_key: "prep_guidelines", label: "Screening Preparation Guidelines", type: "short_text", renderer: "text_input", legacy_renderer: "rich_text_editor", value_type: "string", required: true, position: 2, options: [] },
+        { id: "f3", source: "custom", stable_key: "info_sheet", label: "Screening Information Sheet", type: "short_text", renderer: "text_input", legacy_renderer: "document_uploader", value_type: "string", required: true, position: 3, options: [] },
+        { id: "f4", source: "custom", stable_key: "partner", label: "Screening Partner", type: "short_text", renderer: "text_input", legacy_renderer: "text", value_type: "string", required: true, position: 4, options: [] },
+      ],
+    }],
+  });
+  assert.ok(isActiveEventFormConfiguration(normalized));
+  const fields = normalized.sections[0]?.fields ?? [];
+  assert.equal(fields.find((f) => f.id === "f1")?.renderer, "radio");
+  assert.equal(fields.find((f) => f.id === "f2")?.renderer, "rich_text");
+  assert.equal(fields.find((f) => f.id === "f3")?.renderer, "file_upload");
+  assert.equal(fields.find((f) => f.id === "f4")?.renderer, "text");
+});

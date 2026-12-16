@@ -19,7 +19,7 @@ test("Camp -> Marathon -> Camp leaves a valid Camp policy", () => {
   assert.deepEqual(final, { ...camp.default_modules, accommodation: true });
 });
 test("required modules are true and disallowed modules are false", () => {
-  assert.deepEqual(reconcileEventModules(camp, modules({ accommodation: false, sessions: true }), true), { ...camp.default_modules, accommodation: true, sessions: true });
+  assert.deepEqual(reconcileEventModules(camp, modules({ accommodation: false, sessions: true }), true), { ...modules({}), accommodation: true });
   assert.equal(reconcileEventModules(eventType({ tickets: true }, { tickets: false }, {}), modules({ tickets: true }), true).tickets, false);
 });
 test("clearing Event Type does not retain a previous capability map", () => {

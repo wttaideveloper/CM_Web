@@ -18,6 +18,10 @@ export type EnterprisePaymentFilters = {
   dateTo: string;
 };
 
+export function hasInvalidEnterprisePaymentDateRange(filters: Pick<EnterprisePaymentFilters, "dateFrom" | "dateTo">): boolean {
+  return Boolean(filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo);
+}
+
 /** Builds only supported list filters and intentionally omits tenant_id for server-derived scoping. */
 export function buildEnterprisePaymentParams(
   filters: EnterprisePaymentFilters,
@@ -86,6 +90,12 @@ export function formatEnterprisePaymentDate(value: string | null | undefined): s
   if (!value) return "Not supplied";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+/** Formats the eligibility endpoint's UTC timestamp, which can arrive without a timezone suffix. */
+export function formatEnterprisePaymentEligibilityDate(value: string): string {
+  const includesTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  return formatEnterprisePaymentDate(includesTimezone ? value : `${value}Z`);
 }
 
 /** Returns the total number of pages without treating a valid zero total as missing. */

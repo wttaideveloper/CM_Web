@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
 import { getPlatformEventFeedback, getPlatformEventFeedbackReport, getPublishedEventDetails, getPublishedEvents, parsePublishedEventDetails } from "./platform-events.service.ts";
 

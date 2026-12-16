@@ -11,7 +11,7 @@ export default function EnterpriseProductsPage() {
   return (
     <CurrentEnterpriseGuard>
       {({ enterpriseId, enterpriseName }) => (
-        <EnterpriseCatalogManagement module="product"><ProductsListScreen
+        <EnterpriseCatalogManagement module="product" enterpriseId={enterpriseId}><ProductsListScreen
           enterpriseFilterId={enterpriseId}
           enterpriseName={enterpriseName}
           createHref="/admin/products/create"

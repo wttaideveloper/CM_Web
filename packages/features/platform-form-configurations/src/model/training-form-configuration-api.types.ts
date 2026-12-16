@@ -35,6 +35,17 @@ export interface TrainingFormFrontendSettings {
   upload?: TrainingFormUploadSettings | null;
   input_mode?: "text" | "tags";
   content_visibility?: "published" | "admin_only";
+  /**
+   * Builder-only field guidance. The Training Form API accepts arbitrary
+   * frontend_settings metadata and has no dedicated tooltip column, so this is
+   * stored as metadata while `help_text` keeps its existing API mapping.
+   */
+  tooltip?: string | null;
+  /**
+   * Builder-only step/increment for number, date and time renderers. Persisted
+   * as metadata because the API validation shape has no dedicated step field.
+   */
+  step?: number | null;
   [key: string]: unknown;
 }
 

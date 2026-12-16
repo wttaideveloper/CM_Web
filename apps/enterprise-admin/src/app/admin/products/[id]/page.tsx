@@ -13,13 +13,25 @@ export default function EnterpriseProductDetailsPage() {
   return (
     <CurrentEnterpriseGuard>
       {({ enterpriseId }) => (
-        <EnterpriseCatalogManagement module="product" itemId={params.id}>
+        <EnterpriseCatalogManagement module="product" itemId={params.id} enterpriseId={enterpriseId}>
           <ProductDetailsScreen
             enterpriseFilterId={enterpriseId}
             listHref="/admin/products"
             editHrefBase="/admin/products"
             readOnly={isInternalUserRole(roles?.tenantRole)}
-            blogsTab={(product) => <ContextualModuleBlogsTab module="products" entityId={product.id} entityTitle={product.product_name || "Product"} />}
+            blogsTab={(product) => {
+              const prodRecord = product as Record<string, unknown>;
+              const category = typeof product.product_category === "string" ? product.product_category : typeof prodRecord.category_name === "string" ? prodRecord.category_name : typeof prodRecord.category_id === "string" ? prodRecord.category_id : null;
+              return (
+                <ContextualModuleBlogsTab
+                  module="products"
+                  entityId={product.id}
+                  entityTitle={product.product_name || "Product"}
+                  entityCategory={category}
+                  readOnly={isInternalUserRole(roles?.tenantRole)}
+                />
+              );
+            }}
           />
         </EnterpriseCatalogManagement>
       )}

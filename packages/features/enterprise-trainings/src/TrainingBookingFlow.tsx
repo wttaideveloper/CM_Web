@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { formatTrainingDateTimeWithTime } from "@ihp/shared";
+import { createPayment, getPayment, verifyPayment } from "@ihp/commerce";
 
-import { formatTrainingDate, formatTrainingPrice, humanizeLabel } from "./detail-formatters";
+import { formatTrainingPrice, humanizeLabel } from "./detail-formatters";
 import {
   checkoutTraining,
   enrolInTraining,
@@ -35,28 +37,31 @@ export default function TrainingBookingFlow({ trainingId: trainingIdProp }: { tr
   const [coupon, setCoupon] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [doneMessage, setDoneMessage] = useState("");
-  const [saved, setSaved] = useState(false);
+  const wishlistQuery = useQuery({
+    queryKey: ["trainings", "wishlist", trainingId],
+    queryFn: () => isInWishlist(trainingId),
+    enabled: Boolean(trainingId),
+    retry: false,
+  });
+  const [savedOverride, setSavedOverride] = useState<boolean | null>(null);
+  const saved = savedOverride ?? Boolean(wishlistQuery.data);
   const wishlistToggleMutation = useMutation({
     mutationFn: async () => {
       if (saved) {
         await removeFromWishlist(trainingId);
-        setSaved(false);
       } else {
         await addToWishlist(trainingId);
-        setSaved(true);
       }
+    },
+    onSuccess: () => {
+      setSavedOverride(!saved);
+      queryClient.invalidateQueries({ queryKey: ["trainings", "wishlist", trainingId] });
     },
     onError: (error) =>
       setFeedback(
         error instanceof TrainingsApiError ? `${saved ? "Unable to remove from" : "Unable to add to"} wishlist: ${error.message}` : "Unable to update wishlist.",
       ),
   });
-
-  useEffect(() => {
-    if (trainingId) {
-      void isInWishlist(trainingId).then(setSaved).catch(() => setSaved(false));
-    }
-  }, [trainingId]);
 
   const trainingQuery = useQuery({
     queryKey: ["trainings", "detail", trainingId],
@@ -74,11 +79,28 @@ export default function TrainingBookingFlow({ trainingId: trainingIdProp }: { tr
         });
       }
       if (mode === "checkout") {
-        return checkoutTraining(trainingId, {
+        const order = await checkoutTraining(trainingId, {
           participant_name: name.trim(),
           participant_email: email.trim(),
           coupon_code: coupon.trim() || undefined,
-        });
+        }) as Record<string, unknown> | null;
+        const orderId = (order && typeof order === "object" && (typeof order.id === "string" || typeof order.order_id === "string"))
+          ? String(order.id ?? order.order_id)
+          : null;
+        if (!orderId) throw new Error("Checkout did not return an order id.");
+        const payment = await createPayment(
+          { purchase_type: "training_order", reference_id: orderId, order_id: orderId },
+          { baseUrl: "/api/enterprise-commerce" },
+        ) as Record<string, unknown> | null;
+        const paymentId = payment && typeof payment === "object" && typeof payment.id === "string" ? payment.id : null;
+        if (paymentId) {
+          try {
+            await verifyPayment(paymentId, {}, { baseUrl: "/api/enterprise-commerce" });
+          } catch {
+            // verification may be unavailable for non-test gateways; ignore
+          }
+        }
+        return order;
       }
       return enrolInTraining(trainingId, {
         participant_name: name.trim(),
@@ -153,7 +175,7 @@ export default function TrainingBookingFlow({ trainingId: trainingIdProp }: { tr
             <div className="grid gap-3 sm:grid-cols-2">
               <p className="text-sm text-[#52736a]">Price: <span className="font-bold text-[#06201c]">{formatTrainingPrice(training.price, training.currency)}</span></p>
               <p className="text-sm text-[#52736a]">Seats left: <span className="font-bold text-[#06201c]">{availableSlots ?? "—"}</span></p>
-              <p className="text-sm text-[#52736a]">Starts: <span className="font-bold text-[#06201c]">{typeof record.start_date === "string" ? formatTrainingDate(record.start_date) : "—"}</span></p>
+              <p className="text-sm text-[#52736a]">Starts: <span className="font-bold text-[#06201c]">{formatTrainingDateTimeWithTime(typeof record.start_date === "string" ? record.start_date : null, typeof record.start_time === "string" ? record.start_time : null)}</span></p>
               <p className="text-sm text-[#52736a]">Mode: <span className="font-bold text-[#06201c]">{typeof training.delivery_mode === "string" ? humanizeLabel(training.delivery_mode) : "—"}</span></p>
             </div>
             {soldOut ? <p className="rounded-xl bg-[#fff7e5] px-4 py-3 text-sm font-semibold text-[#b7791f]">Sold out — you can join the waitlist on the next step.</p> : null}

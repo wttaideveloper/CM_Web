@@ -7,7 +7,6 @@ import {
   ProductCreateScreen,
   ProductDetailsScreen,
   ProductEditScreen,
-  ProductsListScreen,
 } from "@ihp/products";
 import {
   ServiceCreateScreen,
@@ -16,6 +15,7 @@ import {
   ServicesListScreen,
 } from "@ihp/services";
 import { PlatformCatalogManagement } from "./PlatformCatalogManagement";
+import { PlatformProductsCatalog } from "./PlatformProductsCatalog";
 import {
   getPlatformEnterpriseById,
   getPlatformEnterpriseLocationById,
@@ -33,7 +33,7 @@ export function PlatformEnterpriseEditWithEnterpriseData() {
 }
 
 export function PlatformProductsListWithEnterpriseData() {
-  return <PlatformCatalogManagement module="product"><ProductsListScreen enterprisesLoader={getPlatformEnterprises} /></PlatformCatalogManagement>;
+  return <PlatformCatalogManagement module="product"><PlatformProductsCatalog /></PlatformCatalogManagement>;
 }
 
 export function PlatformProductCreateWithEnterpriseData() {
@@ -42,7 +42,7 @@ export function PlatformProductCreateWithEnterpriseData() {
 
 export function PlatformProductDetailsWithEnterpriseData() {
   const params = useParams<{ id: string }>();
-  return <PlatformCatalogManagement module="product" itemId={params.id}><ProductDetailsScreen enterprisesLoader={getPlatformEnterprises} enterpriseLocationLoader={getPlatformEnterpriseLocationById} /></PlatformCatalogManagement>;
+  return <PlatformCatalogManagement module="product" itemId={params.id}><ProductDetailsScreen enterprisesLoader={getPlatformEnterprises} enterpriseLocationLoader={getPlatformEnterpriseLocationById} readOnly /></PlatformCatalogManagement>;
 }
 
 export function PlatformProductEditWithEnterpriseData() {

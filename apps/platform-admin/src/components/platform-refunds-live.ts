@@ -10,6 +10,19 @@ export type RefundListFilters = {
   to: string;
 };
 
+/** Reads supported refund filters from a dashboard drill-down URL. */
+export function refundFiltersFromQuery(query: { get: (key: string) => string | null }): RefundListFilters {
+  const overdue = query.get("overdue");
+  return {
+    status: query.get("status") ?? "",
+    paymentId: query.get("payment_id") ?? "",
+    tenantId: query.get("tenant_id") ?? "",
+    overdue: overdue === "true" || overdue === "false" ? overdue : "all",
+    from: query.get("from") ?? "",
+    to: query.get("to") ?? "",
+  };
+}
+
 /** Converts a date input to a UTC range boundary accepted by the refund API. */
 export function refundDateTime(value: string, endOfDay = false): string | undefined {
   if (!value) return undefined;

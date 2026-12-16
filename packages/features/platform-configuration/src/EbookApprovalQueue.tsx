@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { getEbookApprovalReview, getPendingEbooks, reviewEbook, type EbookReviewDecision, type PendingEbookItem } from "./ebook-approval.service";
+import { BookStyleEbookViewer, type EbookPageModel } from "./BookStyleEbookViewer";
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -19,102 +20,6 @@ function displayValue(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return "";
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
-}
-
-function routeEbookImagesThroughMediaProxy(content: string): string {
-  if (typeof DOMParser === "undefined") return content;
-  const pageDocument = new DOMParser().parseFromString(content, "text/html");
-  pageDocument.querySelectorAll<HTMLImageElement>("img").forEach((image) => {
-    const source = image.getAttribute("src") ?? "";
-    const sourceAssetId = source.match(/\/api\/v1\/media\/([^/?#]+)\/file(?:[?#]|$)/)?.[1];
-    const assetId = image.dataset.assetId ?? image.getAttribute("data-asset-id") ?? image.getAttribute("asset_id") ?? sourceAssetId;
-    if (!assetId || !/^[A-Za-z0-9_-]{1,128}$/.test(assetId)) return;
-    image.setAttribute("src", `/api/platform-super-admin/media-asset/${encodeURIComponent(assetId)}/file`);
-    image.removeAttribute("srcset");
-  });
-  return pageDocument.body.innerHTML;
-}
-
-function getEbookPagePreviewHtml(page: Record<string, unknown>): string {
-  const content = typeof page.content_html === "string" ? page.content_html : typeof page.content === "string" ? page.content : "";
-  const blocks = Array.isArray(page.blocks) ? page.blocks : [];
-  const imageBlocks = blocks.map(asRecord).filter((block) => displayValue(block.type).toLowerCase() === "image");
-  const textBlocks = blocks.map(asRecord).filter((block) => displayValue(block.type).toLowerCase() !== "image");
-  const renderImage = (block: Record<string, unknown>): string => {
-    const assetId = displayValue(block.asset_id ?? block.assetId);
-    if (!assetId) return "";
-    const imagePath = `/api/platform-super-admin/media-asset/${encodeURIComponent(assetId)}/file`;
-    const altText = escapeHtml(displayValue(block.alt_text ?? block.altText));
-    const caption = displayValue(block.caption);
-    const width = block.width === "small" ? "45%" : block.width === "medium" ? "70%" : "100%";
-    const fit = block.fit === "cover" ? "cover" : "contain";
-    const allowedPositions = new Set(["center", "top", "bottom", "left", "right", "top left", "top right", "bottom left", "bottom right"]);
-    const requestedPosition = displayValue(block.position).trim().toLowerCase();
-    const position = allowedPositions.has(requestedPosition) ? requestedPosition : "center";
-    const height = fit === "cover" ? "260px" : "auto";
-    return `<figure><img src="${imagePath}" alt="${altText}" style="display:block;max-width:100%;width:${width};height:${height};object-fit:${fit};object-position:${position};margin:16px 0">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
-  };
-  const hasOrderedTextBlocks = textBlocks.some((block) => typeof block.content_html === "string" || typeof block.content === "string");
-  if (hasOrderedTextBlocks) {
-    return blocks.map((value) => {
-      const block = asRecord(value);
-      return displayValue(block.type).toLowerCase() === "image"
-        ? renderImage(block)
-        : typeof block.content_html === "string" ? routeEbookImagesThroughMediaProxy(block.content_html) : typeof block.content === "string" ? escapeHtml(block.content) : "";
-    }).join("");
-  }
-  const images = Array.isArray(page.images) ? page.images.map(asRecord) : [];
-  if (images.length > 0 && typeof DOMParser !== "undefined") {
-    const pageDocument = new DOMParser().parseFromString(content, "text/html");
-    const imagesById = new Map(images.flatMap((image) => {
-      const id = displayValue(image.id);
-      return id ? [[id, image] as const] : [];
-    }));
-    const renderedImageIds = new Set<string>();
-    pageDocument.querySelectorAll<HTMLElement>("[data-image-id]").forEach((placeholder) => {
-      const imageId = placeholder.dataset.imageId ?? "";
-      const image = imagesById.get(imageId);
-      const assetId = image ? displayValue(image.asset_id ?? image.assetId) : "";
-      if (!image || !assetId) return;
-      const figure = pageDocument.createElement("figure");
-      const imageElement = pageDocument.createElement("img");
-      imageElement.src = `/api/platform-super-admin/media-asset/${encodeURIComponent(assetId)}/file`;
-      imageElement.alt = displayValue(image.alt_text ?? image.altText);
-      imageElement.style.maxWidth = "100%";
-      imageElement.style.width = image.width === "small" ? "45%" : image.width === "medium" ? "70%" : "100%";
-      imageElement.style.objectFit = displayValue(image.fit) === "cover" ? "cover" : "contain";
-      imageElement.style.height = image.fit === "cover" ? "260px" : "auto";
-      const allowedPositions = new Set(["center", "top", "bottom", "left", "right", "top left", "top right", "bottom left", "bottom right"]);
-      const requestedPosition = displayValue(image.position).trim().toLowerCase();
-      imageElement.style.objectPosition = allowedPositions.has(requestedPosition) ? requestedPosition : "center";
-      imageElement.style.display = "block";
-      imageElement.style.margin = "16px 0";
-      figure.appendChild(imageElement);
-      const caption = displayValue(image.caption);
-      if (caption) {
-        const captionElement = pageDocument.createElement("figcaption");
-        captionElement.textContent = caption;
-        figure.appendChild(captionElement);
-      }
-      placeholder.replaceWith(figure);
-      renderedImageIds.add(imageId);
-    });
-    if (renderedImageIds.size > 0) {
-      const remainingImages = images.filter((image) => !renderedImageIds.has(displayValue(image.id)));
-      return routeEbookImagesThroughMediaProxy(pageDocument.body.innerHTML) + remainingImages.map(renderImage).join("");
-    }
-  }
-  const separateImages = imageBlocks.length > 0 ? imageBlocks : images;
-  return routeEbookImagesThroughMediaProxy(content) + separateImages.map(renderImage).join("");
-}
-
-function htmlPreview(content: string, title: string) {
-  const safeDocument = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline'"><style>body{font:15px/1.65 system-ui,sans-serif;color:#294940;margin:16px}img{max-width:100%;height:auto}figure{margin:16px 0}figcaption{font-size:12px;color:#52736a}table{border-collapse:collapse}td,th{border:1px solid #d7e5df;padding:6px}</style></head><body>${content || "<p>No page content.</p>"}</body></html>`;
-  return <iframe title={title} sandbox="allow-same-origin" srcDoc={safeDocument} className="mt-3 min-h-40 w-full rounded-lg border border-[#e1ebe6] bg-white" />;
 }
 
 function EbookReviewPanel({ item, onClose, onDecision, pending }: {
@@ -134,6 +39,8 @@ function EbookReviewPanel({ item, onClose, onDecision, pending }: {
   const draft = asRecord(review.draft);
   const draftDocument = asRecord(draft.ebook ?? draft);
   const published = review.published === null || review.published === undefined ? null : asRecord(review.published);
+  const publishedDocument = published ? asRecord(published.ebook ?? published) : null;
+  const publishedPages = publishedDocument && Array.isArray(publishedDocument.pages) ? publishedDocument.pages : [];
   const validation = asRecord(review.validation);
   const errors = Array.isArray(validation.errors) ? validation.errors : [];
   const warnings = Array.isArray(validation.warnings) ? validation.warnings : [];
@@ -184,27 +91,27 @@ function EbookReviewPanel({ item, onClose, onDecision, pending }: {
         <div className="mt-5 flex flex-wrap gap-2">
           <button type="button" onClick={() => setShowChanges((value) => !value)} className="rounded-full border border-[#d7e5df] px-4 py-2 text-xs font-bold text-[#1f6a58]">{showChanges ? "Hide changes" : "Compare with published version"}</button>
         </div>
-        {showChanges ? <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-xl bg-[#f6faf8] p-4 text-xs text-[#52736a]">{published ? changeText : "This is the first published release; there is no live version to compare."}</pre> : null}
 
-        <div className="mt-5 space-y-4">
-          {pages.length > 0 ? pages.map((raw, index) => {
-            const page = asRecord(raw);
-            const pageTitle = displayValue(page.title) || `Page ${index + 1}`;
-            const html = getEbookPagePreviewHtml(page);
-            const blocks = Array.isArray(page.blocks) ? page.blocks : [];
-            return <article key={displayValue(page.id) || String(index)} className="rounded-xl border border-[#e1ebe6] p-4">
-              <h4 className="font-bold text-[#06201c]">{index + 1}. {pageTitle}</h4>
-              {html ? htmlPreview(html, `Preview of ${pageTitle}`) : null}
-              {blocks.length > 0 ? <ul className="mt-3 space-y-2">{blocks.map((blockValue, blockIndex) => {
-                const block = asRecord(blockValue);
-                const type = displayValue(block.type) || "Content";
-                const alt = displayValue(block.alt_text ?? block.altText);
-                const caption = displayValue(block.caption);
-                const url = displayValue(block.url);
-                return <li key={displayValue(block.id) || String(blockIndex)} className="rounded-lg bg-[#f6faf8] px-3 py-2 text-xs text-[#52736a]"><span className="font-bold text-[#1f6a58]">{type}</span>{alt ? <span className="ml-2">Alt text: {alt}</span> : null}{caption ? <span className="ml-2">Caption: {caption}</span> : null}{url ? <a href={url} target="_blank" rel="noreferrer" className="ml-2 font-semibold text-[#1f6a58] underline">Open media</a> : null}</li>;
-              })}</ul> : null}
-            </article>;
-          }) : <p className="rounded-xl bg-[#f6faf8] p-4 text-sm text-[#52736a]">No pages were returned in the draft.</p>}
+        <div className={`mt-5 grid gap-4 ${showChanges ? "xl:grid-cols-2" : ""}`}>
+          <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-[.1em] text-[#7f9d94]">Draft version v{item.version}</p>
+            <BookStyleEbookViewer
+              pages={pages as EbookPageModel[]}
+              allowProxyRewrite={true}
+            />
+          </div>
+          {showChanges ? <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-[.1em] text-[#7f9d94]">Published version {published ? `v${displayValue(published.version) || "—"}` : "(none)"}</p>
+            {publishedPages.length > 0 ? (
+              <BookStyleEbookViewer
+                pages={publishedPages as EbookPageModel[]}
+                allowProxyRewrite={true}
+              />
+            ) : (
+              <div className="flex h-40 items-center justify-center rounded-2xl border border-dashed border-[#d7e5df] bg-white text-sm font-semibold text-[#7f9d94]">This is the first published release; there is no live version to compare.</div>
+            )}
+            {published ? <details className="mt-3 rounded-xl border border-[#e1ebe6] bg-white p-4"><summary className="cursor-pointer text-xs font-bold text-[#1f6a58]">Structured change details</summary><pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap text-xs text-[#52736a]">{changeText}</pre></details> : null}
+          </div> : null}
         </div>
 
         {history.length > 0 ? <details className="mt-5 rounded-xl border border-[#e1ebe6] p-4"><summary className="cursor-pointer text-sm font-bold text-[#1f6a58]">Review history ({history.length})</summary><ol className="mt-3 space-y-2">{history.map((raw, index) => { const entry = asRecord(raw); const actor = asRecord(entry.actor ?? entry.performed_by_user); const action = displayValue(entry.action ?? entry.event ?? entry.operation ?? entry.status) || "Review activity"; const actorName = displayValue(entry.performed_by ?? entry.actor_name ?? actor.name); const timestamp = entry.created_at ?? entry.submitted_at ?? entry.reviewed_at ?? entry.timestamp ?? entry.at; const noteText = displayValue(entry.note ?? entry.reviewer_note ?? entry.reason ?? entry.comment); const hasDetails = Object.keys(entry).length > 0; const rawText = typeof raw === "string" ? raw : hasDetails ? JSON.stringify(raw, null, 2) : "History details were not included by the API."; return <li key={index} className="rounded-lg bg-[#f6faf8] p-3 text-xs text-[#52736a]"><span className="font-bold text-[#06201c]">{action}</span>{actorName ? <span> · {actorName}</span> : null}{timestamp ? <span> · {formatDateTime(timestamp)}</span> : null}{noteText ? <p className="mt-1">{noteText}</p> : !hasDetails || !actorName && !timestamp && action === "Review activity" ? <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-[#7f9d94]">{rawText}</pre> : null}</li>; })}</ol></details> : null}
@@ -219,7 +126,7 @@ function EbookReviewPanel({ item, onClose, onDecision, pending }: {
               <button type="button" disabled={pending} onClick={() => onDecision({ action: "approve", publish: true, note: "Approved for publication." })} className="h-10 rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white disabled:opacity-60">{pending ? "Processing..." : "Approve and publish"}</button>
               <button type="button" disabled={pending} onClick={() => onDecision({ action: "approve", publish: false, note: "Approved. Author can publish when ready." })} className="h-10 rounded-full border border-[#1f6a58] px-5 text-sm font-bold text-[#1f6a58] disabled:opacity-60">Approve only</button>
             </> : <p className={`self-center text-sm font-semibold ${validationHasError ? "text-[#b42318]" : "text-[#7f6b40]"}`}>{approvalBlockedMessage}</p>}
-            {canRequestChanges ? <button type="button" disabled={pending || note.trim().length < 3 || note.trim().length > 1000} onClick={() => onDecision({ action: "request_changes", note: note.trim() })} className="h-10 rounded-full border border-[#b42318] px-5 text-sm font-bold text-[#b42318] disabled:opacity-50">{pending ? "Processing..." : "Request changes"}</button> : null}
+            {canRequestChanges ? <button type="button" disabled={pending || note.trim().length < 3 || note.trim().length > 1000} onClick={() => onDecision({ action: "request_changes", note: note.trim() })} className="h-10 rounded-full border border-[#b42318] px-5 text-sm font-bold text-[#b42318] disabled:opacity-50">{pending ? "Processing..." : "Request changes from the author"}</button> : null}
           </div>
         </div>
       </> : null}

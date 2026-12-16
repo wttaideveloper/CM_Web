@@ -63,7 +63,7 @@ function ReviewField({ field, values, customValues, customMediaPreviews = {}, lo
       </Composite>
     );
   }
-  const isRichText = ["rich_text", "rich_text_editor"].includes(renderer ?? "");
+  const isRichText = effectiveType === "rich_text";
   if (isRichText) return <RichTextItem label={field.label} value={typeof raw === "string" ? raw : ""} />;
   const choiceRenderer = ["select", "dropdown", "radio", "radio_group", "multi_select", "multiselect", "checkbox_group"].includes(renderer);
   const value = key === "meeting_link" && isProtectedMeetingLink(raw) ? "Protected meeting link" : key === "duration_type" ? formatEventDurationType(String(raw ?? "")) : key === "delivery_mode" ? formatEventDeliveryMode(String(raw ?? "")) : ["time_zone", "timezone"].includes(key) ? formatTimeZoneLabel(String(raw ?? "")) : choiceRenderer ? optionLabels(field, raw) : format(raw, field.renderer === "datetime" || ["start_date", "end_date", "registration_cutoff", "registration_open_at", "registration_close_at"].includes(key) ? "datetime" : field.renderer === "date" ? "date" : undefined);

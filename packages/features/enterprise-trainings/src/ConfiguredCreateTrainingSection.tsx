@@ -1,21 +1,25 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { listCurrencies } from "@ihp/commerce";
 import { getTenantMembers } from "@ihp/enterprise-runtime";
+import { formatTrainingDateTime, formatTrainingScheduleRange } from "@ihp/shared";
 import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import type { CreateTrainingFormValues } from "./create-training-form";
 import type { TrainingFormField, TrainingFormSection } from "./training-form-config.service";
-import { isTrainingFormFieldVisible } from "./training-form-field-settings";
+import { isTrainingFormFieldVisible, TRAINING_OTHER_OPTION_VALUE } from "./training-form-field-settings";
+import { getTrainingCustomOtherText } from "./training-custom-values";
 import TrainingMediaField from "./TrainingMediaField";
 import { ConfiguredTrainingUrlField } from "./ConfiguredTrainingUrlField";
 import TrainingFaqEditor from "./TrainingFaqEditor";
 import TrainingTaxonomyField from "./TrainingTaxonomyField";
+import TrainingTaxClassField from "./TrainingTaxClassField";
 import type { TrainingCategoryOption } from "./training-categories.service";
 import { getEnabledTrainingDeliverySubfields, getTrainingDeliveryCompositeKey, isTrainingAccessInformationField, isTrainingDeliveryCompositeChild } from "./training-delivery-fields";
-import { getTrainingCurrencyOptions, getTrainingDateMinimum, getTrainingDateTimeMinimum, getTrainingTimeZoneOptions, preserveTrainingReferenceValue } from "./training-reference-options";
+import { getTrainingDateMinimum, getTrainingDateTimeMinimum, getTrainingTimeZoneOptions, preserveTrainingReferenceValue } from "./training-reference-options";
 import { DateLocalInput, DateTimeLocalInput } from "@ihp/ui";
 
 type UpdateForm = <Key extends keyof CreateTrainingFormValues>(key: Key, value: CreateTrainingFormValues[Key]) => void;
@@ -57,6 +61,7 @@ const CORE_FIELDS: Record<string, keyof CreateTrainingFormValues> = {
   pricing_type: "pricing_type",
   price: "price",
   currency: "currency",
+  tax_class: "tax_class",
   promo_price: "promo_price",
   coupon_code: "coupon_code",
   requires_approval: "requires_approval",
@@ -392,7 +397,7 @@ function isDeliveryFieldApplicable(field: TrainingFormField, deliveryMode: strin
 
 function isPricingFieldApplicable(field: TrainingFormField, pricingType: string): boolean {
   const identifiers = [field.key, field.stable_key ?? "", field.label].map((value) => value.trim().toLowerCase().replace(/[\s-]+/g, "_"));
-  const isPricingField = identifiers.some((value) => ["price", "currency", "promo_price", "coupon_code"].includes(value))
+  const isPricingField = identifiers.some((value) => ["price", "currency", "promo_price", "coupon_code", "tax_class"].includes(value))
     || identifiers.some((value) => value.includes("promo_price") || value.includes("coupon_code"));
   return !isPricingField || pricingType === "paid";
 }
@@ -402,7 +407,7 @@ function getTrainingSectionTip(title: string): string | null {
   if (normalized.includes("basic")) return "Use a specific, benefit-driven title and explain who the training is for and what learners will achieve.";
   if (normalized.includes("schedule")) return "Set the enrolment window carefully: closing enrolment hides the enrolment action from learners.";
   if (normalized.includes("location") || normalized.includes("delivery")) return "Add meeting details for Live delivery. Hybrid can include both meeting and venue details.";
-  if (normalized.includes("pricing")) return "Choose Free or Paid first. Paid trainings can include a promo price and coupon code.";
+  if (normalized.includes("pricing")) return "Choose Free or Paid first. Paid trainings can include a promo price.";
   if (normalized.includes("capacity") || normalized.includes("registration")) return "Require approval for selective cohorts and set access expiry when learners should lose access automatically.";
   if (normalized.includes("media") || normalized.includes("image")) return "Use a clear 16:9 primary image; adding a few gallery images helps learners understand the experience.";
   if (normalized.includes("additional") || normalized.includes("configuration")) return "Add course notes and collaboration settings for learners and instructors.";
@@ -449,7 +454,16 @@ export default function ConfiguredCreateTrainingSection({
     .filter((field) => isTrainingFormFieldVisible(field, allFields, values, customValues))
     .sort((a, b) => a.order - b.order);
   const isPricingSection = section.title.trim().toLowerCase().includes("pricing");
+  const hasTaxClassField = fields.some((field) =>
+    [field.key, field.apiKey ?? "", field.stable_key ?? ""].some((candidate) => candidate.trim().toLowerCase() === "tax_class"),
+  );
   const sectionTip = getTrainingSectionTip(section.title);
+  const scheduleFieldKeys = new Set(["start_date", "end_date", "start_time", "end_time", "enrolment_start", "enrolment_end"]);
+  const hasScheduleFields = fields.some((field) => [field.key, field.apiKey ?? "", field.stable_key ?? ""]
+    .some((candidate) => scheduleFieldKeys.has(candidate.trim().toLowerCase())));
+  const hasScheduleValues = hasScheduleFields && Boolean(values.start_date || values.end_date || values.enrolment_start || values.enrolment_end);
+  const schedulePreview = formatTrainingScheduleRange({ startDate: values.start_date, endDate: values.end_date });
+  const enrolmentPreview = formatTrainingScheduleRange({ startDate: values.enrolment_start, endDate: values.enrolment_end });
   return (
     <section className="space-y-4">
       <div>
@@ -469,6 +483,15 @@ export default function ConfiguredCreateTrainingSection({
             <option value="paid">Paid</option>
           </select>
         </label>
+      ) : null}
+      {hasScheduleValues ? (
+        <div className="rounded-xl border border-[#cfe0d8] bg-[#edf3f0] p-4 text-xs text-[#52736a]" aria-live="polite">
+          <p className="font-bold uppercase tracking-[0.12em] text-[#1f6a58]">Readable preview</p>
+          <p className="mt-2"><span className="font-semibold text-[#06201c]">Training:</span> {schedulePreview}</p>
+          {values.start_date ? <p className="mt-1"><span className="font-semibold text-[#06201c]">Starts:</span> {formatTrainingDateTime(values.start_date)}</p> : null}
+          {values.end_date ? <p className="mt-1"><span className="font-semibold text-[#06201c]">Ends:</span> {formatTrainingDateTime(values.end_date)}</p> : null}
+          <p className="mt-1"><span className="font-semibold text-[#06201c]">Enrolment:</span> {enrolmentPreview}</p>
+        </div>
       ) : null}
       <div className="grid min-w-0 gap-4 md:grid-cols-[repeat(2,minmax(0,1fr))]">
         {fields.map((field) => (
@@ -498,7 +521,60 @@ export default function ConfiguredCreateTrainingSection({
           </div>
         ))}
       </div>
+      {isPricingSection && values.pricing_type === "paid" && !hasTaxClassField ? (
+        <TrainingTaxClassField value={values.tax_class} onChange={(next) => update("tax_class", next)} error={errors.tax_class?.[0]} />
+      ) : null}
     </section>
+  );
+}
+
+type TrainingConfiguredOptions = NonNullable<TrainingFormField["configuredOptions"]>;
+
+function withCustomOtherOption(options: TrainingConfiguredOptions): TrainingConfiguredOptions {
+  if (options.some((option) => option.value === TRAINING_OTHER_OPTION_VALUE)) return options;
+  return [...options, { value: TRAINING_OTHER_OPTION_VALUE, label: "Other", position: options.length + 1 }];
+}
+
+/** Updates the free-text half of a custom "Other" answer without discarding configured selections. */
+function updateCustomOtherText(field: TrainingFormField, current: unknown, text: string): string | string[] {
+  const expectsArray = field.valueType?.toLowerCase() === "array" || field.valueType?.trim().endsWith("[]") === true;
+  if (!expectsArray) return text;
+  const configuredIdentifiers = new Set<string>([TRAINING_OTHER_OPTION_VALUE]);
+  for (const option of [
+    ...(field.configuredOptions ?? []),
+    ...(field.options ?? []).map((value, index) => ({ value, label: value, position: index + 1 })),
+  ]) {
+    configuredIdentifiers.add(String(option.value));
+    configuredIdentifiers.add(String(option.label));
+  }
+  const selected = Array.isArray(current) ? current.map(String) : current == null || current === "" ? [] : [String(current)];
+  const configuredSelection = selected.filter((item) => configuredIdentifiers.has(item) && item !== TRAINING_OTHER_OPTION_VALUE);
+  return text.trim() ? [...configuredSelection, text] : configuredSelection;
+}
+
+function TrainingCustomOtherInput({
+  fieldId,
+  label,
+  value,
+  onChange,
+}: {
+  fieldId: string;
+  label: string;
+  value: string;
+  onChange: (text: string) => void;
+}) {
+  return (
+    <label htmlFor={`training-other-${fieldId}`} className="mt-2 block text-xs font-semibold text-[#52736a]">
+      Other — please specify
+      <input
+        id={`training-other-${fieldId}`}
+        type="text"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className={inputClass}
+      />
+      <span className="sr-only">{label} custom value</span>
+    </label>
   );
 }
 
@@ -531,7 +607,7 @@ function ConfiguredField({
 }) {
   const [rangeAdjustment, setRangeAdjustment] = useState<"minimum" | "maximum" | null>(null);
   const [tagDraftError, setTagDraftError] = useState<string | null>(null);
-  const { t, i18n } = useTranslation("enterpriseTrainings");
+  const { t } = useTranslation("enterpriseTrainings");
   const key = field.key;
   const required = field.required ? " *" : "";
   const error = errors[key]?.[0] ?? (field.apiKey ? errors[field.apiKey]?.[0] : undefined) ?? (field.stable_key ? errors[field.stable_key]?.[0] : undefined);
@@ -539,11 +615,21 @@ function ConfiguredField({
   const mappedCoreField = isLearningObjectives
     ? "learning_objectives"
     : CORE_FIELDS[key] ?? (field.apiKey ? CORE_FIELDS[field.apiKey] : undefined) ?? (field.stable_key ? CORE_FIELDS[field.stable_key] : undefined);
-  const isScheduleCoreField = mappedCoreField !== undefined && [
+  const isDedicatedCoreField = mappedCoreField !== undefined && [
     "start_date", "end_date", "start_time", "end_time", "enrolment_start", "enrolment_end",
+    "meeting_link", "meeting_provider", "delivery_instructions", "venue", "address", "delivery_mode",
+    "price", "currency", "tax_class", "promo_price", "coupon_code",
   ].includes(mappedCoreField);
-  // Schedule values have dedicated Training API fields; never route them through custom_values.
-  const coreField = field.source === "custom" && !isScheduleCoreField && !isLearningObjectives ? undefined : mappedCoreField;
+  // These values have dedicated Training API columns. Quarantining them into custom_values
+  // when a form marks them "custom" drops them from the main training entity.
+  const coreField = field.source === "custom" && !isDedicatedCoreField && !isLearningObjectives ? undefined : mappedCoreField;
+  const currenciesQuery = useQuery({
+    queryKey: ["training-currencies"],
+    queryFn: () => listCurrencies(),
+    enabled: field.source !== "custom" && coreField === "currency",
+    retry: false,
+    staleTime: 30_000,
+  });
   const inputType = trainingInputType(field, key);
   const deliveryMode = values.delivery_mode;
   if (!isPricingFieldApplicable(field, values.pricing_type)) return null;
@@ -582,24 +668,37 @@ function ConfiguredField({
   }
   if (field.source !== "custom" && (coreField === "time_zone" || coreField === "currency")) {
     const value = scalar(values[coreField]);
+    const supportedCurrencyOptions = currenciesQuery.data?.items
+      ?.filter((currency) => currency.is_active)
+      .map((currency) => ({
+        value: currency.code,
+        label: currency.name ? `${currency.code} — ${currency.name}` : currency.code,
+      }));
     const standardOptions = coreField === "time_zone"
       ? getTrainingTimeZoneOptions(value)
-      : getTrainingCurrencyOptions(value, i18n.resolvedLanguage ?? i18n.language);
+      : supportedCurrencyOptions ?? [];
     const allowedValues = field.configuredOptions?.map((option) => option.value);
     const filteredOptions = allowedValues?.length
       ? standardOptions.filter((option) => allowedValues.includes(option.value))
       : standardOptions;
-    const options = allowedValues?.length
+    const options = coreField === "currency"
       ? filteredOptions
-      : preserveTrainingReferenceValue(filteredOptions, value);
+      : allowedValues?.length
+        ? filteredOptions
+        : preserveTrainingReferenceValue(filteredOptions, value);
     const isValueAllowed = options.some((option) => option.value === value);
     return (
       <label className="block text-sm font-semibold text-[#06201c]">
         {field.label}{required}{field.helpText ? <span className="ml-1 font-normal text-[#52736a]">{field.helpText}</span> : null}
-        <select id={`training-field-${field.id}`} value={isValueAllowed ? value : ""} required={field.required} aria-invalid={Boolean(error) || undefined} onChange={(event) => update(coreField, event.target.value)} className={inputClass}>
+        <select id={`training-field-${field.id}`} disabled={coreField === "currency" && (currenciesQuery.isPending || currenciesQuery.isError || options.length === 0)} value={value} required={field.required} aria-invalid={Boolean(error || (coreField === "currency" && value && !isValueAllowed)) || undefined} onChange={(event) => update(coreField, event.target.value)} className={inputClass}>
           <option value="">{field.placeholder?.trim() || t(coreField === "time_zone" ? "referenceOptions.selectTimeZone" : "referenceOptions.selectCurrency")}</option>
+          {coreField === "currency" && value && !isValueAllowed ? <option value={value} disabled>{value} — currently unavailable</option> : null}
           {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
+        {coreField === "currency" && currenciesQuery.isPending ? <span role="status" className="mt-1 block text-xs font-normal text-[#52736a]">{t("currencyOptionsLoading")}</span> : null}
+        {coreField === "currency" && currenciesQuery.isError ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">{t("currencyOptionsLoadFailed")} <button type="button" onClick={() => void currenciesQuery.refetch()} className="underline">{t("retry")}</button></span> : null}
+        {coreField === "currency" && !currenciesQuery.isPending && !currenciesQuery.isError && currenciesQuery.data && options.length === 0 ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">{t("currencyOptionsEmpty")}</span> : null}
+        {coreField === "currency" && value && !isValueAllowed && currenciesQuery.data ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">{t("currencyNoLongerAvailable")}</span> : null}
         {error ? <p role="alert" className="mt-1 text-xs text-[#b42318]">{error}</p> : null}
       </label>
     );
@@ -704,6 +803,9 @@ function ConfiguredField({
     const options = field.options ?? [];
     if (coreField === "pricing_type") {
       return <label className="block text-sm font-semibold text-[#06201c]">{field.label}{required}<select value={value || "free"} onChange={(e) => setValue(e.target.value)} className={inputClass}><option value="free">Free</option><option value="paid">Paid</option></select>{error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</label>;
+    }
+    if (coreField === "tax_class") {
+      return <TrainingTaxClassField label={field.label} required={field.required} paid={values.pricing_type === "paid"} value={value} onChange={(next) => setValue(next)} error={error} />;
     }
     // Tags and objective fields retain their list contracts; Requirements stays a string separated by newlines.
     const hasConfigurableTagRenderer = coreField === "tags" || coreField === "learning_objectives";
@@ -1002,36 +1104,91 @@ function ConfiguredField({
   if (isBoolean) return <div><label className="flex items-center gap-2 text-sm font-semibold text-[#06201c]"><input type="checkbox" checked={raw === true || raw === "true"} aria-invalid={Boolean(error) || undefined} onChange={(e) => setValue(e.target.checked)} />{field.label}{required}</label>{error ? <p role="alert" className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</div>;
   const isCustomRadio = field.type === "radio" || /radio/i.test(`${field.key} ${field.label}`);
   if (isCustomRadio) {
-    const radioOptions = configuredOptions.length > 0
+    const radioOptions = withCustomOtherOption(configuredOptions.length > 0
       ? configuredOptions
       : [
           { value: "option_1", label: "Option 1", position: 1 },
           { value: "option_2", label: "Option 2", position: 2 },
-        ];
+        ]);
+    const otherText = getTrainingCustomOtherText(field, raw);
     return (
       <fieldset className="block text-sm font-semibold text-[#06201c]">
         <legend>{field.label}{required}</legend>
         <div className="mt-2 space-y-2">
-          {radioOptions.map((option) => (
-            <label key={option.value} className="flex items-center gap-2 text-sm font-normal">
-              <input
-                type="radio"
-                name={`training-radio-${field.id}`}
-                value={option.value}
-                checked={value === option.value || raw === option.label}
-                onChange={() => setValue(customSelectExpectsArray ? [option.value] : option.value)}
-              />
-              {option.label}
-            </label>
-          ))}
+          {radioOptions.map((option) => {
+            const isOtherOption = option.value === TRAINING_OTHER_OPTION_VALUE;
+            const checked = isOtherOption
+              ? otherText !== null
+              : otherText === null && (value === option.value || raw === option.label);
+            return (
+              <label key={option.value} className="flex items-center gap-2 text-sm font-normal">
+                <input
+                  type="radio"
+                  name={`training-radio-${field.id}`}
+                  value={option.value}
+                  checked={checked}
+                  onChange={() => setValue(isOtherOption
+                    ? (customSelectExpectsArray ? [TRAINING_OTHER_OPTION_VALUE] : TRAINING_OTHER_OPTION_VALUE)
+                    : (customSelectExpectsArray ? [option.value] : option.value))}
+                />
+                {option.label}
+              </label>
+            );
+          })}
         </div>
         {error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}
+        {otherText !== null ? (
+          <TrainingCustomOtherInput
+            fieldId={field.id}
+            label={field.label}
+            value={otherText}
+            onChange={(text) => setValue(updateCustomOtherText(field, raw, text))}
+          />
+        ) : null}
       </fieldset>
     );
   }
   if (field.type === "multiselect") {
     const selected = Array.isArray(raw) ? raw.map(String) : [];
-    return <fieldset className="block text-sm font-semibold text-[#06201c]"><legend>{field.label}{required}</legend><div className="mt-2 grid gap-2 sm:grid-cols-2">{configuredOptions.map((option) => <label key={option.value} className="flex items-center gap-2 text-sm font-normal"><input type="checkbox" checked={selected.includes(option.value) || selected.includes(option.label)} onChange={(event) => setValue(event.target.checked ? [...selected.filter((item) => item !== option.label), option.value] : selected.filter((item) => item !== option.value && item !== option.label))} />{option.label}</label>)}</div>{error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</fieldset>;
+    const otherText = getTrainingCustomOtherText(field, raw);
+    return (
+      <fieldset className="block text-sm font-semibold text-[#06201c]">
+        <legend>{field.label}{required}</legend>
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {configuredOptions.map((option) => (
+            <label key={option.value} className="flex items-center gap-2 text-sm font-normal">
+              <input
+                type="checkbox"
+                checked={otherText === null && (selected.includes(option.value) || selected.includes(option.label))}
+                onChange={(event) => setValue(event.target.checked
+                  ? [...selected.filter((item) => item !== option.label && item !== TRAINING_OTHER_OPTION_VALUE), option.value]
+                  : selected.filter((item) => item !== option.value && item !== option.label))}
+              />
+              {option.label}
+            </label>
+          ))}
+          <label className="flex items-center gap-2 text-sm font-normal">
+            <input
+              type="checkbox"
+              checked={otherText !== null}
+              onChange={(event) => setValue(event.target.checked
+                ? [...selected.filter((item) => configuredOptions.some((option) => option.value === item)), TRAINING_OTHER_OPTION_VALUE]
+                : selected.filter((item) => item !== TRAINING_OTHER_OPTION_VALUE))}
+            />
+            Other
+          </label>
+        </div>
+        {error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}
+        {otherText !== null ? (
+          <TrainingCustomOtherInput
+            fieldId={field.id}
+            label={field.label}
+            value={otherText}
+            onChange={(text) => setValue(updateCustomOtherText(field, raw, text))}
+          />
+        ) : null}
+      </fieldset>
+    );
   }
   const isCustomVideo = field.type === "video" || /videos?/i.test(`${field.key} ${field.label}`);
   const isCustomDoc = field.type === "file_upload" || /doc(ument)?s?|supporting_documents?|files?/i.test(`${field.key} ${field.label}`);
@@ -1069,8 +1226,33 @@ function ConfiguredField({
     />;
   }
   if (configuredOptions.length && inputType !== "date" && inputType !== "datetime-local" && inputType !== "time") {
+    const optionsWithOther = withCustomOtherOption(configuredOptions);
+    const otherText = getTrainingCustomOtherText(field, raw);
     const selectedOption = configuredOptions.find((option) => option.value === value || option.label === value);
-    return <label className="block text-sm font-semibold text-[#06201c]">{field.label}{required}<select value={selectedOption?.value ?? value} onChange={(e) => setValue(customSelectExpectsArray ? [e.target.value] : e.target.value)} className={inputClass}><option value="">{field.placeholder?.trim() || "Select"}</option>{configuredOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</label>;
+    const selectValue = otherText !== null ? TRAINING_OTHER_OPTION_VALUE : selectedOption?.value ?? value;
+    return (
+      <div className="block text-sm font-semibold text-[#06201c]">
+        <label htmlFor={`training-field-${field.id}`}>{field.label}{required}</label>
+        <select
+          id={`training-field-${field.id}`}
+          value={selectValue}
+          onChange={(event) => setValue(customSelectExpectsArray ? [event.target.value] : event.target.value)}
+          className={inputClass}
+        >
+          <option value="">{field.placeholder?.trim() || "Select"}</option>
+          {optionsWithOther.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+        {error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}
+        {otherText !== null ? (
+          <TrainingCustomOtherInput
+            fieldId={field.id}
+            label={field.label}
+            value={otherText}
+            onChange={(text) => setValue(updateCustomOtherText(field, raw, text))}
+          />
+        ) : null}
+      </div>
+    );
   }
   if (field.type === "textarea") return <label className="block text-sm font-semibold text-[#06201c]">{field.label}{required}<textarea value={value} placeholder={field.placeholder} minLength={field.validation?.minLength ?? undefined} onChange={(e) => setValue(e.target.value)} className={`${inputClass} h-24 resize-y py-2`} />{error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</label>;
   const inputId = `training-field-${field.id}`;

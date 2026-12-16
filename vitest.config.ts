@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 import path from "node:path";
 
 export default defineConfig({
+  esbuild: {
+    jsx: "automatic",
+  },
   test: {
     environment: "node",
     include: [
@@ -16,6 +19,7 @@ export default defineConfig({
     alias: {
       "@ihp/shared": path.resolve(__dirname, "packages/shared/src"),
       "@ihp/auth": path.resolve(__dirname, "packages/auth/src"),
+      "node:test": path.resolve(__dirname, "vitest.node-test-shim.ts"),
     },
   },
 });

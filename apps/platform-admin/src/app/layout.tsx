@@ -10,6 +10,10 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "IHP Platform Admin",
   description: "IHP Platform Admin scaffold.",
+  robots: {
+    index: false,
+    follow: false,
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

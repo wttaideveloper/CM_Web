@@ -8,6 +8,29 @@ const platformTrainingTypes = new Set([
   "training_submission",
   "training_approval_requested",
 ]);
+const platformEbookTypes = new Set([
+  "ebook_submitted",
+  "ebook_submission",
+  "ebook_submitted_for_approval",
+  "ebook_approval_requested",
+]);
+/** Lifecycle events whose post no longer has a useful Enterprise details screen. */
+const enterpriseBlogListTypes = new Set([
+  "blog_unpublished",
+  "blog_post_unpublished",
+  "blog_deleted",
+  "blog_post_deleted",
+]);
+const blogModerationTypes = new Set([
+  "blog_comment_held",
+  "blog_comment_held_for_review",
+  "blog_comment_reported",
+  "blog_comment_reported_by_customer",
+  "blog_comment_review_requested",
+  "blog_comment_ea_review_requested",
+  "blog_comment_removed_by_ai",
+]);
+
 const blogWorkflowTypes = new Set([
   "blog_submitted",
   "blog_submitted_for_approval",
@@ -17,11 +40,19 @@ const blogWorkflowTypes = new Set([
   "blog_approval_requested",
   "blog_post_approval_requested",
   "blog_approved",
+  "blog_post_approved",
   "blog_published",
+  "blog_post_published",
   "blog_rejected",
+  "blog_post_rejected",
   "blog_changes_requested",
+  "blog_post_changes_requested",
   "blog_revision_requested",
   "blog_needs_revision",
+  "blog_unpublished",
+  "blog_post_unpublished",
+  "blog_deleted",
+  "blog_post_deleted",
 ]);
 const eventRegistrationTypes = new Set([
   "event_registration",
@@ -229,17 +260,49 @@ function trainingIdForRoute(notification: NotificationRouteInput): string | null
   return null;
 }
 
+/** Extracts the post id from a backend CMS deep link such as `/enterprise/cms/posts/{id}`. */
+function blogPostIdFromDeepLink(deepLink: string | null, prefix: string): string | null {
+  if (!deepLink?.startsWith(prefix)) return null;
+  const id = deepLink.slice(prefix.length).split(/[?#]/)[0]?.trim().replace(/\/+$/, "");
+  return id ? id : null;
+}
+
+/** Enterprise Blog decisions always open the canonical post-details route. */
+function enterpriseBlogPostRoute(postId: string): string {
+  return `/admin/my-blogs/${encodeURIComponent(postId)}`;
+}
+
+/** Normalises legacy producer links (`/admin/my-blogs?edit=<id>`) to the details route. */
+function legacyEnterpriseBlogEditId(deepLink: string | null): string | null {
+  if (!deepLink?.startsWith("/admin/my-blogs?")) return null;
+  try {
+    const id = new URL(deepLink, "http://localhost").searchParams.get("edit")?.trim();
+    return id ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 function blogIdForRoute(notification: NotificationRouteInput): string | null {
   const data = notificationData(notification);
   const direct = readNonEmptyString(data.blog_id)
     ?? readNonEmptyString(data.blogId)
+    ?? readNonEmptyString(data.blog_post_id)
+    ?? readNonEmptyString(data.blogPostId)
     ?? readNonEmptyString(data.post_id)
     ?? readNonEmptyString(data.postId)
     ?? readNonEmptyString(data.item_id)
     ?? readNonEmptyString(data.itemId);
   if (direct) return direct;
-  const blog = recordValue(data.blog ?? data.post);
-  return readNonEmptyString(blog.id) ?? readNonEmptyString(blog.blog_id) ?? readNonEmptyString(blog.post_id);
+  const blog = recordValue(data.blog ?? data.post ?? data.blog_post);
+  const nested = readNonEmptyString(blog.id)
+    ?? readNonEmptyString(blog.blog_id)
+    ?? readNonEmptyString(blog.blog_post_id)
+    ?? readNonEmptyString(blog.post_id);
+  if (nested) return nested;
+  const entityType = (readNonEmptyString(data.entity_type) ?? readNonEmptyString(data.module) ?? readNonEmptyString(data.item_type))?.toLocaleLowerCase();
+  if (["blog", "blogs", "blog_post", "post"].includes(entityType ?? "")) return readNonEmptyString(data.entity_id);
+  return null;
 }
 
 function reviewModuleForRoute(notification: NotificationRouteInput, eventName: string): "event" | "training" | "product" | "service" | null {
@@ -304,6 +367,7 @@ function resolveNotificationEventName(notification: NotificationRouteInput): str
       || enterpriseEventTypes.has(normalizedCandidate)
       || enterpriseTrainingTypes.has(normalizedCandidate)
       || platformTrainingTypes.has(normalizedCandidate)
+      || platformEbookTypes.has(normalizedCandidate)
       || blogWorkflowTypes.has(normalizedCandidate)
       || eventRegistrationTypes.has(normalizedCandidate)
       || eventFeedbackTypes.has(normalizedCandidate)
@@ -311,7 +375,10 @@ function resolveNotificationEventName(notification: NotificationRouteInput): str
       || trainingDiscussionTypes.has(normalizedCandidate)
       || reviewSubmissionTypes.has(normalizedCandidate)
       || reviewModerationTypes.has(normalizedCandidate)
-      || orderNotificationTypes.has(normalizedCandidate);
+      || orderNotificationTypes.has(normalizedCandidate)
+      || blogModerationTypes.has(normalizedCandidate)
+      || normalizedCandidate in PLATFORM_COMMERCE_NOTIFICATION_ROUTES
+      || normalizedCandidate in ENTERPRISE_COMMERCE_NOTIFICATION_ROUTES;
   });
   if (knownType) return knownType.toLocaleLowerCase();
 
@@ -328,7 +395,7 @@ function resolveNotificationEventName(notification: NotificationRouteInput): str
   if (entityType === "event" && /\b(enrol|enroll|registration|registered|booking|booked|ticket)\w*\b/.test(text)) return "event_registration";
   if (/\btraining\b/.test(text) && /\b(submitted|submission|approval requested)\b/.test(text)) return "training_submitted";
   if (/\bevent\b/.test(text) && /\b(submitted|submission|approval requested)\b/.test(text)) return "event_submitted";
-  if (/\bebook\b/.test(text) && /\b(submitted|submission|approval requested)\b/.test(text)) return "ebook_submitted";
+  if (/\bebook\b/.test(text) && /\b(submitted|submission|approval requested|waiting for approval|sent for approval|needs approval|pending approval)\b/.test(text)) return "ebook_submitted";
   if (/\bblog\b/.test(text) && /\bchanges? requested\b/.test(text)) return "blog_changes_requested";
   if (/\bblog\b/.test(text) && /\b(rejected|denied)\b/.test(text)) return "blog_rejected";
   if (/\bblog\b/.test(text) && /\bapproved\b/.test(text)) return "blog_approved";
@@ -384,16 +451,59 @@ export function formatReviewModerationNotificationDetails(
 }
 
 /** Resolves an Event or Training workflow notification to its relevant Web screen. */
+const PLATFORM_COMMERCE_NOTIFICATION_ROUTES: Record<string, string> = {
+  gateway_disconnected: "/commerce/payment-settings",
+  gateway_connection_failed: "/commerce/payment-settings",
+  payment_gateway_disconnected: "/commerce/payment-settings",
+  payment_gateway_connection_failed: "/commerce/payment-settings",
+  payment_gateway_restored: "/commerce/payment-settings",
+  payment_review_required: "/commerce/transactions",
+  payment_under_review: "/commerce/transactions",
+  refund_escalated: "/commerce/refunds",
+  tax_rule_updated: "/commerce/tax",
+  settlement_completed: "/commerce/settlements",
+};
+
+const ENTERPRISE_COMMERCE_NOTIFICATION_ROUTES: Record<string, string> = {
+  payment_received: "/admin/finance/payments",
+  payment_review_required: "/admin/finance/payments",
+  payment_under_review: "/admin/finance/payments",
+  settlement_completed: "/admin/finance/settlements",
+  refund_requested: "/admin/finance/refunds",
+};
+
+function resolveCommerceNotificationTarget(eventName: string, scope: "enterprise" | "platform"): string | null {
+  const key = eventName.toLocaleLowerCase();
+  const routes = scope === "platform" ? PLATFORM_COMMERCE_NOTIFICATION_ROUTES : ENTERPRISE_COMMERCE_NOTIFICATION_ROUTES;
+  return routes[key] ?? null;
+}
+
 export function resolveNotificationTarget(
   notification: NotificationRouteInput,
   scope: "enterprise" | "platform",
 ): string | null {
   const eventName = resolveNotificationEventName(notification);
+  const commerceTarget = resolveCommerceNotificationTarget(eventName, scope);
+  if (commerceTarget) return commerceTarget;
   if (orderNotificationTypes.has(eventName)) {
     const data = notificationData(notification);
     const orderId = data.order_id || data.orderId || data.item_id;
     const prefix = scope === "platform" ? "/products/orders" : "/admin/products/orders";
     return `${prefix}${orderId ? `?order_id=${encodeURIComponent(String(orderId))}` : ""}`;
+  }
+  if (blogWorkflowTypes.has(eventName)) {
+    const data = notificationData(notification);
+    const rawDeepLink = readNonEmptyString(data.deep_link) ?? readNonEmptyString(data.target_url);
+
+    // Backend links point at the API's own CMS screens; map them to this app's real routes.
+    // Legacy producer edit links are normalised so every decision opens Post Details with feedback.
+    const enterprisePostId = blogPostIdFromDeepLink(rawDeepLink, "/enterprise/cms/posts/")
+      ?? legacyEnterpriseBlogEditId(rawDeepLink);
+    if (enterprisePostId) return enterpriseBlogPostRoute(enterprisePostId);
+    const platformPostId = blogPostIdFromDeepLink(rawDeepLink, "/admin/cms/posts/");
+    if (platformPostId) return `/blog-approval-queue?post_id=${encodeURIComponent(platformPostId)}`;
+
+    if (rawDeepLink && rawDeepLink.startsWith("/")) return rawDeepLink;
   }
   if (scope === "platform") {
     if (eventName.toLocaleLowerCase() === "event_submitted") return "/approval-queue?type=events";
@@ -423,21 +533,21 @@ export function resolveNotificationTarget(
       return `/${module === "training" ? "trainings" : `${module}s`}?${params.toString()}`;
     }
     if (platformTrainingTypes.has(eventName)) return "/approval-queue?type=trainings";
+    if (platformEbookTypes.has(eventName)) return "/approval-queue?type=ebooks";
     if (blogWorkflowTypes.has(eventName)) {
       const blogId = blogIdForRoute(notification);
       return blogId ? `/blog-approval-queue?post_id=${encodeURIComponent(blogId)}` : "/blog-approval-queue";
     }
+    if (blogModerationTypes.has(eventName)) return "/blog-engagement?tab=moderation";
     const platformText = `${notification.title ?? ""} ${notification.body ?? ""} ${eventName}`.toLocaleLowerCase();
-    if (/\bebook\b/.test(platformText) && /\b(submitted|submission|approval requested)\b/.test(platformText)) return "/approval-queue?type=ebooks";
+    if (/\bebook\b/.test(platformText) && /\b(submitted|submission|approval requested|waiting for approval|sent for approval|needs approval|pending approval)\b/.test(platformText)) return "/approval-queue?type=ebooks";
     if (/\b(blog|news|article|post)\b/.test(platformText) && /\b(submitted|submission|approval requested|waiting for approval|needs approval|pending approval)\b/.test(platformText)) return "/blog-approval-queue";
     return null;
   }
   if (blogWorkflowTypes.has(eventName)) {
     const blogId = blogIdForRoute(notification);
-    if (blogId && (eventName === "blog_published" || eventName === "blog_approved")) {
-      return `/admin/my-blogs/${encodeURIComponent(blogId)}`;
-    }
-    if (blogId) return `/admin/my-blogs?edit=${encodeURIComponent(blogId)}`;
+    // Approval, rejection, and change requests all open Post Details with the decision banner and feedback.
+    if (blogId && !enterpriseBlogListTypes.has(eventName)) return enterpriseBlogPostRoute(blogId);
     return "/admin/my-blogs";
   }
   if (eventFeedbackTypes.has(eventName)) {
@@ -523,7 +633,9 @@ export function resolveNotificationTarget(
     return `/admin/events/${encodeURIComponent(eventId)}?tab=registrations`;
   }
   const enterpriseText = `${notification.title ?? ""} ${notification.body ?? ""} ${eventName}`.toLocaleLowerCase();
-  if (/\bebook\b/.test(enterpriseText) && /\b(approved|rejected|changes requested|revision)\b/.test(enterpriseText)) {
+  // Legacy decision events without a typed `training_*` name still need to reach the Training
+  // details page where the Enterprise Admin reads the reviewer feedback banner.
+  if (/\b(training|course)\b/.test(enterpriseText) && /\b(approved|rejected|changes requested|revision)\b/.test(enterpriseText)) {
     const trainingId = trainingIdForRoute(notification);
     return trainingId ? `/admin/trainings/${encodeURIComponent(trainingId)}` : "/admin/trainings";
   }
@@ -564,6 +676,7 @@ export function resolveEventNotificationTarget(
   return resolveNotificationTarget(notification, scope);
 }
 
+/** Extracts reviewer feedback from a workflow notification without echoing it when the body already contains it. */
 export function notificationReason(notification: Pick<RealtimeNotification, "data" | "body"> & { metadata?: Record<string, unknown> }): string | null {
   const reason =
     readNonEmptyString(notification.data.reason) ??
@@ -574,10 +687,14 @@ export function notificationReason(notification: Pick<RealtimeNotification, "dat
     readNonEmptyString(notification.metadata?.deletion_reason) ??
     readNonEmptyString(notification.data.moderation_reason) ??
     readNonEmptyString(notification.metadata?.moderation_reason) ??
-    readNonEmptyString(notification.data.note) ??
-    readNonEmptyString(notification.metadata?.note) ??
+    readNonEmptyString(notification.data.last_admin_notes) ??
+    readNonEmptyString(notification.metadata?.last_admin_notes) ??
+    readNonEmptyString(notification.data.admin_notes) ??
+    readNonEmptyString(notification.metadata?.admin_notes) ??
     readNonEmptyString(notification.data.admin_note) ??
-    readNonEmptyString(notification.metadata?.admin_note);
+    readNonEmptyString(notification.metadata?.admin_note) ??
+    readNonEmptyString(notification.data.note) ??
+    readNonEmptyString(notification.metadata?.note);
   return reason && !notification.body.toLocaleLowerCase().includes(reason.toLocaleLowerCase()) ? reason : null;
 }
 
@@ -604,15 +721,30 @@ export function formatBlogWorkflowNotification(
   const subject = postTitle ? `"${postTitle}"` : `This ${postType ?? "Blog & News"} post`;
   const excerpt = readNonEmptyString(data.excerpt) ?? readNonEmptyString(data.summary) ?? readNonEmptyString(data.description) ?? readNonEmptyString(data.content_preview);
   const detail = excerpt ? ` — ${excerpt.slice(0, 120)}${excerpt.length > 120 ? "…" : ""}` : "";
+  const submitted = { title: "New Blog & News submission", message: `${subject} was submitted for review.${detail}` };
+  const changesRequested = { title: "Changes requested", message: `Updates are requested for ${subject}.${detail}` };
   const copy: Record<string, { title: string; message: string }> = {
-    blog_submitted: { title: "New Blog & News submission", message: `${subject} was submitted for review.${detail}` },
-    blog_submitted_for_approval: { title: "New Blog & News submission", message: `${subject} was submitted for review.${detail}` },
+    blog_submitted: submitted,
+    blog_submitted_for_approval: submitted,
+    blog_submission: submitted,
+    blog_approval_requested: submitted,
+    blog_post_submitted: submitted,
+    blog_post_submitted_for_approval: submitted,
+    blog_post_approval_requested: submitted,
     blog_approved: { title: "Blog & News approved", message: `${subject} has been approved.${detail}` },
+    blog_post_approved: { title: "Blog & News approved", message: `${subject} has been approved.${detail}` },
     blog_published: { title: `${postType ?? "Blog & News"} published`, message: `${subject} is now published.${detail}` },
-    blog_changes_requested: { title: "Changes requested", message: `Updates are requested for ${subject}.${detail}` },
-    blog_revision_requested: { title: "Changes requested", message: `Updates are requested for ${subject}.${detail}` },
-    blog_needs_revision: { title: "Changes requested", message: `Updates are requested for ${subject}.${detail}` },
+    blog_post_published: { title: `${postType ?? "Blog & News"} published`, message: `${subject} is now published.${detail}` },
+    blog_changes_requested: changesRequested,
+    blog_post_changes_requested: changesRequested,
+    blog_revision_requested: changesRequested,
+    blog_needs_revision: changesRequested,
     blog_rejected: { title: "Blog & News rejected", message: `${subject} was rejected.${detail}` },
+    blog_post_rejected: { title: "Blog & News rejected", message: `${subject} was rejected.${detail}` },
+    blog_unpublished: { title: "Blog & News unpublished", message: `${subject} was unpublished.${detail}` },
+    blog_post_unpublished: { title: "Blog & News unpublished", message: `${subject} was unpublished.${detail}` },
+    blog_deleted: { title: "Blog & News deleted", message: `${subject} was deleted.${detail}` },
+    blog_post_deleted: { title: "Blog & News deleted", message: `${subject} was deleted.${detail}` },
   };
   const formatted = copy[eventName] ?? { title: notification.title ?? "Blog & News update", message: notification.body ?? "A Blog & News post was updated." };
   // Preserve a backend-authored detailed message when the notification API did not

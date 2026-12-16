@@ -100,12 +100,12 @@ export interface EventWalkInPayload {
   check_in?: boolean;
 }
 export type EventCheckoutQuoteRequest = { ticket_type_id: string; quantity?: number; meal_selections?: string[] | null; accommodation_selections?: string[] | null };
-export interface EventCheckoutQuoteLine { option_type: "meal" | "accommodation"; option_id: string; name: string; unit_price: number; quantity: number; line_total: number; currency: string; }
+export interface EventCheckoutQuoteLine { option_type: "meal" | "accommodation"; option_id: string; name: string; unit_price: string; quantity: number; line_total: string; currency: string; }
 export interface EventCheckoutQuoteResponse { ticket_subtotal: number; meal_subtotal: number; accommodation_subtotal: number; discount?: number; tax?: number; grand_total: number; currency: string; items?: EventCheckoutQuoteLine[]; }
 export interface DashboardMeal { meal_id: string; name: string; selected_count: number; active: boolean; price?: number; currency?: string; capacity?: number | null; reserved_count?: number | null; remaining_capacity?: number | null; sold_out?: boolean; }
 export type DashboardAccommodation = Omit<DashboardMeal, "meal_id"> & { accommodation_id: string };
 export type EventOptionPurchasePaymentStatus = "free" | "unpaid" | "pending" | "paid" | "refund_requested" | "refunded" | "cancelled" | "failed";
-export interface EventOptionPurchase { registration_id: string; participant_name: string; participant_email: string; registration_status: string; option_type: "meal" | "accommodation"; option_id: string; option_name: string; quantity: number; unit_price: number; currency: string; line_total: number; order_id?: string | null; payment_status: EventOptionPurchasePaymentStatus; }
+export interface EventOptionPurchase { registration_id: string; participant_name: string; participant_email: string; registration_status: string; option_type: "meal" | "accommodation"; option_id: string; option_name: string; quantity: number; unit_price: string; currency: string; line_total: string; order_id?: string | null; payment_status: EventOptionPurchasePaymentStatus; }
 export interface EventFulfilmentResponse { meals?: DashboardMeal[]; accommodation?: DashboardAccommodation[]; purchases?: EventOptionPurchase[]; generated_at: string; }
 export interface WalkInPayment { required: boolean; status: EventOptionPurchasePaymentStatus; amount?: number | null; currency?: string | null; order_id?: string | null; note?: string | null; }
 export interface WalkInCheckIn { requested: boolean; performed: boolean; checked_in_at?: string | null; reason?: "payment_pending" | null; }
@@ -257,6 +257,7 @@ export interface Event {
   price: string | null;
   pricing_type?: "free" | "paid" | null;
   currency: string;
+  tax_class?: string | null;
   default_ticket_type_id?: string | null;
   ticket_types: EventTicketType[];
   capacity: string;
@@ -473,12 +474,6 @@ export interface EventRegistration {
 
 /** The runtime-confirmed top-level registrations response for one Event. */
 export type EventRegistrationsResponse = readonly EventRegistration[];
-
-/** Exact optional fields accepted by both Event registration and order refund endpoints. */
-export interface EventRefundPayload {
-  reason?: string;
-  amount?: string;
-}
 
 /** Runtime-confirmed top-level orders response for one Event. */
 export type EventOrdersResponse = readonly EventOrder[];
@@ -809,6 +804,7 @@ export interface CreateEventPayload {
   price: string | null;
   pricing_type: "free" | "paid";
   currency: string;
+  tax_class?: string | null;
   ticket_types: EventTicketType[];
   capacity: string | null;
   min_participants: string | null;
@@ -857,6 +853,7 @@ export interface UpdateEventPayload {
   price?: string | null;
   pricing_type?: "free" | "paid" | null;
   currency?: string | null;
+  tax_class?: string | null;
   ticket_types?: EventTicketType[] | null;
   capacity?: string | null;
   min_participants?: string | null;
@@ -865,6 +862,7 @@ export interface UpdateEventPayload {
   registration_close_at?: string | null;
   custom_fields?: EventCustomField[] | null;
   sessions?: EventSessionInput[] | null;
+  form_configuration_version_id?: string | null;
   custom_values?: EventCustomValue[] | null;
   event_type?: EventType | null;
   modules?: EventModulesInput | null;
@@ -1030,6 +1028,7 @@ function normalizeEventResponse(value: unknown): Event | null {
     price: nullableText("price"),
     pricing_type: value.pricing_type === "free" || value.pricing_type === "paid" ? value.pricing_type : null,
     currency: text("currency"),
+    tax_class: nullableText("tax_class"),
     default_ticket_type_id: defaultTicketTypeId,
     capacity: text("capacity"),
     min_participants: text("min_participants"),
@@ -1360,7 +1359,7 @@ export async function listEvents(params: EventListParams): Promise<EventListResp
 
 /** Resolves the active Event form for the authenticated Enterprise Admin without client-provided tenancy. */
 export async function getActiveEventFormConfiguration(): Promise<ActiveEventFormConfiguration | null> {
-  const paths = ["form-configuration/active/common", "form-configuration/active"];
+  const paths = ["form-configuration/active", "form-configuration/active/common"];
   let lastInvalidStatus = 200;
 
   for (const path of paths) {
@@ -1379,8 +1378,8 @@ export async function getActiveEventFormConfiguration(): Promise<ActiveEventForm
 
 /** Retrieves the immutable form version associated with one Event, never the current active form. */
 export async function getEventHistoricalFormConfiguration(eventId: string): Promise<ActiveEventFormConfiguration | null> {
-  const commonResponse = await fetch(`${eventsBasePath}${encodeURIComponent(eventId)}/form/common`, { credentials: "include", cache: "no-store" });
-  const response = commonResponse.status === 404 ? await fetch(`${eventsBasePath}${encodeURIComponent(eventId)}/form-configuration`, { credentials: "include", cache: "no-store" }) : commonResponse;
+  const primaryResponse = await fetch(`${eventsBasePath}${encodeURIComponent(eventId)}/form-configuration`, { credentials: "include", cache: "no-store" });
+  const response = primaryResponse.status === 404 ? await fetch(`${eventsBasePath}${encodeURIComponent(eventId)}/form/common`, { credentials: "include", cache: "no-store" }) : primaryResponse;
   if (response.status === 404 || response.status === 204) return null;
   if (!response.ok) throw await createEventsApiError(response, "resolve this Event's historical form configuration");
   const value = normalizeEventFormContract((await response.json()) as unknown);
@@ -1761,29 +1760,6 @@ export async function getEventOrders(eventId: string): Promise<EventOrdersRespon
   }
 
   return parseEventOrdersResponse((await response.json()) as unknown);
-}
-
-/** Requests a financial refund for one Event registration. */
-export async function refundEventRegistration(eventId: string, registrationId: string, payload: EventRefundPayload): Promise<void> {
-  await postEventRefund(`${eventsBasePath}${encodeURIComponent(eventId)}/registrations/${encodeURIComponent(registrationId)}/refund`, payload, "refund this registration");
-}
-
-/** Requests a financial refund for one Event order. */
-export async function refundEventOrder(eventId: string, orderId: string, payload: EventRefundPayload): Promise<void> {
-  await postEventRefund(`${eventsBasePath}${encodeURIComponent(eventId)}/orders/${encodeURIComponent(orderId)}/refund`, payload, "refund this order");
-}
-
-async function postEventRefund(path: string, payload: EventRefundPayload, operation: string): Promise<void> {
-  const response = await fetch(path, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    throw await createEventsApiError(response, operation);
-  }
 }
 
 /** Lists reusable Event templates through the authenticated same-origin Events proxy. */

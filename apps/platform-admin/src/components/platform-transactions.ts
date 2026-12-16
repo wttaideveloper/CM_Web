@@ -24,6 +24,8 @@ export type TransactionFilterValues = {
   module: string;
   currency: string;
   status: TransactionStatus | "all";
+  needsReconciliation: "" | "true" | "false";
+  purchaseType: string;
   from: string;
   to: string;
 };
@@ -32,6 +34,7 @@ export type TransactionFilterValues = {
 export function resolveTransactionStatus(value: string | null | undefined): TransactionStatus | "all" {
   const normalized = value?.trim().toLowerCase();
   if (!normalized) return "all";
+  if (normalized === "under_review") return "review";
 
   const aliases: Record<string, string> = {
     successful: "succeeded",
@@ -50,6 +53,10 @@ export function transactionFiltersFromQuery(query: { get: (key: string) => strin
     module: query.get("module") ?? "",
     currency: query.get("currency") ?? "",
     status: resolveTransactionStatus(query.get("status") ?? query.get("payment_status")),
+    needsReconciliation: query.get("needs_reconciliation") === "true" || query.get("needs_reconciliation") === "false"
+      ? query.get("needs_reconciliation") as "true" | "false"
+      : "",
+    purchaseType: query.get("purchase_type") ?? "",
     from: query.get("from") ?? "",
     to: query.get("to") ?? "",
   };
@@ -70,25 +77,27 @@ export const transactionStatusLabels: Record<KnownTransactionStatus, string> = {
 };
 
 export const transactionActionNames = [
-  "view_details",
+  "verify",
+  "checkout",
   "capture",
   "cancel",
-  "resolve_review",
+  "retry",
+  "resolve",
   "refund",
   "download_invoice",
-  "view_gateway_transactions",
 ] as const;
 
 export type TransactionActionName = string;
 
 export const transactionActionLabels: Record<string, string> = {
-  view_details: "View details",
+  verify: "Verify",
+  checkout: "Continue checkout",
   capture: "Capture",
   cancel: "Cancel",
-  resolve_review: "Resolve review",
+  retry: "Retry",
+  resolve: "Resolve review",
   refund: "Refund",
   download_invoice: "Download invoice",
-  view_gateway_transactions: "View gateway transactions",
 };
 
 /** Legacy preview shape retained only for the previous helper test contract. */
@@ -142,8 +151,10 @@ export function getTransactionActionLabel(action: string): string {
 export function buildPaymentListParams(filters: TransactionFilterValues, page: number, pageSize: number): PaymentListParams {
   return {
     status: filters.status === "all" ? undefined : filters.status,
+    needs_reconciliation: filters.needsReconciliation === "" ? undefined : filters.needsReconciliation === "true",
     currency: filters.currency.trim().toUpperCase() || undefined,
     tenant_id: filters.enterprise.trim() || undefined,
+    purchase_type: filters.purchaseType.trim() || undefined,
     date_from: filters.from || undefined,
     date_to: filters.to || undefined,
     page,
@@ -153,7 +164,11 @@ export function buildPaymentListParams(filters: TransactionFilterValues, page: n
 
 /** Returns a backend-supplied customer reference without inventing a display name. */
 export function getPaymentCustomerReference(payment: PaymentResponse): string {
-  return payment.customer_email?.trim() || payment.customer_user_id?.trim() || "Not supplied";
+  return payment.customer_name?.trim()
+    || payment.user_name?.trim()
+    || payment.buyer_name?.trim()
+    || payment.customer_email?.trim()
+    || "Not supplied";
 }
 
 /** Returns the backend-supplied enterprise/tenant reference. */

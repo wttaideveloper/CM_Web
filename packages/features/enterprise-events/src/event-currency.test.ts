@@ -164,6 +164,11 @@ test("paid Events without a currency remain invalid", () => {
   assert.equal(errors.currency?.[0], "Select a currency for this Event price.");
 });
 
+test("paid Events cannot use a currency that is no longer available", () => {
+  const values = form({ pricing_type: "paid", price: "100", currency: "EUR" });
+  assert.equal(validateEventCurrencies(values, fullPolicy, ["USD", "INR"]).currency?.[0], "Choose a currently available currency for this price.");
+});
+
 test("free service currency selection is shared by Meals and Accommodation", () => {
   const values = form({
     pricing_type: "free",

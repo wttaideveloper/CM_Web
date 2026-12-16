@@ -10,8 +10,10 @@ export interface BlogConfirmationModalProps {
   cancelLabel?: string;
   destructive?: boolean;
   isPending?: boolean;
+  error?: string | null;
   onConfirm: () => void | Promise<void>;
-  onCancel: () => void;
+  onCancel?: () => void;
+  onClose?: () => void;
 }
 
 /**
@@ -26,12 +28,21 @@ export function BlogConfirmationModal({
   cancelLabel = "Cancel",
   destructive = false,
   isPending = false,
+  error = null,
   onConfirm,
   onCancel,
+  onClose,
 }: BlogConfirmationModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const previouslyFocusedElementRef = useRef<HTMLElement | null>(null);
+
+  const handleCancel = () => {
+    if (!isPending) {
+      if (onCancel) onCancel();
+      else if (onClose) onClose();
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -44,7 +55,7 @@ export function BlogConfirmationModal({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !isPending) {
         event.preventDefault();
-        onCancel();
+        handleCancel();
         return;
       }
 
@@ -72,16 +83,14 @@ export function BlogConfirmationModal({
       document.removeEventListener("keydown", handleKeyDown);
       previouslyFocusedElementRef.current?.focus();
     };
-  }, [isOpen, isPending, onCancel]);
+  }, [isOpen, isPending, onCancel, onClose]);
 
   if (!isOpen) return null;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#06201c]/40 p-4 animate-in fade-in duration-150"
-      onClick={() => {
-        if (!isPending) onCancel();
-      }}
+      onClick={handleCancel}
       role="presentation"
     >
       <div
@@ -100,12 +109,18 @@ export function BlogConfirmationModal({
           {message}
         </p>
 
+        {error ? (
+          <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {error}
+          </p>
+        ) : null}
+
         <div className="mt-6 flex justify-end gap-3">
           <button
             ref={cancelBtnRef}
             type="button"
             disabled={isPending}
-            onClick={onCancel}
+            onClick={handleCancel}
             className="rounded-xl border border-[#d7e5df] px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
           >
             {cancelLabel}

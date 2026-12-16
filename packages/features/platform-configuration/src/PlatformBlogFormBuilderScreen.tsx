@@ -1,6 +1,7 @@
 "use client";
 
 import { validateFieldConfiguration } from "./blog-form-validator";
+import { beginFieldLabelEdit, restoreFieldLabel } from "./blog-field-label-placeholder";
 import { BlogConfirmationModal } from "./BlogConfirmationModal";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -424,6 +425,8 @@ interface NewFieldDraft {
   sectionId?: string;
 }
 
+const NEW_FIELD_LABEL_PLACEHOLDER = "e.g., Reference Number";
+
 const PALETTE_ITEMS: readonly PaletteItem[] = [
   {
     type: "text",
@@ -533,6 +536,7 @@ export default function PlatformBlogFormBuilderScreen() {
   const [showAddSectionModal, setShowAddSectionModal] = useState(false);
   const [showAddFieldModal, setShowAddFieldModal] = useState(false);
   const [newFieldDraft, setNewFieldDraft] = useState<NewFieldDraft | null>(null);
+  const [newFieldLabelPlaceholder, setNewFieldLabelPlaceholder] = useState("");
   const [selectedSectionPlaceholder, setSelectedSectionPlaceholder] = useState<string>("");
   const [selectedFieldLabelPlaceholder, setSelectedFieldLabelPlaceholder] = useState<string>("");
   const [newSectionName, setNewSectionName] = useState("");
@@ -654,6 +658,10 @@ export default function PlatformBlogFormBuilderScreen() {
         setShowPreviewModal(false);
         setShowAddSectionModal(false);
         setShowAddFieldModal(false);
+        if (showAddFieldModal) {
+          setNewFieldDraft(null);
+          setNewFieldLabelPlaceholder("");
+        }
         setFieldToDelete(null);
         setShowSavedDraftModal(false);
         setShowFormDetailsModal(false);
@@ -852,6 +860,7 @@ export default function PlatformBlogFormBuilderScreen() {
       setSelectedSectionId(targetSection.id);
     }
 
+    setNewFieldLabelPlaceholder("");
     setNewFieldDraft({
       paletteItem,
       label: paletteItem.label,
@@ -870,11 +879,12 @@ export default function PlatformBlogFormBuilderScreen() {
     if (!newFieldDraft) return;
     const targetSection = sections.find((s) => s.id === (newFieldDraft.sectionId || selectedSection?.id)) ?? selectedSection;
     if (!targetSection) return;
-    if (!newFieldDraft.label.trim()) {
+    const resolvedLabel = restoreFieldLabel(newFieldDraft.label, newFieldLabelPlaceholder, NEW_FIELD_LABEL_PLACEHOLDER).trim();
+    if (!resolvedLabel) {
       showToast("Enter a field label before adding the field.");
       return;
     }
-    if (fields.some((field) => field.sectionId === targetSection.id && field.label.trim().toLowerCase() === newFieldDraft.label.trim().toLowerCase())) {
+    if (fields.some((field) => field.sectionId === targetSection.id && field.label.trim().toLowerCase() === resolvedLabel.toLowerCase())) {
       showToast("Field labels must be unique within the selected section.");
       return;
     }
@@ -882,7 +892,7 @@ export default function PlatformBlogFormBuilderScreen() {
     const newField: SchemaFieldItem = {
       id: `f-custom-${timestamp}`,
       key: `field_${newFieldDraft.paletteItem.type}_${timestamp.toString().slice(-4)}`,
-      label: newFieldDraft.label.trim(),
+      label: resolvedLabel,
       type: newFieldDraft.paletteItem.type,
       sectionId: targetSection.id,
       isLocked: false,
@@ -901,6 +911,7 @@ export default function PlatformBlogFormBuilderScreen() {
     setSelectedFieldId(newField.id);
     setShowAddFieldModal(false);
     setNewFieldDraft(null);
+    setNewFieldLabelPlaceholder("");
     showToast(`Added "${newField.label}" to section "${targetSection.name}".`);
   };
 
@@ -3149,7 +3160,7 @@ export default function PlatformBlogFormBuilderScreen() {
                 <h2 className="text-base font-bold text-slate-900">Add {newFieldDraft.paletteItem.label}</h2>
                 <p className="mt-1 text-xs text-slate-500">Configure this field before adding it to the selected section.</p>
               </div>
-              <button type="button" onClick={() => { setShowAddFieldModal(false); setNewFieldDraft(null); }} className="text-sm font-bold text-slate-400">×</button>
+              <button type="button" onClick={() => { setShowAddFieldModal(false); setNewFieldDraft(null); setNewFieldLabelPlaceholder(""); }} className="text-sm font-bold text-slate-400">×</button>
             </div>
             <div className="mt-4 flex flex-col gap-3">
               <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
@@ -3182,6 +3193,7 @@ export default function PlatformBlogFormBuilderScreen() {
                   onChange={(event) => {
                     const nextPaletteItem = PALETTE_ITEMS.find((item) => item.type === event.target.value);
                     if (!nextPaletteItem) return;
+                    if (!newFieldDraft.label.trim()) setNewFieldLabelPlaceholder(nextPaletteItem.label);
                     setNewFieldDraft((current) => {
                       if (!current) return current;
                       const usesDefaultPlaceholder = current.placeholder.trim() !== ""
@@ -3209,9 +3221,19 @@ export default function PlatformBlogFormBuilderScreen() {
                 <input
                   autoFocus
                   value={newFieldDraft.label}
+                  onFocus={() => {
+                    const nextLabelState = beginFieldLabelEdit(newFieldDraft.label, NEW_FIELD_LABEL_PLACEHOLDER);
+                    setNewFieldLabelPlaceholder(nextLabelState.placeholder);
+                    setNewFieldDraft((current) => current ? { ...current, label: nextLabelState.label } : current);
+                  }}
+                  onBlur={() => {
+                    setNewFieldDraft((current) => current
+                      ? { ...current, label: restoreFieldLabel(current.label, newFieldLabelPlaceholder, NEW_FIELD_LABEL_PLACEHOLDER) }
+                      : current);
+                  }}
                   onChange={(event) => setNewFieldDraft((current) => current ? { ...current, label: event.target.value } : current)}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900"
-                  placeholder="e.g., Reference Number"
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                  placeholder={newFieldLabelPlaceholder || NEW_FIELD_LABEL_PLACEHOLDER}
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
@@ -3312,7 +3334,7 @@ export default function PlatformBlogFormBuilderScreen() {
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <button type="button" onClick={() => { setShowAddFieldModal(false); setNewFieldDraft(null); }} className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => { setShowAddFieldModal(false); setNewFieldDraft(null); setNewFieldLabelPlaceholder(""); }} className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
               <button type="button" onClick={handleCreateField} className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white">Add Field</button>
             </div>
           </div>
@@ -3932,26 +3954,27 @@ export default function PlatformBlogFormBuilderScreen() {
           aria-labelledby="review-submit-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-in fade-in duration-150"
         >
-          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl p-6 sm:p-7 flex flex-col gap-5 border border-slate-200 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-start justify-between pb-3 border-b border-slate-200">
+          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl flex flex-col border border-[#dfe9e4] max-h-[85vh] overflow-hidden">
+            {/* Pinned Header */}
+            <div className="flex items-start justify-between p-5 border-b border-[#dfe9e4] shrink-0">
               <div className="flex items-center gap-3">
                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
                   validationErrors.length > 0 && publishStep === "review"
                     ? "bg-rose-50 border border-rose-200 text-rose-700"
                     : publishStep === "published"
-                    ? "bg-emerald-50 border border-emerald-200 text-emerald-700"
-                    : "bg-teal-50 border border-teal-200 text-teal-700"
+                    ? "bg-[#eff8f3] border border-[#b6dfce] text-[#1f6a58]"
+                    : "bg-[#eff8f3] border border-[#b6dfce] text-[#1f6a58]"
                 }`}>
                   {validationErrors.length > 0 && publishStep === "review" ? (
                     <span className="font-bold text-lg text-rose-600">!</span>
                   ) : (
-                    <svg className="h-5 w-5 text-teal-700" viewBox="0 0 20 20" fill="currentColor">
+                    <svg className="h-5 w-5 text-[#1f6a58]" viewBox="0 0 20 20" fill="currentColor">
                       <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                     </svg>
                   )}
                 </div>
                 <div>
-                  <h3 id="review-submit-title" className="text-base font-bold text-slate-900">
+                  <h3 id="review-submit-title" className="text-base font-bold text-[#06201c]">
                     {publishStep === "published"
                       ? `Configuration Published (${schemaVersion})`
                       : publishStep === "confirm"
@@ -3960,7 +3983,7 @@ export default function PlatformBlogFormBuilderScreen() {
                       ? "Review & Submit: Action Required"
                       : "Publish Configuration"}
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#52736a]">
                     {publishStep === "published"
                       ? "Configuration published. Activate this template when it is ready for assigned enterprises."
                       : publishStep === "confirm"
@@ -3974,53 +3997,55 @@ export default function PlatformBlogFormBuilderScreen() {
               <button
                 type="button"
                 onClick={() => setShowReviewSubmitModal(false)}
-                className="text-slate-400 hover:text-slate-700 text-sm font-bold p-1 rounded-md"
+                className="text-[#52736a] hover:text-[#06201c] text-sm font-bold p-1 rounded-md"
                 aria-label="Close dialog"
               >
                 &times;
               </button>
             </div>
 
+            {/* Scrollable Body & Sticky Footer per Step */}
             {publishStep === "published" ? (
-              /* Published State: System displays Activate Now */
-              <div className="flex flex-col gap-4">
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-5 text-xs text-emerald-950 flex flex-col gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
-                      &#10003;
+              <>
+                <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                  <div className="rounded-2xl border border-[#b6dfce] bg-[#eff8f3] p-5 text-xs text-[#175245] flex flex-col gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-7 h-7 rounded-full bg-[#1f6a58] text-white flex items-center justify-center font-bold text-xs shrink-0">
+                        &#10003;
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-[#06201c]">
+                          Configuration Published Successfully
+                        </h4>
+                        <p className="text-[#52736a] text-xs">
+                          Version <strong>{schemaVersion}</strong> is finalized and archived.
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-emerald-950">
-                        Configuration Published Successfully
-                      </h4>
-                      <p className="text-emerald-800 text-xs">
-                        Version <strong>{schemaVersion}</strong> is finalized and archived.
-                      </p>
-                    </div>
-                  </div>
 
-                  <div className="rounded-xl border border-emerald-200/80 bg-white p-3.5 text-xs text-slate-700">
-                    <p className="font-bold uppercase tracking-wider text-[10px] text-emerald-900">Next step</p>
-                    <p className="mt-1">Activate the configuration to make it available for Enterprise Admin authoring.</p>
+                    <div className="rounded-xl border border-[#dfe9e4] bg-white p-3.5 text-xs text-[#06201c]">
+                      <p className="font-bold uppercase tracking-wider text-[10px] text-[#1f6a58]">Next step</p>
+                      <p className="mt-1 text-[#52736a]">Activate the configuration to make it available for Enterprise Admin authoring.</p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-200">
+                <div className="flex items-center justify-between p-4 border-t border-[#dfe9e4] bg-[#fbfdfc] shrink-0">
                   <button
                     type="button"
                     onClick={() => setShowReviewSubmitModal(false)}
-                    className="w-full sm:w-auto px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+                    className="px-4 py-2 rounded-xl border border-[#dfe9e4] bg-white hover:bg-slate-50 text-[#06201c] text-xs font-semibold shadow-xs transition-colors"
                   >
                     Keep Inactive &amp; Close
                   </button>
-                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setShowReviewSubmitModal(false);
                         setShowFormDetailsModal(true);
                       }}
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+                      className="px-3.5 py-2 rounded-xl border border-[#dfe9e4] bg-white hover:bg-slate-50 text-[#06201c] text-xs font-semibold shadow-xs transition-colors"
                     >
                       View Form Details
                     </button>
@@ -4030,63 +4055,65 @@ export default function PlatformBlogFormBuilderScreen() {
                         setShowReviewSubmitModal(false);
                         setShowActivationDialog(true);
                       }}
-                      className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition-colors inline-flex items-center gap-1.5"
+                      className="px-5 py-2 rounded-xl bg-[#1f6a58] hover:bg-[#175245] text-white text-xs font-bold shadow-xs transition-colors inline-flex items-center gap-1.5"
                     >
                       <span>Activate Now &rarr;</span>
                     </button>
                   </div>
                 </div>
-              </div>
+              </>
             ) : publishStep === "confirm" ? (
-              <div className="flex flex-col gap-4">
-                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-950">
-                  <p className="font-bold text-amber-900">This action will publish the configuration.</p>
-                  <p className="mt-1.5 leading-relaxed">The form will be saved as an immutable version and remain inactive until you assign and activate it.</p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs">
-                  <h4 className="font-bold uppercase tracking-wider text-[10px] text-slate-700">Publication details</h4>
-                  <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-3 text-slate-700">
-                    <div>
-                      <dt className="text-[10px] uppercase font-semibold text-slate-400">Form name</dt>
-                      <dd className="mt-0.5 font-bold text-slate-900">{formTitle}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] uppercase font-semibold text-slate-400">Version</dt>
-                      <dd className="mt-0.5 font-mono font-bold text-teal-800">{schemaVersion}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] uppercase font-semibold text-slate-400">Sections</dt>
-                      <dd className="mt-0.5 font-semibold">{displayedSections.length}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] uppercase font-semibold text-slate-400">Optional fields</dt>
-                      <dd className="mt-0.5 font-semibold">{fields.filter((field) => !isProtectedSystemFieldKey(field.key)).length}</dd>
-                    </div>
-                    <div className="col-span-2">
-                      <dt className="text-[10px] uppercase font-semibold text-slate-400">Status after publication</dt>
-                      <dd className="mt-0.5 font-bold text-purple-800">Published · Inactive</dd>
-                    </div>
-                  </dl>
-                </div>
-
-                <p className="text-xs leading-relaxed text-slate-600">
-                  Confirm publication to finalize this configuration. You can assign and activate it after publishing.
-                </p>
-
-                {publicationError ? (
-                  <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-900">
-                    <p className="font-semibold">Publication could not be completed.</p>
-                    <p className="mt-1 leading-relaxed">{publicationError}</p>
-                    <p className="mt-1 text-rose-700">Resolve the issue and try again.</p>
+              <>
+                <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                  <div className="rounded-xl border border-[#b6dfce] bg-[#eff8f3] p-4 text-xs text-[#06201c]">
+                    <p className="font-bold text-[#175245]">This action will publish the configuration.</p>
+                    <p className="mt-1.5 leading-relaxed text-[#52736a]">The form will be saved as an immutable version and remain inactive until you assign and activate it.</p>
                   </div>
-                ) : null}
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+                  <div className="rounded-xl border border-[#dfe9e4] bg-[#fbfdfc] p-4 text-xs">
+                    <h4 className="font-bold uppercase tracking-wider text-[10px] text-[#52736a]">Publication details</h4>
+                    <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-3 text-[#06201c]">
+                      <div>
+                        <dt className="text-[10px] uppercase font-semibold text-[#7f9d94]">Form name</dt>
+                        <dd className="mt-0.5 font-bold text-[#06201c]">{formTitle}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] uppercase font-semibold text-[#7f9d94]">Version</dt>
+                        <dd className="mt-0.5 font-mono font-bold text-[#1f6a58]">{schemaVersion}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] uppercase font-semibold text-[#7f9d94]">Sections</dt>
+                        <dd className="mt-0.5 font-semibold text-[#06201c]">{displayedSections.length}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] uppercase font-semibold text-[#7f9d94]">Optional fields</dt>
+                        <dd className="mt-0.5 font-semibold text-[#06201c]">{fields.filter((field) => !isProtectedSystemFieldKey(field.key)).length}</dd>
+                      </div>
+                      <div className="col-span-2">
+                        <dt className="text-[10px] uppercase font-semibold text-[#7f9d94]">Status after publication</dt>
+                        <dd className="mt-0.5 font-bold text-[#1f6a58]">Published · Inactive</dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-[#52736a]">
+                    Confirm publication to finalize this configuration. You can assign and activate it after publishing.
+                  </p>
+
+                  {publicationError ? (
+                    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-900">
+                      <p className="font-semibold">Publication could not be completed.</p>
+                      <p className="mt-1 leading-relaxed">{publicationError}</p>
+                      <p className="mt-1 text-rose-700">Resolve the issue and try again.</p>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex items-center justify-between p-4 border-t border-[#dfe9e4] bg-[#fbfdfc] shrink-0">
                   <button
                     type="button"
                     onClick={() => setPublishStep("review")}
-                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+                    className="px-4 py-2 rounded-xl border border-[#dfe9e4] bg-white hover:bg-slate-50 text-[#06201c] text-xs font-semibold shadow-xs transition-colors"
                   >
                     &larr; Back to Review
                   </button>
@@ -4094,63 +4121,65 @@ export default function PlatformBlogFormBuilderScreen() {
                     type="button"
                     disabled={isSaving}
                     onClick={() => void handleConfirmPublish()}
-                    className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="px-5 py-2 rounded-xl bg-[#1f6a58] hover:bg-[#175245] text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {isSaving ? "Publishing…" : "Publish configuration"}
                   </button>
                 </div>
-              </div>
+              </>
             ) : validationErrors.length > 0 ? (
-              <div className="flex flex-col gap-4">
-                <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-xs flex flex-col gap-1.5">
-                  <div className="flex items-center gap-2 text-rose-950 font-bold">
-                    <span className="w-2 h-2 rounded-full bg-rose-600" />
-                    <span>Configuration Validation Issues ({validationErrors.length})</span>
-                  </div>
-                  <p className="text-rose-800 leading-relaxed">
-                    Review &amp; Submit is configuration validation, not an article approval request. A configuration cannot be published if essential system fields are missing or disabled. Review each issue below and click <strong>Fix</strong> to return directly to the relevant setting.
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2.5 max-h-72 overflow-y-auto pr-1">
-                  {validationErrors.map((err) => (
-                    <div
-                      key={err.id}
-                      className="p-3 rounded-xl border border-rose-200 bg-white flex items-center justify-between gap-3 shadow-2xs hover:border-rose-300 transition-colors"
-                    >
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-xs font-semibold text-slate-900 leading-snug">
-                          {err.message}
-                        </span>
-                        <div className="flex items-center gap-2 mt-1.5 text-[11px] text-slate-500">
-                          {err.sectionName && (
-                            <span className="bg-slate-100 px-2 py-0.5 rounded font-medium text-slate-700">
-                              Section: {err.sectionName}
-                            </span>
-                          )}
-                          {err.fieldLabel && (
-                            <span className="bg-slate-100 px-2 py-0.5 rounded font-medium text-slate-700">
-                              Field: {err.fieldLabel}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleFixError(err)}
-                        className="px-3 py-1.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold shrink-0 transition-colors shadow-2xs"
-                      >
-                        Fix &rarr;
-                      </button>
+              <>
+                <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-xs flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2 text-rose-950 font-bold">
+                      <span className="w-2 h-2 rounded-full bg-rose-600" />
+                      <span>Configuration Validation Issues ({validationErrors.length})</span>
                     </div>
-                  ))}
+                    <p className="text-rose-800 leading-relaxed">
+                      Review &amp; Submit is configuration validation, not an article approval request. A configuration cannot be published if essential system fields are missing or disabled. Review each issue below and click <strong>Fix</strong> to return directly to the relevant setting.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5 max-h-72 overflow-y-auto pr-1">
+                    {validationErrors.map((err) => (
+                      <div
+                        key={err.id}
+                        className="p-3 rounded-xl border border-rose-200 bg-white flex items-center justify-between gap-3 shadow-2xs hover:border-rose-300 transition-colors"
+                      >
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-xs font-semibold text-slate-900 leading-snug">
+                            {err.message}
+                          </span>
+                          <div className="flex items-center gap-2 mt-1.5 text-[11px] text-slate-500">
+                            {err.sectionName && (
+                              <span className="bg-slate-100 px-2 py-0.5 rounded font-medium text-slate-700">
+                                Section: {err.sectionName}
+                              </span>
+                            )}
+                            {err.fieldLabel && (
+                              <span className="bg-slate-100 px-2 py-0.5 rounded font-medium text-slate-700">
+                                Field: {err.fieldLabel}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleFixError(err)}
+                          className="px-3 py-1.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold shrink-0 transition-colors shadow-2xs"
+                        >
+                          Fix &rarr;
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+                <div className="flex items-center justify-between p-4 border-t border-[#dfe9e4] bg-[#fbfdfc] shrink-0">
                   <button
                     type="button"
                     onClick={() => setShowReviewSubmitModal(false)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+                    className="px-4 py-2 rounded-xl border border-[#dfe9e4] bg-white hover:bg-slate-50 text-[#06201c] text-xs font-semibold shadow-xs transition-colors"
                   >
                     &larr; Back to Builder
                   </button>
@@ -4162,123 +4191,123 @@ export default function PlatformBlogFormBuilderScreen() {
                     Resolve {validationErrors.length} Issue{validationErrors.length > 1 ? "s" : ""} to Publish
                   </button>
                 </div>
-              </div>
+              </>
             ) : (
               /* Valid State: Display Publish Configuration */
-              <div className="flex flex-col gap-4">
-                {/* Configuration summary */}
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col gap-3 text-xs">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                    <span className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
-                      Configuration summary
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 shadow-2xs sm:col-span-2">
-                      <span className="text-slate-500 block text-[10px] uppercase tracking-wider font-semibold">Form Name</span>
-                      <span className="font-bold text-slate-900 text-sm truncate block mt-0.5">{formTitle}</span>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
-                      <span className="text-slate-500 block text-[10px] uppercase tracking-wider font-semibold">Form Type</span>
-                      <span className="font-semibold text-slate-900 capitalize block mt-0.5">
-                        {formType === "both" ? "Blog & News" : formType === "blog" ? "Blog" : "News"}
+              <>
+                <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                  {/* Configuration summary */}
+                  <div className="rounded-xl border border-[#dfe9e4] bg-[#fbfdfc] p-4 flex flex-col gap-3 text-xs">
+                    <div className="flex items-center justify-between pb-2 border-b border-[#dfe9e4]">
+                      <span className="font-bold text-[#06201c] uppercase tracking-wider text-[11px]">
+                        Configuration summary
                       </span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
-                      <span className="text-slate-500 block text-[10px] uppercase tracking-wider font-semibold">
-                        Configurable Sections
-                      </span>
-                      <span className="font-bold text-slate-900 text-sm block mt-0.5">{displayedSections.length}</span>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
-                      <span className="text-slate-500 block text-[10px] uppercase tracking-wider font-semibold">
-                        Custom Fields
-                      </span>
-                      <span className="font-bold text-slate-900 text-sm block mt-0.5">
-                        {fields.filter((field) => !isProtectedSystemFieldKey(field.key)).length}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
-                      <span className="text-rose-700 block text-[10px] uppercase tracking-wider font-bold">Required Fields</span>
-                      <span className="font-bold text-rose-900 text-sm block mt-0.5">
-                        {fields.filter((f) => f.isRequired).length}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
-                      <span className="text-purple-700 block text-[10px] uppercase tracking-wider font-bold">Admin-only Fields</span>
-                      <span className="font-bold text-purple-900 text-sm block mt-0.5">
-                        {fields.filter((f) => f.visibilityScope === "admin_only" || sections.find((s) => s.id === f.sectionId)?.visibilityScope === "admin_only").length}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 shadow-2xs sm:col-span-4 sm:col-start-1">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <span className="text-slate-500 text-[10px] uppercase tracking-wider font-semibold">Disabled Fields</span>
-                          <p className="text-[11px] text-slate-400">Fields disabled from authoring entry and hidden from readers</p>
-                        </div>
-                        <span className="font-bold text-slate-700 text-sm px-2.5 py-0.5 rounded bg-slate-100 border border-slate-200">
-                          {fields.filter((f) => !f.isActive).length} disabled
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="p-2.5 rounded-lg bg-white border border-[#dfe9e4] shadow-2xs sm:col-span-2">
+                        <span className="text-[#52736a] block text-[10px] uppercase tracking-wider font-semibold">Form Name</span>
+                        <span className="font-bold text-[#06201c] text-sm truncate block mt-0.5">{formTitle}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-[#dfe9e4] shadow-2xs">
+                        <span className="text-[#52736a] block text-[10px] uppercase tracking-wider font-semibold">Form Type</span>
+                        <span className="font-semibold text-[#06201c] capitalize block mt-0.5">
+                          {formType === "both" ? "Blog & News" : formType === "blog" ? "Blog" : "News"}
                         </span>
                       </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-[#dfe9e4] shadow-2xs">
+                        <span className="text-[#52736a] block text-[10px] uppercase tracking-wider font-semibold">
+                          Configurable Sections
+                        </span>
+                        <span className="font-bold text-[#06201c] text-sm block mt-0.5">{displayedSections.length}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-[#dfe9e4] shadow-2xs">
+                        <span className="text-[#52736a] block text-[10px] uppercase tracking-wider font-semibold">
+                          Custom Fields
+                        </span>
+                        <span className="font-bold text-[#06201c] text-sm block mt-0.5">
+                          {fields.filter((field) => !isProtectedSystemFieldKey(field.key)).length}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-[#dfe9e4] shadow-2xs">
+                        <span className="text-[#1f6a58] block text-[10px] uppercase tracking-wider font-bold">Required Fields</span>
+                        <span className="font-bold text-[#06201c] text-sm block mt-0.5">
+                          {fields.filter((f) => f.isRequired).length}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-[#dfe9e4] shadow-2xs">
+                        <span className="text-[#52736a] block text-[10px] uppercase tracking-wider font-bold">Admin-only Fields</span>
+                        <span className="font-bold text-[#06201c] text-sm block mt-0.5">
+                          {fields.filter((f) => f.visibilityScope === "admin_only" || sections.find((s) => s.id === f.sectionId)?.visibilityScope === "admin_only").length}
+                        </span>
+                      </div>
+                      {fields.filter((f) => !f.isActive).length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-white border border-[#dfe9e4] shadow-2xs sm:col-span-2">
+                          <span className="text-[#52736a] block text-[10px] uppercase tracking-wider font-semibold">Disabled Fields</span>
+                          <span className="font-bold text-[#06201c] text-sm block mt-0.5">
+                            {fields.filter((f) => !f.isActive).length} disabled
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
+
+                  {/* Validation summary */}
+                  <div className="flex flex-col gap-2 rounded-xl border border-[#b6dfce] bg-[#eff8f3] p-3.5 text-xs text-[#175245]">
+                    <span className="font-bold uppercase tracking-wider text-[10px] text-[#175245]">
+                      Checks passed
+                    </span>
+                    <ul className="space-y-1.5 text-[#06201c]">
+                      <li className="flex items-start gap-2">
+                        <span className="text-[#1f6a58] font-bold mt-0.5">&#10003;</span>
+                        <span>All essential system fields (Title, Summary, Content, Category, Cover Image) are present and enabled.</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <span className="text-[#1f6a58] font-bold mt-0.5">&#10003;</span>
+                        <span>Core protected fields remain publishable with defined article layouts.</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <span className="text-[#1f6a58] font-bold mt-0.5">&#10003;</span>
+                        <span>Enterprise Admin-only fields and sections are excluded from published output.</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <span className="text-[#1f6a58] font-bold mt-0.5">&#10003;</span>
+                        <span>Section order, field layout, and mandatory requirements are confirmed.</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  {/* What happens next */}
+                  <div className="rounded-xl border border-[#dfe9e4] bg-[#fbfdfc] p-3.5 text-xs text-[#06201c] flex flex-col gap-2">
+                    <span className="font-bold uppercase tracking-wider text-[10px] text-[#52736a]">
+                      What happens next
+                    </span>
+                    <ul className="space-y-1.5 text-[#52736a]">
+                      <li className="flex items-start gap-2">
+                        <span className="text-[#1f6a58] font-bold mt-0.5">&bull;</span>
+                        <span><strong>Published version:</strong> The configuration is saved as an immutable version for future authoring.</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <span className="text-[#1f6a58] font-bold mt-0.5">&bull;</span>
+                        <span><strong>Activation is separate:</strong> Publishing does not activate the form. Assign and activate it when it is ready for Enterprise Admins.</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <span className="text-[#1f6a58] font-bold mt-0.5">&bull;</span>
+                        <span><strong>Existing content:</strong> Published versions are retained so existing posts continue using their original configuration.</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <p className="text-xs text-[#52736a] leading-relaxed">
+                    Confirm publication to create version {schemaVersion}. Enterprise Admins can use this form after it is activated.
+                  </p>
                 </div>
 
-                {/* Validation summary */}
-                <div className="flex flex-col gap-2 rounded-xl border border-teal-100 bg-teal-50/40 p-3.5 text-xs text-teal-950">
-                  <span className="font-bold uppercase tracking-wider text-[10px] text-teal-900">
-                    Checks passed
-                  </span>
-                  <ul className="space-y-1.5 text-slate-700">
-                    <li className="flex items-start gap-2">
-                      <span className="text-teal-600 font-bold mt-0.5">&#10003;</span>
-                      <span>All essential system fields (Title, Summary, Content, Category, Cover Image) are present and enabled.</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-teal-600 font-bold mt-0.5">&#10003;</span>
-                      <span>Core protected fields remain publishable with defined article layouts.</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-teal-600 font-bold mt-0.5">&#10003;</span>
-                      <span>Enterprise Admin-only fields and sections are excluded from published output.</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-teal-600 font-bold mt-0.5">&#10003;</span>
-                      <span>Section order, field layout, and mandatory requirements are confirmed.</span>
-                    </li>
-                  </ul>
-                </div>
-
-                {/* Important Logic: Lifecycle, Audit & Post Compatibility */}
-                <div className="rounded-xl border border-sky-100 bg-sky-50/70 p-3.5 text-xs text-sky-950 flex flex-col gap-2">
-                  <span className="font-bold uppercase tracking-wider text-[10px] text-sky-900">
-                    What happens next
-                  </span>
-                  <ul className="space-y-1.5 text-slate-700">
-                    <li className="flex items-start gap-2">
-                      <span className="text-sky-700 font-bold mt-0.5">&bull;</span>
-                      <span><strong>Published version:</strong> The configuration is saved as an immutable version for future authoring.</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-sky-700 font-bold mt-0.5">&bull;</span>
-                      <span><strong>Activation is separate:</strong> Publishing does not activate the form. Assign and activate it when it is ready for Enterprise Admins.</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-sky-700 font-bold mt-0.5">&bull;</span>
-                      <span><strong>Existing content:</strong> Published versions are retained so existing posts continue using their original configuration.</span>
-                    </li>
-                  </ul>
-                </div>
-
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  Confirm publication to create version {schemaVersion}. Enterprise Admins can use this form after it is activated.
-                </p>
-
-                <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+                {/* Sticky Pinned Footer */}
+                <div className="flex items-center justify-between p-4 border-t border-[#dfe9e4] bg-[#fbfdfc] shrink-0">
                   <button
                     type="button"
                     onClick={() => setShowReviewSubmitModal(false)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+                    className="px-4 py-2 rounded-xl border border-[#dfe9e4] bg-white hover:bg-slate-50 text-[#06201c] text-xs font-semibold shadow-xs transition-colors"
                   >
                     &larr; Back to Builder
                   </button>
@@ -4289,7 +4318,7 @@ export default function PlatformBlogFormBuilderScreen() {
                         setShowReviewSubmitModal(false);
                         setShowPreviewModal(true);
                       }}
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+                      className="px-3.5 py-2 rounded-xl border border-[#dfe9e4] bg-white hover:bg-slate-50 text-[#06201c] text-xs font-semibold shadow-xs transition-colors"
                     >
                       Preview Layout
                     </button>
@@ -4297,13 +4326,13 @@ export default function PlatformBlogFormBuilderScreen() {
                       type="button"
                       disabled={isSaving}
                       onClick={handlePublishConfiguration}
-                      className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="px-4 py-2 rounded-xl bg-[#1f6a58] hover:bg-[#175245] text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       Publish Configuration &rarr;
                     </button>
                   </div>
                 </div>
-              </div>
+              </>
             )}
           </div>
         </div>

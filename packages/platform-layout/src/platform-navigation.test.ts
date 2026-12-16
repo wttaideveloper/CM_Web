@@ -22,6 +22,9 @@ test("Platform navigation exposes the complete Commerce Management section", () 
     "/commerce/refunds",
     "/commerce/settlements",
     "/commerce/invoices",
+    "/commerce/agreements",
+    "/commerce/subscriptions",
+    "/commerce/coupons",
     "/commerce/reports",
   ]);
 
@@ -38,6 +41,7 @@ test("Commerce navigation retains the incoming Blogs & News links", () => {
   const content = platformNavigationGroups.find((group) => group.title === "CONTENT MANAGEMENT");
   assert.deepEqual(content?.items.map(({ href }) => href), [
     "/blog-posts",
+    "/blog-engagement",
     "/blog-approval-queue",
     "/blog-forms",
     "/blog-categories",

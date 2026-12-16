@@ -11,6 +11,7 @@ export interface EventOrder {
   ticket_type_id: string;
   amount: string;
   payment_status: string;
+  payment_id?: string | null;
   payment_provider: string | null;
   created_at?: string | null;
 }
@@ -33,6 +34,7 @@ function isEventOrder(value: unknown): value is EventOrder {
     typeof value.ticket_type_id === "string" &&
     typeof value.amount === "string" &&
     typeof value.payment_status === "string" &&
+    (value.payment_id === undefined || value.payment_id === null || typeof value.payment_id === "string") &&
     (value.payment_provider === null || typeof value.payment_provider === "string") &&
     (value.created_at === undefined || value.created_at === null || typeof value.created_at === "string");
 }

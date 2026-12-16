@@ -173,7 +173,7 @@ function LoginPageContent() {
   }
 
   return (
-    <main className="min-h-screen bg-white text-[#06201c] lg:h-screen lg:overflow-hidden">
+    <main suppressHydrationWarning className="min-h-screen bg-white text-[#06201c] lg:h-screen lg:overflow-hidden">
       <div className="grid min-h-screen lg:h-screen lg:grid-cols-[1.08fr_1fr]">
         <section className="relative flex min-h-[640px] overflow-hidden bg-[#1f6a58] px-6 py-8 text-white sm:px-10 lg:h-screen lg:min-h-0 lg:px-[58px] lg:py-9">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_16%,rgba(255,255,255,0.18)_0_1px,transparent_1px),linear-gradient(135deg,rgba(16,88,72,0.94),rgba(45,116,95,0.86))] bg-[length:48px_48px,auto]" />

@@ -37,14 +37,14 @@ function ChevronRightIcon() {
 
 function Brand({ homeHref }: { homeHref: string }) {
   return (
-    <Link href={homeHref} className="flex items-center gap-3 transition-opacity hover:opacity-90">
+    <Link href={homeHref} aria-label="Invigorate Health" className="flex items-center gap-3 transition-opacity hover:opacity-90">
       <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1f6a58] text-white">
         <svg aria-hidden="true" className="h-6 w-6" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M25 7C15.2 7.9 8.3 13.6 7.6 23.7C15.7 24.2 23.1 18.8 25 7Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M8.5 22.8C12 19.4 15.4 17.5 20 16.6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>
       </div>
-      <h1 className="text-lg font-bold text-[#07352d]">Invigorate Health</h1>
+      <h1 className="hidden text-lg font-bold text-[#07352d] sm:block">Invigorate Health</h1>
     </Link>
   );
 }
@@ -97,6 +97,7 @@ export function PlatformAdminHeader({
     && (!approvalNotifications.tenantApplicationsHref || typeof approvalNotifications.enterpriseRequestCount === "number")
     ? approvalNotifications.eventCount
       + approvalNotifications.trainingCount
+      + (approvalNotifications.ebookCount ?? 0)
       + (approvalNotifications.tenantApplicationsHref ? approvalNotifications.enterpriseRequestCount ?? 0 : 0)
       + (approvalNotifications.blogApprovalQueueHref && typeof approvalNotifications.blogCount === "number" ? approvalNotifications.blogCount : 0)
     : null;
@@ -150,6 +151,12 @@ export function PlatformAdminHeader({
                             ? t("approvalNotifications.countUnavailable", { defaultValue: "Unavailable" })
                             : t("approvalNotifications.pendingCount", { count: approvalNotifications.trainingCount, defaultValue: "{{count}} pending" })}</span>
                         </Link>
+                        <Link href={`${approvalNotifications.approvalQueueHref}?type=ebooks`} onClick={closeMenu} className="flex items-center justify-between rounded-xl px-3 py-2 text-sm text-[#1f6a58] transition hover:bg-[#eef7f2]">
+                          <span>{t("approvalNotifications.ebooks", { defaultValue: "eBooks" })}</span>
+                          <span className="font-semibold">{approvalNotifications.ebookCount === null || approvalNotifications.ebookCount === undefined
+                            ? t("approvalNotifications.countUnavailable", { defaultValue: "Unavailable" })
+                            : t("approvalNotifications.pendingCount", { count: approvalNotifications.ebookCount, defaultValue: "{{count}} pending" })}</span>
+                        </Link>
                         {approvalNotifications.blogApprovalQueueHref ? (
                           <Link href={approvalNotifications.blogApprovalQueueHref} onClick={closeMenu} className="flex items-center justify-between rounded-xl px-3 py-2 text-sm text-[#1f6a58] transition hover:bg-[#eef7f2]">
                             <span>{t("approvalNotifications.blogsAndNews", { defaultValue: "Blogs & News" })}</span>
@@ -190,7 +197,7 @@ export function PlatformAdminHeader({
                           const groupMessage = formatGroupChatNotificationDetails({ notification_type: item.notification_type, category: item.category, metadata: item.metadata, data: item.metadata ?? {}, title: item.title, body: item.message });
                           const reason = notificationReason({ data: item.metadata ?? {}, body: item.message });
                           const title = formatReviewModerationNotificationTitle({ notification_type: item.notification_type, category: item.category, metadata: item.metadata, data: item.metadata ?? {}, title: item.title, body: item.message }) ?? item.title;
-                          return <Link key={item.id} href={item.target ?? notificationsHref} onClick={() => { workflowNotifications.onRead(item.id); closeMenu(); }} className={`block rounded-xl px-3 py-2 text-sm hover:bg-[#eef7f2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] ${item.is_read ? "" : "bg-[#f7fbf9]"}`}><span className="block font-semibold">{groupMessage?.title ?? reviewSubmission?.title ?? title}</span><span className={reviewSubmission ? "block whitespace-normal break-words text-xs leading-5 text-[#52736a]" : "block truncate text-xs text-[#52736a]"}>{groupMessage?.message ?? reviewSubmission?.message ?? item.message}</span>{groupMessage ? <span className="mt-1 block truncate text-xs font-semibold text-[#1f6a58]">{groupMessage.contextLabel}{groupMessage.groupName ? ` \u00b7 ${groupMessage.groupName}` : ""}</span> : null}{feedback?.attendeeName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Attendee: {feedback.attendeeName}</span> : null}{feedback?.eventTitle ? <span className="block text-xs font-semibold text-[#1f6a58]">Event: {feedback.eventTitle}</span> : null}{feedback?.comment ? <span className="mt-1 block whitespace-pre-wrap rounded-lg bg-[#f4faf7] p-2 text-xs text-[#31594d]">{feedback.comment}</span> : null}{moderation.actorName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">By: {moderation.actorName}{moderation.actorRole ? ` (${moderation.actorRole})` : ""}</span> : null}{moderation.action ? <span className="block text-xs font-semibold capitalize text-[#52736a]">Action: {moderation.action.replace(/[_-]+/g, " ")}</span> : null}{moderation.itemName ? <span className="block truncate text-xs font-semibold text-[#1f6a58]">{moderation.itemType ?? "Item"}: {moderation.itemName}</span> : null}{reason ? <span className="block text-xs text-[#8a5a00]">Reason: {reason}</span> : null}{review.learnerName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Reviewer: {review.learnerName}</span> : null}{review.rating !== null ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Rating: {review.rating} {"\u2605"}</span> : null}{review.itemName ? <span className="mt-1 block truncate text-xs font-semibold text-[#1f6a58]">{review.itemType ?? "Item"}: {review.itemName}</span> : null}{item.created_at ? <time className="mt-1 block text-xs text-[#7f9d94]">{formatNotificationTimestamp(item.created_at)}</time> : null}</Link>;
+                          return <Link key={item.id} href={item.target ?? notificationsHref} onClick={() => { workflowNotifications.onRead(item.id); closeMenu(); }} className={`block rounded-xl px-3 py-2 text-sm hover:bg-[#eef7f2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] ${item.is_read ? "" : "bg-[#f7fbf9]"}`}><span className="block font-semibold">{groupMessage?.title ?? reviewSubmission?.title ?? title}</span><span className={reviewSubmission ? "block whitespace-normal break-words text-xs leading-5 text-[#52736a]" : "block truncate text-xs text-[#52736a]"}>{groupMessage?.message ?? reviewSubmission?.message ?? item.message}</span>{groupMessage ? <span className="mt-1 block truncate text-xs font-semibold text-[#1f6a58]">{groupMessage.contextLabel}{groupMessage.groupName ? ` \u00b7 ${groupMessage.groupName}` : ""}</span> : null}{feedback?.attendeeName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Attendee: {feedback.attendeeName}</span> : null}{feedback?.eventTitle ? <span className="block text-xs font-semibold text-[#1f6a58]">Event: {feedback.eventTitle}</span> : null}{feedback?.comment ? <span className="mt-1 block whitespace-pre-wrap rounded-lg bg-[#f4faf7] p-2 text-xs text-[#31594d]">{feedback.comment}</span> : null}{moderation.actorName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">By: {moderation.actorName}{moderation.actorRole ? ` (${moderation.actorRole})` : ""}</span> : null}{moderation.action ? <span className="block text-xs font-semibold capitalize text-[#52736a]">Action: {moderation.action.replace(/[_-]+/g, " ")}</span> : null}{moderation.itemName ? <span className="block truncate text-xs font-semibold text-[#1f6a58]">{moderation.itemType ?? "Item"}: {moderation.itemName}</span> : null}{reason ? <span className="block text-xs text-[#8a5a00]">Reason: {reason}</span> : null}{review.learnerName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Reviewer: {review.learnerName}</span> : null}{review.rating !== null ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Rating: {review.rating} {"\u2605"}</span> : null}{review.itemName ? <span className="mt-1 block truncate text-xs font-semibold text-[#1f6a58]">{review.itemType ?? "Item"}: {review.itemName}</span> : null}{item.created_at ? <time className="mt-1 block text-xs text-[#52736a]">{formatNotificationTimestamp(item.created_at)}</time> : null}</Link>;
                         })}</div>
                       ) : null}
                       <div className="mt-1 flex items-center justify-between pt-1"><button type="button" onClick={workflowNotifications.onMarkAllRead} className="px-2 text-xs font-semibold text-[#1f6a58]">Mark all read</button><Link href={notificationsHref} onClick={closeMenu} className="px-2 text-xs font-semibold text-[#1f6a58]">View all</Link></div>

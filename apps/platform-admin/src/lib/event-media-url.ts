@@ -1,4 +1,4 @@
-import { BLOG_MEDIA_PATH_PATTERN, configuredMediaOrigin, EVENT_MEDIA_PATH_PATTERN, LEGACY_PROTECTED_MEDIA_ORIGIN, STAGING_PROTECTED_MEDIA_ORIGIN, resolveProtectedMediaFetchUrl } from "@ihp/shared/protected-media";
+import { BLOG_MEDIA_PATH_PATTERN, configuredMediaOrigin, EVENT_MEDIA_PATH_PATTERN, LEGACY_PROTECTED_MEDIA_ORIGIN, STAGING_PROTECTED_MEDIA_ORIGIN, resolveProtectedMediaFetchUrl, TRAINING_MEDIA_PATH_PATTERN } from "@ihp/shared/protected-media";
 import type { EnvSource } from "@ihp/shared/upstream-config";
 
 import { resolveMarketplaceOrigin } from "./marketplace-url.ts";
@@ -46,5 +46,22 @@ export function resolvePlatformBlogMediaFetchUrl(
     internalOrigin,
     legacyPublicOrigins: internalOrigin === STAGING_PROTECTED_MEDIA_ORIGIN ? [LEGACY_PROTECTED_MEDIA_ORIGIN] : [],
     pathPattern: BLOG_MEDIA_PATH_PATTERN,
+  });
+}
+
+/** Resolves uploaded Training media through the trusted internal Marketplace origin. */
+export function resolvePlatformTrainingMediaFetchUrl(
+  requestedUrl: string | null | undefined,
+  publicMediaOrigin: string | undefined,
+  env: EnvSource = process.env,
+): string | null {
+  const value = requestedUrl?.trim();
+  const internalOrigin = resolveMarketplaceOrigin(env);
+  if (!value || !internalOrigin) return null;
+  return resolveProtectedMediaFetchUrl(value, {
+    publicOrigin: configuredMediaOrigin(publicMediaOrigin),
+    internalOrigin,
+    legacyPublicOrigins: internalOrigin === STAGING_PROTECTED_MEDIA_ORIGIN ? [LEGACY_PROTECTED_MEDIA_ORIGIN] : [],
+    pathPattern: TRAINING_MEDIA_PATH_PATTERN,
   });
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getTrainingMediaPreviewUrl } from "./training-media-url";
-import { getYouTubeEmbedUrl, getVimeoEmbedUrl, isPlayableVideoUrl } from "./youtube-video-url";
+import { getVimeoEmbedUrl, getYouTubeEmbedUrl } from "./youtube-video-url";
 
 export interface ActiveMediaPreview {
   type: "image" | "video";
@@ -111,7 +111,7 @@ export function TrainingMediaModal({
             <a
               href={directUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="text-xs text-white/60 hover:text-white underline"
             >
               Open in new tab
@@ -200,7 +200,7 @@ export function TrainingVideoInlinePlayer({
           <a
             href={previewUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="mt-2 inline-flex items-center gap-1 font-semibold text-white underline hover:text-[#bce8d1]"
           >
             Open video in browser
@@ -234,7 +234,7 @@ export function TrainingVideoInlinePlayer({
         <a
           href={previewUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="text-xs font-medium text-[#8ac7a7]/80 hover:text-white underline transition-colors"
         >
           Open external

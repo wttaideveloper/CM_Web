@@ -39,7 +39,7 @@ export function createEmptyProgramForm(): CreateProgramFormValues {
     enrol_type: "fixed_date",
     delivery_mode: "in_person",
     price: "",
-    currency: "INR",
+    currency: "",
     capacity: "",
   };
 }
@@ -65,7 +65,7 @@ export function programToFormValues(program: Program): CreateProgramFormValues {
     enrol_type: stringValue("enrol_type", "fixed_date"),
     delivery_mode: program.delivery_mode ?? "in_person",
     price: program.price ?? "",
-    currency: stringValue("currency", "INR"),
+    currency: stringValue("currency"),
     capacity: stringValue("capacity"),
   };
 }
@@ -119,6 +119,7 @@ export function validateProgramForm(values: CreateProgramFormValues): Record<str
   const errors: Record<string, string[]> = {};
   if (!values.title.trim()) errors.title = ["Title is required."];
   if (!values.category.trim()) errors.category = ["Category is required."];
+  if (values.price.trim() && !values.currency.trim()) errors.currency = ["Choose a currency for the program price."];
   if (values.start_date && values.end_date && values.end_date < values.start_date) {
     errors.end_date = ["End date cannot be before the start date."];
   }

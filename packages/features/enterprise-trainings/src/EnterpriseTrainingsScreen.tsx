@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCurrentEnterprise, useTenant } from "@ihp/enterprise-runtime";
+import { formatTrainingScheduleRange } from "@ihp/shared";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
 
 import TrainingActionsMenu from "./TrainingActionsMenu";
 import { humanizeLabel } from "./detail-formatters";
 import { PRODUCT_TRAINING_STATUSES, getTrainingStatusBadgeClass, getTrainingStatusLabel } from "./training-status";
-import { getTrainingProviderDashboard, listTrainings, searchTrainings, getTrainingsReportSummary, listEnterpriseReviewsManage, type TrainingListItem } from "./trainings.service";
+import { getTrainingProviderDashboard, listTrainings, searchTrainings, getTrainingsReportSummary, type TrainingListItem } from "./trainings.service";
 import { getTrainingMediaPreviewUrl } from "./training-media-url";
 import { EnterpriseTrainingsReviewsTab } from "./EnterpriseTrainingsReviewsTab";
 
@@ -50,19 +51,6 @@ function sortTrainings(items: TrainingListItem[], sort: SortOption) {
 
     return 0;
   });
-}
-
-function formatTrainingDate(value: string, separateTime?: string | null): string {
-  if (!isValidDate(value)) {
-    return "—";
-  }
-  const hasEmbeddedTime = /T\d{2}:\d{2}/.test(value);
-  const formattedDate = new Intl.DateTimeFormat(undefined, hasEmbeddedTime
-    ? { dateStyle: "medium", timeStyle: "short" }
-    : { dateStyle: "medium" }).format(new Date(value));
-  if (hasEmbeddedTime || !separateTime || !/^([01]\d|2[0-3]):[0-5]\d/.test(separateTime)) return formattedDate;
-  const timeValue = new Date(`1970-01-01T${separateTime.slice(0, 5)}:00`);
-  return `${formattedDate}, ${new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(timeValue)}`;
 }
 
 function formatTrainingAvailability(training: TrainingListItem, registrationCount: number | undefined): string {
@@ -247,7 +235,7 @@ function TrainingCard({ training, onStatusSuccess, onDuplicateSuccess, onDeleteS
         <div className={`mt-auto grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-3 text-sm xl:grid-cols-4 ${dividerClass}`}>
           <div className="min-w-0">
             <p className={`truncate text-[10px] font-bold uppercase leading-4 tracking-[0.1em] ${labelClass}`}>Date</p>
-            <p className={`mt-1 line-clamp-2 h-10 text-sm font-bold leading-5 ${primaryTextClass}`} title={formatTrainingDate(training.start_date ?? "", training.start_time)}>{formatTrainingDate(training.start_date ?? "", training.start_time)}</p>
+            <p className={`mt-1 line-clamp-2 h-10 text-sm font-bold leading-5 ${primaryTextClass}`} title={formatTrainingScheduleRange({ startDate: training.start_date, startTime: training.start_time, endDate: training.end_date, endTime: training.end_time })}>{formatTrainingScheduleRange({ startDate: training.start_date, startTime: training.start_time, endDate: training.end_date, endTime: training.end_time })}</p>
           </div>
           <div className="min-w-0">
             <p className={`truncate text-[10px] font-bold uppercase leading-4 tracking-[0.1em] ${labelClass}`}>Format / location</p>
@@ -343,13 +331,6 @@ export default function EnterpriseTrainingsScreen() {
   const showDeleteFeedback = () => setStatusFeedback("Training deleted.");
 
   const summaryQuery = useQuery({ queryKey: ["trainings", "reports", "summary"], queryFn: () => getTrainingsReportSummary(), enabled: Boolean(tenantId) && activeView === "trainings", staleTime: 30_000, retry: 1 });
-  const pendingReviewsQuery = useQuery({
-    queryKey: ["training-reviews", "manage", "pending-count"],
-    queryFn: () => listEnterpriseReviewsManage({ status: "pending", page: 1 }),
-    enabled: Boolean(tenantId),
-    staleTime: 30_000,
-    retry: 1,
-  });
 
   return (
     <div className="w-full">
@@ -387,7 +368,7 @@ export default function EnterpriseTrainingsScreen() {
 
       <nav aria-label="Training views" className="mt-5 flex flex-wrap gap-2 border-b border-[#d7e5df]">
         <button type="button" role="tab" aria-selected={activeView === "trainings"} onClick={() => setActiveView("trainings")} className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeView === "trainings" ? "border-[#1f6a58] bg-[#effaf4] text-[#1f6a58]" : "border-transparent text-[#52736a] hover:bg-[#f4faf7]"}`}>Trainings</button>
-        <button type="button" role="tab" aria-selected={activeView === "reviews"} onClick={() => setActiveView("reviews")} className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeView === "reviews" ? "border-[#1f6a58] bg-[#effaf4] text-[#1f6a58]" : "border-transparent text-[#52736a] hover:bg-[#f4faf7]"}`}>Reviews ({pendingReviewsQuery.data?.counts.pending ?? 0})</button>
+        <button type="button" role="tab" aria-selected={activeView === "reviews"} onClick={() => setActiveView("reviews")} className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeView === "reviews" ? "border-[#1f6a58] bg-[#effaf4] text-[#1f6a58]" : "border-transparent text-[#52736a] hover:bg-[#f4faf7]"}`}>Reviews</button>
       </nav>
 
       {activeView === "reviews" ? <EnterpriseTrainingsReviewsTab /> : <>

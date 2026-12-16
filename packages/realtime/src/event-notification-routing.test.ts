@@ -1,11 +1,13 @@
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "vitest";
 
 import {
+  formatBlogWorkflowNotification,
   formatEventDiscussionNotificationDetails,
   formatEventFeedbackNotificationDetails,
   formatTrainingNotificationDetails,
   handleNotificationClick,
+  notificationReason,
   resolveNotificationTarget,
 } from "./event-notification-routing.ts";
 import { formatEventDiscussionNotificationDetails as formatPublicEventDiscussionNotificationDetails } from "./index.ts";
@@ -34,6 +36,13 @@ test("Event notification targets use the Event metadata ID", () => {
   );
 });
 
+test("Blog moderation notifications open the AI moderation tab", () => {
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_comment_review_requested", data: {} }, "platform"),
+    "/blog-engagement?tab=moderation",
+  );
+});
+
 test("Training submission notifications open the Training approval queue tab", () => {
   assert.equal(
     resolveNotificationTarget({
@@ -54,6 +63,48 @@ test("Training submission notifications open the Training approval queue tab", (
     }, "platform"),
     "/approval-queue?type=trainings",
   );
+});
+
+test("eBook submission notifications open the eBooks approval queue tab", () => {
+  assert.equal(
+    resolveNotificationTarget({
+      notification_type: "automatic",
+      category: "ebook_submitted",
+      title: "eBook waiting for approval",
+      body: "The eBook Clinical Care Essentials was sent for approval.",
+      data: {},
+    }, "platform"),
+    "/approval-queue?type=ebooks",
+  );
+  assert.equal(
+    resolveNotificationTarget({
+      notification_type: "ebook_submitted",
+      data: {},
+    }, "platform"),
+    "/approval-queue?type=ebooks",
+  );
+  assert.equal(
+    resolveNotificationTarget({
+      notification_type: "workflow",
+      title: "eBook waiting for approval",
+      body: "The eBook was sent for approval.",
+      data: {},
+    }, "platform"),
+    "/approval-queue?type=ebooks",
+  );
+});
+
+test("eBook decision notifications open the Enterprise Training", () => {
+  for (const notification_type of ["ebook_approved", "ebook_changes_requested"]) {
+    assert.equal(
+      resolveNotificationTarget({
+        notification_type,
+        metadata: { training_id: "t-123" },
+        data: {},
+      }, "enterprise"),
+      "/admin/trainings/t-123",
+    );
+  }
 });
 
 test("Enterprise Training notifications open the specific admin Training", () => {
@@ -80,6 +131,59 @@ test("Enterprise Training notifications open the specific admin Training", () =>
       title: "Training published",
     }, "enterprise"),
     "/admin/trainings/training-2",
+  );
+});
+
+test("Training decision notifications open the specific admin Training for revision feedback", () => {
+  for (const notification_type of ["training_approved", "training_rejected", "training_changes_requested", "training_needs_revision", "training_revision_requested"]) {
+    assert.equal(
+      resolveNotificationTarget({ notification_type, data: { training_id: "training-42" } }, "enterprise"),
+      "/admin/trainings/training-42",
+    );
+  }
+  assert.equal(
+    resolveNotificationTarget({
+      notification_type: "automatic",
+      category: "training_changes_requested",
+      metadata: { entity_type: "training", training_id: "training-43" },
+      data: {},
+    }, "enterprise"),
+    "/admin/trainings/training-43",
+  );
+  assert.equal(
+    resolveNotificationTarget({
+      notification_type: "automatic",
+      category: "workflow",
+      title: "Training approved",
+      body: "The course was approved.",
+      data: {},
+    }, "enterprise"),
+    "/admin/trainings",
+  );
+  assert.equal(
+    resolveNotificationTarget({
+      notification_type: "automatic",
+      category: "workflow",
+      title: "eBook approved",
+      body: "The eBook was approved.",
+      data: {},
+    }, "enterprise"),
+    null,
+  );
+});
+
+test("notification reasons read reviewer notes from last_admin_notes and admin_notes", () => {
+  assert.equal(
+    notificationReason({ data: { last_admin_notes: "Add captions to lesson two." }, body: "Training changes requested" }),
+    "Add captions to lesson two.",
+  );
+  assert.equal(
+    notificationReason({ data: {}, metadata: { admin_notes: "Fix the promotional video." }, body: "Training changes requested" }),
+    "Fix the promotional video.",
+  );
+  assert.equal(
+    notificationReason({ data: { last_admin_notes: "Add captions" }, body: "Add captions were requested" }),
+    null,
   );
 });
 
@@ -203,6 +307,106 @@ test("published Blog & News notifications open Enterprise Post Details", () => {
       data: {},
     }, "enterprise"),
     "/admin/my-blogs/platform-post-1",
+  );
+});
+
+test("blog_post_* notifications route Super Admin to the Blog Approval Queue", () => {
+  for (const notification_type of ["blog_post_submitted", "blog_post_approved", "blog_post_published", "blog_post_changes_requested", "blog_post_rejected"]) {
+    assert.equal(
+      resolveNotificationTarget({ notification_type, metadata: { post_id: "post-42" }, data: {} }, "platform"),
+      "/blog-approval-queue?post_id=post-42",
+    );
+  }
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_submitted", data: {} }, "platform"),
+    "/blog-approval-queue",
+  );
+});
+
+test("blog_post_* decisions route Enterprise authors to Post Details", () => {
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_published", metadata: { post_id: "post-42" }, data: {} }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_approved", data: { blog_post_id: "post-42" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_changes_requested", metadata: { post_id: "post-42" }, data: {} }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_rejected", data: { post_id: "post-42" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_unpublished", data: { post_id: "post-42" } }, "enterprise"),
+    "/admin/my-blogs",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_deleted", data: { post_id: "post-42" } }, "enterprise"),
+    "/admin/my-blogs",
+  );
+});
+
+test("legacy Enterprise edit deep links normalise to Post Details", () => {
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_changes_requested", data: { deep_link: "/admin/my-blogs?edit=post-42" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_rejected", data: { target_url: "/admin/my-blogs?edit=post%2042&tab=history" } }, "enterprise"),
+    "/admin/my-blogs/post%2042",
+  );
+});
+
+test("backend blog deep links take precedence for both scopes", () => {
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_changes_requested", data: { post_id: "post-42", deep_link: "/admin/my-blogs/post-42" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_submitted", data: { post_id: "post-42", target_url: "/blog-approval-queue?post_id=post-42&tab=history" } }, "platform"),
+    "/blog-approval-queue?post_id=post-42&tab=history",
+  );
+});
+
+test("legacy CMS blog deep links are normalised to real frontend routes", () => {
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_published", data: { deep_link: "/enterprise/cms/posts/post-42" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_submitted", data: { deep_link: "/enterprise/cms/posts/post-42?from=notification" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_changes_requested", data: { deep_link: "/enterprise/cms/posts/post-42" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_rejected", data: { target_url: "/enterprise/cms/posts/post-42" } }, "enterprise"),
+    "/admin/my-blogs/post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_submitted", data: { deep_link: "/admin/cms/posts/post-42" } }, "platform"),
+    "/blog-approval-queue?post_id=post-42",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "blog_post_approved", data: { deep_link: "/admin/cms/posts/post-42?tab=history" } }, "platform"),
+    "/blog-approval-queue?post_id=post-42",
+  );
+});
+
+test("blog_post_* notifications format with Blog & News workflow copy", () => {
+  assert.deepEqual(
+    formatBlogWorkflowNotification({ notification_type: "blog_post_changes_requested", data: { post_title: "Healthy habits" } }),
+    { title: "Changes requested", message: "Updates are requested for \"Healthy habits\"." },
+  );
+  assert.deepEqual(
+    formatBlogWorkflowNotification({ notification_type: "blog_post_published", data: { post_title: "Healthy habits", post_type: "news" } }),
+    { title: "News published", message: "\"Healthy habits\" is now published." },
   );
 });
 
@@ -356,4 +560,31 @@ test("formatEventDiscussionNotificationDetails extracts metadata correctly", () 
     isFlagged: true,
     isPendingReview: false,
   });
+});
+
+test("Commerce and payment gateway notifications route to Platform and Enterprise finance screens", () => {
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "automatic", category: "payment_review_required", data: { payment_id: "p1" } }, "platform"),
+    "/commerce/transactions",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "automatic", category: "gateway_disconnected", data: {} }, "platform"),
+    "/commerce/payment-settings",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "automatic", category: "tax_rule_updated", data: {} }, "platform"),
+    "/commerce/tax",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "automatic", category: "payment_received", data: { payment_id: "p1" } }, "enterprise"),
+    "/admin/finance/payments",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "automatic", category: "settlement_completed", data: {} }, "enterprise"),
+    "/admin/finance/settlements",
+  );
+  assert.equal(
+    resolveNotificationTarget({ notification_type: "automatic", category: "refund_requested", data: {} }, "enterprise"),
+    "/admin/finance/refunds",
+  );
 });

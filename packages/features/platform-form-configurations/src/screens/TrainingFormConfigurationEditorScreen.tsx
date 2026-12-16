@@ -9,15 +9,17 @@ import { trainingFormConfigurationCopy as copy } from "../constants/training-for
 import { useActivateTrainingFormConfiguration, useCreateTrainingFormConfiguration, useDeactivateTrainingFormConfiguration, useDeleteTrainingFormConfiguration, useTrainingFormConfiguration, useTrainingFormConfigurationAssignments, useTrainingFormConfigurationTenantOptions, useTrainingFormConfigurations, useTrainingFormFieldRegistry, usePublishTrainingFormConfiguration, useRetireTrainingFormConfiguration, useUpdateTrainingFormConfiguration, useUpdateTrainingFormConfigurationAssignments } from "../training-form-configurations.queries";
 import { toBuilderTrainingFormConfiguration, toTrainingFormConfigurationCreateCandidate, toTrainingFormConfigurationPatchCandidate } from "../model/training-form-configuration.mappers";
 import { getConfigurationActions } from "../model/configuration-actions";
+import { friendlyTrainingFormConfigurationError } from "../model/training-form-configuration-errors";
 import { hasDuplicateConfigurationName } from "../model/configuration-name";
 import { createMockConfiguration } from "../model/form-configuration.mock";
 import type { FormConfiguration } from "../model/form-configuration.types";
-import { getTrainingFormConfiguration, getTrainingFormConfigurationAssignments, TrainingFormConfigurationsApiError } from "../services/training-form-configurations.service";
+import { getTrainingFormConfiguration, getTrainingFormConfigurationAssignments } from "../services/training-form-configurations.service";
 
 /** Hosts persisted Training configuration editing while keeping the route adapter thin. */
 export function TrainingFormConfigurationEditorScreen({ id, mode }: { id?: string; mode: "create" | "view" | "edit" }) {
   const router = useRouter();
   const [lifecycleError, setLifecycleError] = useState("");
+  const [lifecycleSuccess, setLifecycleSuccess] = useState("");
   const [assignmentRecovery, setAssignmentRecovery] = useState<{ id: string; message: string } | null>(null);
   const isCreate = mode === "create";
   const registry = useTrainingFormFieldRegistry();
@@ -53,7 +55,7 @@ export function TrainingFormConfigurationEditorScreen({ id, mode }: { id?: strin
       })()
     : apiConfiguration ? toBuilderTrainingFormConfiguration(apiConfiguration) : undefined;
   const error = registry.error ?? configuration.error;
-  const errorCopy = error instanceof TrainingFormConfigurationsApiError && (error.status === 401 || error.status === 403) ? copy.forbidden : copy.loadError;
+  const errorCopy = friendlyTrainingFormConfigurationError(error, "load");
 
   const updateConfigurationDraft = async (builder: FormConfiguration): Promise<FormConfiguration> => {
     if (!id) throw new Error("Configuration ID is unavailable.");
@@ -98,7 +100,7 @@ export function TrainingFormConfigurationEditorScreen({ id, mode }: { id?: strin
           throw new Error("The server did not retain all selected tenant assignments.");
         }
       } catch (reason) {
-        const message = reason instanceof Error ? reason.message : "Unable to save tenant assignments.";
+        const message = friendlyTrainingFormConfigurationError(reason, "assignments");
         setAssignmentRecovery({ id: saved.id, message });
         throw new Error(`Configuration was created, but tenant assignments could not be saved. ${message}`);
       }
@@ -132,12 +134,15 @@ export function TrainingFormConfigurationEditorScreen({ id, mode }: { id?: strin
     if (action === "delete" && !window.confirm("Delete configuration?\n\nThis permanently deletes this draft configuration. This action cannot be undone.")) return;
     if (action === "retire" && !window.confirm(copy.confirmRetire)) return;
     setLifecycleError("");
+    setLifecycleSuccess("");
     try {
       if (action === "activate") await activate.mutateAsync(id);
       else if (action === "deactivate") await deactivate.mutateAsync(id);
       else if (action === "retire") await retire.mutateAsync(id);
-      else { await remove.mutateAsync(id); router.push("/training-form-configurations"); }
-    } catch (reason) { setLifecycleError(reason instanceof Error ? reason.message : "Unable to update configuration lifecycle."); }
+      else { await remove.mutateAsync(id); router.push("/training-form-configurations"); return; }
+      const successMessages = { activate: copy.activateSuccess, deactivate: copy.deactivateSuccess, retire: copy.retireSuccess };
+      setLifecycleSuccess(successMessages[action]);
+    } catch (reason) { setLifecycleError(friendlyTrainingFormConfigurationError(reason, action)); }
   };
 
   if (registry.isLoading || (!isCreate && configuration.isLoading)) return <Page><p>{copy.loading}</p></Page>;
@@ -153,7 +158,8 @@ export function TrainingFormConfigurationEditorScreen({ id, mode }: { id?: strin
         {lifecycleActions.has("retire") ? <button className="rounded-full border border-[#efc7c2] px-4 py-2 text-sm font-semibold text-[#b42318] transition hover:bg-[#fff1ef] focus:outline-none focus:ring-2 focus:ring-[#b42318]" type="button" disabled={retire.isPending} onClick={() => void runLifecycle("retire")}>{copy.retire}</button> : null}
         {lifecycleActions.has("delete") ? <button className="rounded-full border border-[#efc7c2] px-4 py-2 text-sm font-semibold text-[#b42318] transition hover:bg-[#fff1ef] focus:outline-none focus:ring-2 focus:ring-[#b42318]" type="button" disabled={remove.isPending} onClick={() => void runLifecycle("delete")}>{copy.delete}</button> : null}
       </div> : null}
-      {!isReadOnly && lifecycleError ? <p role="alert">{lifecycleError}</p> : null}
+      {!isReadOnly && lifecycleError ? <p role="alert" className="mb-3 rounded-lg border border-[#f0c8c4] bg-[#fff8f7] px-3 py-2 text-sm font-semibold text-[#b42318]">{lifecycleError}</p> : null}
+      {!isReadOnly && lifecycleSuccess ? <p role="status" className="mb-3 rounded-lg border border-[#cfe0d8] bg-[#edf3f0] px-3 py-2 text-sm font-semibold text-[#1f6a58]">{lifecycleSuccess}</p> : null}
       <ConfigurationBuilder key={builderConfiguration.id} initialConfiguration={builderConfiguration} coreFieldRegistry={registry.data ?? []} readOnly={isReadOnly} tenantOptions={tenantOptions.data ?? []} assignmentTenantIds={assignments.data?.map((assignment) => assignment.tenant_id)} assignmentEnterpriseIds={(assignments.data ?? []).map((assignment) => assignment.enterprise_id).filter((eid): eid is string => !!eid)} assignmentsLoaded={assignments.isSuccess} isPersisted={!isCreate && Boolean(id)} isLoadingTenants={tenantOptions.isLoading} tenantError={tenantOptions.isError} isLoadingAssignments={assignments.isLoading} assignmentError={assignments.isError} isSaving={create.isPending || update.isPending} isPublishing={publish.isPending} isSavingAssignments={saveAssignments.isPending} onSave={isReadOnly ? undefined : save} onPublish={mode === "edit" && !isReadOnly ? publishConfiguration : undefined} onSaveAssignments={isReadOnly || !id ? undefined : persistAssignments} />
       {apiConfiguration ? <TrainingConfigurationHistoryPanels configuration={apiConfiguration} /> : null}
     </Page>

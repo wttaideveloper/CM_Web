@@ -4,7 +4,6 @@ export interface TrainingReferenceOption {
 }
 
 const TIME_ZONE_VALUES = [...new Set([...Intl.supportedValuesOf("timeZone"), "Asia/Kolkata"])].sort();
-const CURRENCY_VALUES = Intl.supportedValuesOf("currency");
 
 /** Returns a local datetime minimum for Training scheduling while preserving an existing past value during edits. */
 export function getTrainingDateTimeMinimum(existingValue = ""): string {
@@ -32,15 +31,6 @@ export function getTrainingTimeZoneOptions(currentValue = ""): TrainingReference
     ? [...TIME_ZONE_VALUES, currentValue]
     : TIME_ZONE_VALUES;
   return values.map((value) => ({ value, label: value }));
-}
-
-/** Returns the browser-supported ISO currency codes with localized names and preserves a legacy value. */
-export function getTrainingCurrencyOptions(currentValue = "", locale?: string): TrainingReferenceOption[] {
-  const values = currentValue && !CURRENCY_VALUES.includes(currentValue)
-    ? [...CURRENCY_VALUES, currentValue]
-    : CURRENCY_VALUES;
-  const names = new Intl.DisplayNames(locale ? [locale] : undefined, { type: "currency" });
-  return values.map((value) => ({ value, label: `${value} — ${names.of(value) ?? value}` }));
 }
 
 /** Keeps a configured Training reference value selectable when it is absent from Super Admin options. */

@@ -1,12 +1,12 @@
 "use client";
 
 import PlatformAdminShell from "@/components/PlatformAdminShell";
-import { ProductOrdersScreen } from "@ihp/products";
+import { PlatformProductOrdersView } from "@/components/PlatformProductOrdersView";
 
 export default function PlatformProductOrdersPage() {
   return (
     <PlatformAdminShell>
-      <ProductOrdersScreen readOnly={true} />
+      <PlatformProductOrdersView />
     </PlatformAdminShell>
   );
 }

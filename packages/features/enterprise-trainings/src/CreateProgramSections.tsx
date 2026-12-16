@@ -1,7 +1,9 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import type { CreateProgramFormValues } from "./create-program-form";
 import { DateTimeLocalInput } from "@ihp/ui";
+import { listCurrencies } from "@ihp/commerce";
 
 type UpdateForm = <Key extends keyof CreateProgramFormValues>(key: Key, value: CreateProgramFormValues[Key]) => void;
 
@@ -71,13 +73,20 @@ export function ProgramScheduleSection({ values, update, errors }: SectionProps)
 }
 
 /** Renders pricing and capacity fields. */
-export function ProgramPricingSection({ values, update }: SectionProps) {
+export function ProgramPricingSection({ values, update, errors }: SectionProps) {
+  const currenciesQuery = useQuery({
+    queryKey: ["program-currencies"],
+    queryFn: () => listCurrencies(),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const currencyOptions = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => currency.code) ?? [];
   return (
     <section className="space-y-5">
       <SectionHeading title="Pricing & Capacity" description="Set the price and participant capacity." />
       <div className="grid gap-4 md:grid-cols-3">
         <label className={labelClass}>Price<input value={values.price} onChange={(event) => update("price", event.target.value)} className={inputClass} /></label>
-        <label className={labelClass}>Currency<input value={values.currency} onChange={(event) => update("currency", event.target.value)} className={inputClass} /></label>
+        <label className={labelClass}>Currency<select disabled={currenciesQuery.isPending || currenciesQuery.isError || currencyOptions.length === 0} value={values.currency} onChange={(event) => update("currency", event.target.value)} className={inputClass}><option value="">Select currency</option>{values.currency && !currencyOptions.includes(values.currency) ? <option value={values.currency} disabled>{values.currency} — currently unavailable</option> : null}{currencyOptions.map((code) => <option key={code} value={code}>{code}</option>)}</select>{errors.currency?.[0] ? <FieldError error={errors.currency} /> : null}{currenciesQuery.isPending ? <span role="status" className="mt-1 block text-xs font-normal text-[#52736a]">Loading available currencies...</span> : null}{currenciesQuery.isError ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">Available currencies couldn't be loaded. <button type="button" onClick={() => void currenciesQuery.refetch()} className="underline">Try again</button></span> : null}{!currenciesQuery.isPending && !currenciesQuery.isError && currenciesQuery.data && currencyOptions.length === 0 ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">No currencies are currently available.</span> : null}</label>
         <label className={labelClass}>Capacity<input value={values.capacity} onChange={(event) => update("capacity", event.target.value)} className={inputClass} /></label>
       </div>
     </section>

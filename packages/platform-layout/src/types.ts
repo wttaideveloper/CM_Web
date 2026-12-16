@@ -42,6 +42,7 @@ export type PlatformAdminLayoutProps = {
   approvalNotifications?: {
     eventCount: number | null;
     trainingCount: number | null;
+    ebookCount?: number | null;
     approvalQueueHref: string;
     enterpriseRequestCount?: number | null;
     tenantApplicationsHref?: string;

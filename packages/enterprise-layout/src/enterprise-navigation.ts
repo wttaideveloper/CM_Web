@@ -45,7 +45,6 @@ export const enterpriseNavigationGroups: readonly EnterpriseNavigationGroup[] = 
     title: "MY LISTINGS",
     items: [
       { label: "My Products", href: "/admin/products", icon: "package", owner: "enterprise-admin" },
-{ label: "Product Orders", href: "/admin/products/orders", icon: "package", owner: "enterprise-admin" },
       { label: "My Services", href: "/admin/services", icon: "service", owner: "enterprise-admin" },
       { label: "My Events", href: "/admin/events", icon: "calendar", owner: "enterprise-admin" },
       { label: "My Trainings", href: "/admin/trainings", icon: "training", owner: "enterprise-admin" },
@@ -58,6 +57,9 @@ export const enterpriseNavigationGroups: readonly EnterpriseNavigationGroup[] = 
       { label: "Refunds", href: "/admin/finance/refunds", icon: "finance", owner: "enterprise-admin" },
       { label: "Invoices", href: "/admin/finance/invoices", icon: "finance", owner: "enterprise-admin" },
       { label: "Settlements", href: "/admin/finance/settlements", icon: "finance", owner: "enterprise-admin" },
+      { label: "Agreements", href: "/admin/finance/agreements", icon: "finance", owner: "enterprise-admin" },
+      { label: "Subscriptions", href: "/admin/finance/subscriptions", icon: "finance", owner: "enterprise-admin" },
+      { label: "Coupons", href: "/admin/finance/coupons", icon: "finance", owner: "enterprise-admin" },
       { label: "Reports", href: "/admin/finance/reports", icon: "chart", owner: "enterprise-admin" },
       { label: "Tax Profile", href: "/admin/finance/tax-profile", icon: "finance", owner: "enterprise-admin" },
     ],

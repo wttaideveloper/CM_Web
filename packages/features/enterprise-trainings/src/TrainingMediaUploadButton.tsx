@@ -89,22 +89,35 @@ export default function TrainingMediaUploadButton({
 }: TrainingMediaUploadButtonProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; isError: boolean } | null>(null);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const { t } = useTranslation("enterpriseTrainings");
   const uploadMutation = useMutation({
-    mutationFn: (file: File) => uploadTrainingMedia(file, typeof purpose === "function" ? purpose(file) : purpose, fieldKey),
+    mutationFn: (file: File) => uploadTrainingMedia(
+      file,
+      typeof purpose === "function" ? purpose(file) : purpose,
+      fieldKey,
+      setUploadPercent,
+    ),
     onSuccess: (uploaded) => {
       onUploaded(uploaded);
+      setUploadPercent(100);
       setFeedback({ message: t("media.uploadComplete"), isError: false });
     },
-    onError: (error) => setFeedback({
-      message: error instanceof Error ? error.message : t("media.uploadFailed"),
-      isError: true,
-    }),
+    onError: (error) => {
+      setUploadPercent(null);
+      setFeedback({
+        message: error instanceof Error ? error.message : t("media.uploadFailed"),
+        isError: true,
+      });
+    },
   });
 
   useEffect(() => {
     if (!feedback || feedback.isError) return undefined;
-    const timeoutId = window.setTimeout(() => setFeedback(null), 4000);
+    const timeoutId = window.setTimeout(() => {
+      setFeedback(null);
+      setUploadPercent(null);
+    }, 4000);
     return () => window.clearTimeout(timeoutId);
   }, [feedback]);
 
@@ -127,9 +140,11 @@ export default function TrainingMediaUploadButton({
     }
 
     setFeedback(null);
+    setUploadPercent(0);
     uploadMutation.mutate(file);
   };
 
+  const progress = uploadPercent ?? 0;
   return (
     <div className="flex shrink-0 flex-nowrap items-center gap-3">
       <input
@@ -146,8 +161,23 @@ export default function TrainingMediaUploadButton({
         disabled={uploadMutation.isPending}
         className="inline-flex h-9 w-32 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#1f6a58] px-2 text-xs font-bold text-[#1f6a58] transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#1f6a58] hover:text-white hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:bg-transparent disabled:hover:text-[#1f6a58] disabled:hover:shadow-none"
       >
-        {uploadMutation.isPending ? "Uploading..." : label}
+        {uploadMutation.isPending ? `Uploading ${progress}%` : label}
       </button>
+      {uploadPercent !== null ? (
+        <div className="flex min-w-[104px] items-center gap-2" aria-live="polite">
+          <div
+            role="progressbar"
+            aria-label={`${label} upload progress`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress}
+            className="h-1.5 w-20 overflow-hidden rounded-full bg-[#edf3f0]"
+          >
+            <div className="h-full rounded-full bg-[#1f6a58] transition-[width] duration-150" style={{ width: `${progress}%` }} />
+          </div>
+          <span className="w-9 text-right text-xs font-bold tabular-nums text-[#1f6a58]">{progress}%</span>
+        </div>
+      ) : null}
       {feedback ? <span role={feedback.isError ? "alert" : "status"} className={`text-xs ${feedback.isError ? "font-semibold text-[#b42318]" : "text-[#1f6a58]"}`}>{feedback.message}</span> : null}
     </div>
   );

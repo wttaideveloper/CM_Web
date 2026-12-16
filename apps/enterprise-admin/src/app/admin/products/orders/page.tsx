@@ -1,12 +1,5 @@
-"use client";
-
-import { ProductOrdersScreen } from "@ihp/products";
-import CurrentEnterpriseGuard from "@/components/CurrentEnterpriseGuard";
+import { redirect } from "next/navigation";
 
 export default function EnterpriseProductOrdersPage() {
-  return (
-    <CurrentEnterpriseGuard>
-      {({ enterpriseId }) => <ProductOrdersScreen enterpriseId={enterpriseId} />}
-    </CurrentEnterpriseGuard>
-  );
+  redirect("/admin/products?view=orders");
 }

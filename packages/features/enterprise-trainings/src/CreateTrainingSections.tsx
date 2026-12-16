@@ -1,14 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { formatTrainingDateTime, formatTrainingScheduleRange } from "@ihp/shared";
+import { getTaxClassCatalog, listCurrencies } from "@ihp/commerce";
 
 import type { CreateTrainingFormValues } from "./create-training-form";
 import TrainingTaxonomyField from "./TrainingTaxonomyField";
 import type { TrainingCategoryOption } from "./training-categories.service";
 import TrainingMediaField from "./TrainingMediaField";
 import TrainingFaqEditor from "./TrainingFaqEditor";
-import { getTrainingCurrencyOptions, getTrainingDateTimeMinimum, getTrainingTimeZoneOptions } from "./training-reference-options";
+import { getTrainingDateTimeMinimum, getTrainingTimeZoneOptions } from "./training-reference-options";
 import { DateTimeLocalInput } from "@ihp/ui";
 
 type UpdateForm = <Key extends keyof CreateTrainingFormValues>(key: Key, value: CreateTrainingFormValues[Key]) => void;
@@ -175,6 +178,9 @@ export function TrainingScheduleSection({ values, update, errors }: SectionProps
   const endDateMinimum = getTrainingDateTimeMinimum(values.end_date);
   const enrolmentStartMinimum = getTrainingDateTimeMinimum(values.enrolment_start);
   const enrolmentEndMinimum = getTrainingDateTimeMinimum(values.enrolment_end);
+  const hasScheduleValues = Boolean(values.start_date || values.end_date || values.enrolment_start || values.enrolment_end);
+  const schedulePreview = formatTrainingScheduleRange({ startDate: values.start_date, endDate: values.end_date });
+  const enrolmentPreview = formatTrainingScheduleRange({ startDate: values.enrolment_start, endDate: values.enrolment_end });
   return (
     <section className="space-y-5">
       <SectionHeading title="Schedule" description="When does it run and when can people join? Dates drive calendar invites and reminders." tip="Start date powers the calendar file and ‘Upcoming’ filter. Enrolment closes auto-hides the Enrol button." />
@@ -187,6 +193,15 @@ export function TrainingScheduleSection({ values, update, errors }: SectionProps
         <label className={labelClass}>Enrolment closes<DateTimeLocalInput id="training-field-enrolment_end" value={values.enrolment_end} min={values.enrolment_start && values.enrolment_start > enrolmentEndMinimum ? values.enrolment_start : enrolmentEndMinimum} max={values.enrolment_start && values.start_date && values.enrolment_start > values.start_date ? undefined : values.start_date || undefined} persistDraft onChange={(value) => update("enrolment_end", value)} className={inputClass} /><FieldError error={errors.enrolment_end} /></label>
       </div>
       <label className={labelClass}>Time zone<select id="training-field-time_zone" value={values.time_zone} onChange={(event) => update("time_zone", event.target.value)} className={inputClass}><option value="">{t("referenceOptions.selectTimeZone")}</option>{timeZoneOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+      {hasScheduleValues ? (
+        <div className="rounded-xl border border-[#cfe0d8] bg-[#edf3f0] p-4 text-xs text-[#52736a]" aria-live="polite">
+          <p className="font-bold uppercase tracking-[0.12em] text-[#1f6a58]">Readable preview</p>
+          <p className="mt-2"><span className="font-semibold text-[#06201c]">Training:</span> {schedulePreview}</p>
+          {values.start_date ? <p className="mt-1"><span className="font-semibold text-[#06201c]">Starts:</span> {formatTrainingDateTime(values.start_date)}</p> : null}
+          {values.end_date ? <p className="mt-1"><span className="font-semibold text-[#06201c]">Ends:</span> {formatTrainingDateTime(values.end_date)}</p> : null}
+          <p className="mt-1"><span className="font-semibold text-[#06201c]">Enrolment:</span> {enrolmentPreview}</p>
+        </div>
+      ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         <label className={labelClass}>Recurring<input value={values.recurring} onChange={(e) => update("recurring", e.target.value)} placeholder="e.g. weekly, none" className={inputClass} /></label>
         <label className={labelClass}>Schedule exceptions<textarea id="training-field-schedule_exceptions" value={values.schedule_exceptions} onChange={(e) => update("schedule_exceptions", e.target.value)} placeholder='JSON e.g. ["2026-09-25"]' rows={2} className={`${inputClass} h-auto py-2`} /><FieldError error={errors.schedule_exceptions} /></label>
@@ -280,24 +295,44 @@ function OptionalTrainingVideo({ value, onChange }: { value: string; onChange: (
 }
 
 /** Renders pricing. */
-export function TrainingPricingSection({ values, update }: SectionProps) {
-  const { t, i18n } = useTranslation("enterpriseTrainings");
-  const language = i18n.resolvedLanguage ?? i18n.language;
-  const currencyOptions = useMemo(() => getTrainingCurrencyOptions(values.currency, language), [values.currency, language]);
+export function TrainingPricingSection({ values, update, errors }: SectionProps) {
+  const { t } = useTranslation("enterpriseTrainings");
+  const currenciesQuery = useQuery({
+    queryKey: ["training-currencies"],
+    queryFn: () => listCurrencies(),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const taxClassesQuery = useQuery({
+    queryKey: ["commerce-tax-class-catalog"],
+    queryFn: () => getTaxClassCatalog(),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const currencyOptions = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => ({ value: currency.code, label: currency.code })) ?? [];
+  const taxClassOptions = taxClassesQuery.data?.items ?? [];
   return (
     <section className="space-y-5">
-      <SectionHeading title="Pricing & Tickets" description="Free trainings get 8× more views — consider a free preview lesson." tip="Leave price empty for free. Early-bird? Use Promo price + coupon — learners love it." />
+      <SectionHeading title="Pricing & Tickets" description="Free trainings get 8× more views — consider a free preview lesson." tip="Leave price empty for free. Use a promo price to encourage early bookings." />
       <label className={labelClass}>Pricing<select value={values.pricing_type} onChange={(event) => update("pricing_type", event.target.value as "free" | "paid")} className={inputClass}><option value="free">Free</option><option value="paid">Paid</option></select></label>
       {values.pricing_type === "paid" ? (
         <>
           <div className="grid gap-4 md:grid-cols-2">
             <label className={labelClass}>Price<input id="training-field-price" value={values.price} onChange={(event) => update("price", event.target.value)} className={inputClass} /></label>
-            <label className={labelClass}>Currency<select id="training-field-currency" value={values.currency} onChange={(event) => update("currency", event.target.value)} className={inputClass}><option value="">{t("referenceOptions.selectCurrency")}</option>{currencyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+            <label className={labelClass}>Currency<select id="training-field-currency" disabled={currenciesQuery.isPending || currenciesQuery.isError || currencyOptions.length === 0} value={values.currency} onChange={(event) => update("currency", event.target.value)} className={inputClass}><option value="">{t("referenceOptions.selectCurrency")}</option>{values.currency && !currencyOptions.some((option) => option.value === values.currency) ? <option value={values.currency} disabled>{values.currency} — currently unavailable</option> : null}{currencyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{errors.currency?.[0] ? <p role="alert" className="mt-1 text-xs text-[#b42318]">{errors.currency[0]}</p> : null}{currenciesQuery.isPending ? <span role="status" className="mt-1 block text-xs font-normal text-[#52736a]">{t("currencyOptionsLoading")}</span> : null}{currenciesQuery.isError ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">{t("currencyOptionsLoadFailed")} <button type="button" onClick={() => void currenciesQuery.refetch()} className="underline">{t("retry")}</button></span> : null}{!currenciesQuery.isPending && !currenciesQuery.isError && currenciesQuery.data && currencyOptions.length === 0 ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">{t("currencyOptionsEmpty")}</span> : null}</label>
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className={labelClass}>Promo price<input value={values.promo_price} onChange={(event) => update("promo_price", event.target.value)} className={inputClass} /></label>
-            <label className={labelClass}>Coupon code<input value={values.coupon_code} onChange={(event) => update("coupon_code", event.target.value)} className={inputClass} /></label>
-          </div>
+          <label className={labelClass}>Promo price<input value={values.promo_price} onChange={(event) => update("promo_price", event.target.value)} className={inputClass} /></label>
+          <label className={labelClass}>Tax class{taxClassesQuery.data?.require_tax_class ? " *" : ""}
+            <select id="training-field-tax-class" value={values.tax_class} disabled={taxClassesQuery.isPending || taxClassesQuery.isError} onChange={(event) => update("tax_class", event.target.value)} className={inputClass}>
+              <option value="">Select tax class</option>
+              {values.tax_class && !taxClassOptions.some((option) => option.code === values.tax_class) ? (
+                <option value={values.tax_class}>Previously selected class unavailable</option>
+              ) : null}
+              {taxClassOptions.map((option) => <option key={option.code} value={option.code}>{option.name}</option>)}
+            </select>
+            {taxClassesQuery.isPending ? <span role="status" className="mt-1 block text-xs font-normal text-[#52736a]">Loading tax classes...</span> : null}
+            {taxClassesQuery.isError ? <span role="alert" className="mt-1 block text-xs font-normal text-[#b42318]">Tax classes couldn't be loaded. <button type="button" onClick={() => void taxClassesQuery.refetch()} className="underline">{t("retry")}</button></span> : null}
+          </label>
         </>
       ) : null}
     </section>

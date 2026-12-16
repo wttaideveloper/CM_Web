@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { formConfigurationCopy as copy } from "../constants/form-configuration-copy";
+import { trainingFormConfigurationCopy as trainingCopy } from "../constants/training-form-configuration-copy";
+import { getTrainingRendererCapabilities, normalizeTrainingRenderer, trainingRendererConcepts } from "../model/training-form-renderer-registry";
+import { getTrainingFieldTooltip, withTrainingFieldTooltip } from "../model/training-form-field-settings";
 import { getEventCompositeFieldDefinition } from "../model/event-composite-field-definitions";
 import { getTrainingCompositeFieldDefinition } from "../model/training-composite-field-definitions";
 import { getEventCoreFieldSemantic, isEventCoreFieldRuntimeSourced } from "../model/event-core-field-semantics";
@@ -14,7 +17,9 @@ import { TrainingFieldSettingsEditor } from "./TrainingFieldSettingsEditor";
 import type { StandardReferenceField } from "../model/standard-reference-options";
 import { isTrainingInstructorField } from "../model/training-instructor-field";
 
-const renderers: FormRenderer[] = ["text", "rich_text", "textarea", "dropdown", "select", "radio", "multi_select", "checkbox", "number", "date", "time", "url", "media_upload", "file_upload", "video", "tags"];
+/** Legacy Event catalog; Training uses the 14 canonical concepts from the registry. */
+const eventRenderers: FormRenderer[] = ["text", "rich_text", "textarea", "dropdown", "select", "radio", "multi_select", "checkbox", "number", "date", "time", "url", "media_upload", "file_upload", "video", "tags"];
+const trainingRenderers: FormRenderer[] = trainingRendererConcepts.map((concept) => concept.id);
 const textEntryRenderers = new Set(["text", "textarea", "url"]);
 const trainingFieldsWithoutRendererOrValidation = new Set(["title", "description", "category", "subcategory", "delivery_mode", "venue", "meeting_link", "instructor_name", "currency"]);
 const rendererLabels: Record<string, string> = {
@@ -36,9 +41,16 @@ const rendererLabels: Record<string, string> = {
   tags: "Tags",
 };
 
-function normalizeRendererOption(renderer: string, isTrainingConfiguration: boolean): string {
-  const normalized = renderer.trim().toLowerCase().replace(/[\s-]+/g, "_");
-  return ({ select: "dropdown", checkbox: "multi_select", rich_text_editor: "rich_text", radio_group: "radio", time_picker: "time", image_uploader: "media_upload", media: "media_upload", document_uploader: "file_upload", video_input: "video", tag_input: "tags" }[normalized] ?? normalized);
+function normalizeRendererOption(renderer: string): string {
+  return normalizeTrainingRenderer(renderer);
+}
+
+function rendererLabel(renderer: string, isTrainingConfiguration: boolean): string {
+  if (isTrainingConfiguration) {
+    const concept = trainingRendererConcepts.find((item) => item.id === normalizeTrainingRenderer(renderer));
+    if (concept) return concept.label;
+  }
+  return rendererLabels[renderer] ?? rendererLabels[normalizeTrainingRenderer(renderer)] ?? renderer;
 }
 
 function isTrainingTagInputField(field: ConfiguredField): boolean {
@@ -111,16 +123,17 @@ export function FieldEditor({ field, registry, trainingFields, isTrainingConfigu
     : configuredInputMode === "text" || configuredInputMode === "tags"
     ? configuredInputMode
     : field.renderer === "tags" || field.label.trim().toLowerCase() === "learning objectives" ? "tags" : "text";
-  // Keep the complete common renderer catalog available in both Event and Training.
+  // Event keeps its legacy catalog; Training shows the 14 canonical concepts.
   // The registry can still add backend-specific renderers, while domain rules below
   // continue to control whether a protected field may change renderer at all.
-  const allowedRenderers = [...new Set([...renderers, ...(core?.allowedRenderers ?? [])]
-    .map((renderer) => normalizeRendererOption(renderer, isTrainingConfiguration)))];
+  const rendererCatalog = isTrainingConfiguration ? trainingRenderers : eventRenderers;
+  const allowedRenderers = [...new Set([...rendererCatalog, ...(core?.allowedRenderers ?? [])]
+    .map((renderer) => normalizeRendererOption(renderer)))];
   const fieldRenderers = allowedRenderers.filter((renderer) => !excludedRenderers.includes(renderer));
   const displayedRenderer = trainingTagInputField
     ? trainingInputMode === "tags" ? "tags" : fieldRenderers.includes(field.renderer) ? field.renderer : "text"
-    : fieldRenderers.includes(normalizeRendererOption(field.renderer, isTrainingConfiguration))
-      ? normalizeRendererOption(field.renderer, isTrainingConfiguration)
+    : fieldRenderers.includes(normalizeRendererOption(field.renderer))
+      ? normalizeRendererOption(field.renderer)
       : fieldRenderers[0] ?? "text";
   const optionsReadOnly = trainingDeliveryMode || taxonomySemantic?.optionsSource === "domain_owned";
   const compositeDefinition = isTrainingConfiguration
@@ -149,9 +162,10 @@ export function FieldEditor({ field, registry, trainingFields, isTrainingConfigu
   const trainingTagsMode = trainingTagInputField && displayedRenderer === "tags";
   const showRendererControl = !excludedTrainingField && !eventTaxonomyField && !eventSystemSelectField && rendererCanChange;
   const contentVisibility = field.contentVisibility ?? "published";
-  const textValidation = !excludedTrainingField && !trainingTagsMode && (field.valueType === "string" || field.valueType === "url") && textEntryRenderers.has(field.renderer) && !runtimeSourced && !trainingDeliveryMode;
+  const supportsTextRules = isTrainingConfiguration ? getTrainingRendererCapabilities(field.renderer).textLength : textEntryRenderers.has(field.renderer);
+  const textValidation = !excludedTrainingField && !trainingTagsMode && (field.valueType === "string" || field.valueType === "url") && supportsTextRules && !runtimeSourced && !trainingDeliveryMode;
   const numberValidation = !excludedTrainingField && !trainingTagsMode && field.valueType === "number";
-  const optionRenderer = normalizeRendererOption(field.renderer, isTrainingConfiguration);
+  const optionRenderer = normalizeRendererOption(field.renderer);
   const supportsConfiguredOptions = ["dropdown", "radio", "multi_select"].includes(optionRenderer);
   const updateOption = (index: number, patch: Partial<FormFieldOption>) => onChange({ options: normalizeOptionPositions(field.options.map((option, optionIndex) => optionIndex === index ? { ...option, ...patch } : option)) });
   const moveOption = (index: number, amount: number) => { const target = index + amount; if (target < 0 || target >= field.options.length) return; const options = [...field.options]; [options[index], options[target]] = [options[target], options[index]]; onChange({ options: normalizeOptionPositions(options) }); };
@@ -169,7 +183,7 @@ export function FieldEditor({ field, registry, trainingFields, isTrainingConfigu
       <>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {!core || core.configurable.label ? <TextControl label={copy.label} value={field.label} placeholder={field.label || "Enter field label"} clearOnFocus hint={copy.fieldLabelTip} onChange={(label) => onChange({ label })} /> : null}
-          {showRendererControl ? <SelectControl label={copy.renderer} value={displayedRenderer} hint={copy.fieldTypeTip} onChange={changeRenderer} disabled={!rendererCanChange} options={fieldRenderers.map((renderer) => [renderer, rendererLabels[renderer] ?? (renderer === "tags" ? copy.tagsInput : renderer)])} /> : null}
+          {showRendererControl ? <SelectControl label={copy.renderer} value={displayedRenderer} hint={copy.fieldTypeTip} onChange={changeRenderer} disabled={!rendererCanChange} options={fieldRenderers.map((renderer) => [renderer, rendererLabel(renderer, isTrainingConfiguration)])} /> : null}
           {!core || core.configurable.placeholder ? <TextControl label={copy.placeholder} value={field.placeholder} placeholder={field.label || "Enter placeholder"} hint={copy.fieldPlaceholderTip} onChange={(placeholder) => onChange({ placeholder })} /> : null}
           {!core || core.configurable.helpText ? <TextAreaControl label={copy.helpText} value={field.helpText} hint={copy.fieldHelpTextTip(formLabel)} onChange={(helpText) => onChange({ helpText })} /> : null}
           <label className="flex items-start gap-2 pt-6 text-sm text-[#355a51]">
@@ -187,6 +201,11 @@ export function FieldEditor({ field, registry, trainingFields, isTrainingConfigu
         {!trainingReferenceField && (!runtimeSourced && supportsConfiguredOptions ? (optionsReadOnly ? <ReadOnlyOptionEditor options={trainingDeliveryMode ? TRAINING_DELIVERY_MODE_OPTIONS : field.options} domainName={trainingDeliveryMode ? "Training" : "Event"} /> : <OptionEditor options={field.options} onChange={(options) => onChange({ options: normalizeOptionPositions(options) })} onUpdate={updateOption} onMove={moveOption} />) : null)}
       </>
     )}
+    {isTrainingConfiguration ? (
+      <div className="mt-4 rounded-xl border border-[#edf3f0] bg-[#f7fbf8] p-3">
+        <TextAreaControl label={trainingCopy.tooltip} value={getTrainingFieldTooltip(field)} hint={trainingCopy.tooltipHint} onChange={(tooltip) => onChange({ compositeConfig: withTrainingFieldTooltip(field, tooltip) })} />
+      </div>
+    ) : null}
     {showContentVisibility ? (
       <fieldset className="mt-4 rounded-xl border border-[#dfe9e4] bg-[#f8fbf9] p-3">
         <legend className="px-1 text-sm font-semibold text-[#355a51]">Content visibility</legend>
@@ -243,18 +262,22 @@ export function FieldEditor({ field, registry, trainingFields, isTrainingConfigu
         <p className="text-sm text-[#52736a]">Enterprise Admins select an active internal team member. The available members are loaded from the tenant members API; choices are not configured here.</p>
       </fieldset>
     ) : null}
-    {textValidation ? <ValidationEditor validation={field.validation} onChange={setValidation} text /> : null}
+    {textValidation ? <ValidationEditor validation={field.validation} onChange={setValidation} text patternHint={isTrainingConfiguration ? trainingCopy.patternHint : copy.patternHelp} /> : null}
     {numberValidation ? <ValidationEditor validation={field.validation} onChange={setValidation} /> : null}
     {trainingFields ? <TrainingFieldSettingsEditor field={field} onChange={(settings) => onChange({ compositeConfig: { ...field.compositeConfig, frontend_settings: settings } })} /> : null}
   </article>;
 }
 
-function ValidationEditor({ validation, onChange, text = false }: { validation: FormFieldValidation; onChange: (patch: Partial<FormFieldValidation>) => void; text?: boolean }) {
+function ValidationEditor({ validation, onChange, text = false, patternHint = copy.patternHelp }: { validation: FormFieldValidation; onChange: (patch: Partial<FormFieldValidation>) => void; text?: boolean; patternHint?: string }) {
   if (!text) return <fieldset className="mt-4 grid gap-3 rounded-xl border border-[#edf3f0] p-3 sm:grid-cols-2"><legend className="px-1 text-sm font-semibold text-[#355a51]">{copy.validation}</legend><NumberControl label={copy.minimum} value={validation.min} onChange={(min) => onChange({ min })} /><NumberControl label={copy.maximum} value={validation.max} onChange={(max) => onChange({ max })} /></fieldset>;
   const minInvalid = validation.minLength !== null && validation.minLength !== undefined && validation.minLength < 0;
   const maxInvalid = validation.maxLength !== null && validation.maxLength !== undefined && validation.maxLength < 0;
   const rangeInvalid = validation.minLength !== null && validation.maxLength !== null && validation.minLength !== undefined && validation.maxLength !== undefined && validation.minLength > validation.maxLength;
-  return <fieldset className="mt-4 rounded-xl border border-[#edf3f0] p-3"><legend className="px-1 text-sm font-semibold text-[#355a51]">{copy.validation}</legend><p className="mb-3 text-xs font-normal text-[#52736a]">{copy.validationIntro}</p><div className="grid gap-3 sm:grid-cols-2"><NumberControl label={copy.minLength} placeholder="e.g. 3" value={validation.minLength} onChange={(minLength) => onChange({ minLength })} /><NumberControl label={copy.maxLength} placeholder="e.g. 100" value={validation.maxLength} onChange={(maxLength) => onChange({ maxLength })} /></div>{minInvalid ? <p className="mt-2 text-xs font-semibold text-[#b42318]">Minimum characters cannot be less than 0.</p> : null}{maxInvalid ? <p className="mt-2 text-xs font-semibold text-[#b42318]">Maximum characters cannot be less than 0.</p> : null}{rangeInvalid ? <p className="mt-2 text-xs font-semibold text-[#b42318]">Minimum characters cannot be greater than maximum characters.</p> : null}</fieldset>;
+  const patternInvalid = (() => {
+    if (!validation.pattern) return false;
+    try { new RegExp(validation.pattern); return false; } catch { return true; }
+  })();
+  return <fieldset className="mt-4 rounded-xl border border-[#edf3f0] p-3"><legend className="px-1 text-sm font-semibold text-[#355a51]">{copy.validation}</legend><p className="mb-3 text-xs font-normal text-[#52736a]">{copy.validationIntro}</p><div className="grid gap-3 sm:grid-cols-2"><NumberControl label={copy.minLength} placeholder="e.g. 3" value={validation.minLength} onChange={(minLength) => onChange({ minLength })} /><NumberControl label={copy.maxLength} placeholder="e.g. 100" value={validation.maxLength} onChange={(maxLength) => onChange({ maxLength })} /></div><div className="mt-3"><TextControl label={copy.pattern} value={validation.pattern ?? ""} placeholder="^[A-Z]{2}[0-9]{4}$" hint={patternHint} onChange={(pattern) => onChange({ pattern: pattern || null })} /></div>{minInvalid ? <p className="mt-2 text-xs font-semibold text-[#b42318]">Minimum characters cannot be less than 0.</p> : null}{maxInvalid ? <p className="mt-2 text-xs font-semibold text-[#b42318]">Maximum characters cannot be less than 0.</p> : null}{rangeInvalid ? <p className="mt-2 text-xs font-semibold text-[#b42318]">Minimum characters cannot be greater than maximum characters.</p> : null}{patternInvalid ? <p role="alert" className="mt-2 text-xs font-semibold text-[#b42318]">Enter a valid regular expression.</p> : null}</fieldset>;
 }
 function makeOptionValue(label: string, options: readonly FormFieldOption[], currentIndex: number): string { const base = label.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "option"; let value = base; let suffix = 2; while (options.some((option, index) => index !== currentIndex && option.value === value)) value = `${base}_${suffix++}`; return value; }
 function ReadOnlyOptionEditor({ options, domainName }: { options: readonly FormFieldOption[]; domainName: string }) { return <fieldset className="mt-4 min-w-0 rounded-xl border border-[#edf3f0] bg-[#fbfdfc] p-3"><legend className="px-1 text-sm font-semibold text-[#355a51]">{copy.options}</legend><p className="mb-3 text-xs text-[#52736a]">Options are managed by the {domainName} domain.</p><ul className="space-y-2">{options.map((option) => <li key={option.value} className="rounded-lg border border-[#dfe9e4] bg-white px-3 py-2 text-sm text-[#284940]">{option.label}</li>)}</ul></fieldset>; }

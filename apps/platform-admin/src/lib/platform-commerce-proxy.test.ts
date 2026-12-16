@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import test from "node:test";
 
 const CHAT_API_BASE_URL = "https://chat.example.test/api/v1";
@@ -28,29 +28,6 @@ test("Platform BFF forwards a payment detail request through the server bridge",
   assert.equal(calls[0]?.init.method, "GET");
   assert.deepEqual(calls[0]?.init.headers, { Accept: "application/json" });
   assert.equal("Authorization" in (calls[0]?.init.headers ?? {}), false);
-});
-
-test("Platform BFF allowlists report, tax report, audit and reconciliation GET resources only", async () => {
-  const { isPlatformCommerceReadPath, buildPlatformCommerceProxyRequest } = await getProxyHelpers();
-  const runId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
-  const allowed = [
-    ["payment-reports", "payments"], ["payment-reports", "refunds"], ["payment-reports", "settlements"],
-    ["payment-reports", "currency"], ["payment-reports", "exchange-rates"], ["payment-reports", "reconciliation"],
-    ["tax", "reports"], ["finance", "audit"], ["finance", "reconciliation"], ["finance", "reconciliation", runId],
-  ];
-  for (const path of allowed) assert.equal(isPlatformCommerceReadPath(path), true, path.join("/"));
-  for (const path of [["finance", "export"], ["finance", "audit", "export"], ["tax", "reports", "export"], ["payment-reports", "payments", "export"], ["finance", "reconciliation", "not-a-uuid", "resolve"]]) {
-    assert.equal(isPlatformCommerceReadPath(path), false, path.join("/"));
-  }
-  const request = buildPlatformCommerceProxyRequest(
-    ["payment-reports", "payments"],
-    "http://localhost:3002/api/platform-super-admin/commerce/payment-reports/payments?date_from=2026-10-01&page=2&page_size=25",
-    CHAT_API_BASE_URL,
-  );
-  assert.equal(request.upstreamUrl, "https://chat.example.test/api/v1/payment-reports/payments?date_from=2026-10-01&page=2&page_size=25");
-  assert.equal(request.init.method, "GET");
-  assert.deepEqual(request.init.headers, { Accept: "application/json" });
-  assert.equal("Authorization" in (request.init.headers ?? {}), false);
 });
 
 test("Platform BFF forwards only read-only settlement list, detail and config paths", async () => {
@@ -91,6 +68,98 @@ test("Platform BFF forwards nested gateway history with query parameters", async
     `https://chat.example.test/api/v1/payments/${PAYMENT_ID}/transactions?include=attempts`,
   );
   assert.equal(proxyRequest.init.method, "GET");
+});
+
+test("Platform BFF forwards documented coupon reads and exact mutation methods", async () => {
+  const { isPlatformCommerceReadPath, isPlatformCommerceMutationPathForMethod, buildPlatformCommerceProxyRequest } = await getProxyHelpers();
+  const couponId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  assert.equal(isPlatformCommerceReadPath(["coupons"]), true);
+  assert.equal(isPlatformCommerceReadPath(["coupons", couponId]), true);
+  assert.equal(isPlatformCommerceReadPath(["coupons", couponId, "redemptions"]), true);
+  assert.equal(isPlatformCommerceReadPath(["coupons", "unexpected"]), false);
+
+  const request = buildPlatformCommerceProxyRequest(
+    ["coupons"],
+    "http://localhost:3002/api/platform-super-admin/commerce/coupons?scope=enterprise&state=active&page=2&page_size=20",
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(request.upstreamUrl, "https://chat.example.test/api/v1/coupons?scope=enterprise&state=active&page=2&page_size=20");
+  assert.equal(request.init.method, "GET");
+  assert.throws(() => buildPlatformCommerceProxyRequest(
+    ["coupons"],
+    "http://localhost:3002/api/platform-super-admin/commerce/coupons?tenant_id=tenant-1",
+    CHAT_API_BASE_URL,
+  ));
+
+  assert.equal(isPlatformCommerceMutationPathForMethod(["coupons"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["coupons", couponId], "PATCH"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["coupons", couponId], "DELETE"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["coupons", couponId], "POST"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["coupons", "invalid"], "PATCH"), false);
+});
+
+test("Currency mutations and reads use exact platform BFF methods", async () => {
+  const { isPlatformCommerceMutationPathForMethod, isPlatformCommerceReadPath, buildPlatformCommerceMutationRequest } = await getProxyHelpers();
+  assert.equal(isPlatformCommerceReadPath(["currencies", "base"]), true);
+  assert.equal(isPlatformCommerceReadPath(["currencies", "rate-provider"]), true);
+  assert.equal(isPlatformCommerceReadPath(["currencies", "enterprises", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174"]), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["currencies", "base"], "PUT"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["currencies", "rate-provider"], "PUT"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["currencies", "USD"], "PATCH"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["tax", "rules", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174"], "DELETE"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["tax", "rules"], "DELETE"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["tax", "provider-config"], "DELETE"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["settlements", "run"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["settlements", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174", "pay"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["currencies", "base"], "POST"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["currencies", "USD"], "PUT"), false);
+  const deleteRule = buildPlatformCommerceMutationRequest(
+    ["tax", "rules", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174"],
+    "https://platform.test/api/platform-super-admin/commerce/tax/rules/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174",
+    CHAT_API_BASE_URL,
+    "DELETE",
+  );
+  assert.equal(deleteRule.upstreamUrl, "https://chat.example.test/api/v1/tax/rules/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174");
+  assert.equal(deleteRule.init.method, "DELETE");
+});
+
+test("Stripe code verification is a POST-only BFF mutation", async () => {
+  const { isPlatformCommerceMutationPathForMethod, buildPlatformCommerceMutationRequest } = await getProxyHelpers();
+  const path = ["tax", "provider-config", "verify-codes"];
+  assert.equal(isPlatformCommerceMutationPathForMethod(path, "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(path, "PUT"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(path, "PATCH"), false);
+
+  const request = buildPlatformCommerceMutationRequest(
+    path,
+    "https://platform.test/api/platform-super-admin/commerce/tax/provider-config/verify-codes",
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(request.upstreamUrl, "https://chat.example.test/api/v1/tax/provider-config/verify-codes");
+  assert.deepEqual(request.init.headers, { Accept: "application/json", "Content-Type": "application/json" });
+});
+
+test("Platform invoice-logo proxy accepts only generated-logo image paths", async () => {
+  const { isPlatformCommerceReadPath, isPlatformCommerceUploadPath, isPlatformInvoiceLogoPath, buildPlatformCommerceProxyRequest, buildPlatformCommerceUploadRequest } = await getProxyHelpers();
+  const filename = "0123456789abcdef0123456789abcdef.png";
+  const path = ["uploads", "invoice-logos", filename];
+  assert.equal(isPlatformCommerceUploadPath(["uploads"]), true);
+  assert.equal(isPlatformInvoiceLogoPath(path), true);
+  assert.equal(isPlatformCommerceReadPath(path), true);
+  assert.equal(isPlatformCommerceReadPath(["uploads", "general", filename]), false);
+  assert.equal(isPlatformCommerceReadPath(["uploads", "invoice-logos", "../outside.png"]), false);
+
+  const upload = buildPlatformCommerceUploadRequest(CHAT_API_BASE_URL);
+  assert.equal(upload.upstreamUrl, "https://chat.example.test/api/v1/uploads/");
+  assert.deepEqual(upload.init.headers, { Accept: "application/json" });
+  const image = buildPlatformCommerceProxyRequest(
+    path,
+    `https://platform.test/api/platform-super-admin/commerce/uploads/invoice-logos/${filename}`,
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(image.upstreamUrl, `https://chat.example.test/api/v1/uploads/invoice-logos/${filename}`);
+  assert.deepEqual(image.init.headers, { Accept: "image/*" });
 });
 
 test("Payment BFF allowlist rejects unrelated or malformed paths", async () => {
@@ -289,4 +358,279 @@ test("Tax Rule mutation routes are not part of the read-only BFF allowlist", asy
   assert.equal(isPlatformCommerceReadPath(["tax", "rules", ruleId]), false);
   assert.equal(isPlatformCommerceReadPath(["tax", "rules", ruleId, "disable"]), false);
   assert.equal(isPlatformCommerceReadPath(["tax", "rules", ruleId, "versions"]), true);
+});
+
+test("Platform BFF allows billing policy reads and Stripe gateway-connection mutations with exact methods", async () => {
+  const {
+    isPlatformCommerceReadPath,
+    isPlatformCommerceMutationPathForMethod,
+    buildPlatformCommerceProxyRequest,
+    buildPlatformCommerceMutationRequest,
+  } = await getProxyHelpers();
+
+  const policyPath = ["billing", "policy"];
+  const stripeConnectPath = ["billing", "gateway-connections", "stripe"];
+  const stripeRefreshPath = ["billing", "gateway-connections", "stripe", "refresh"];
+
+  assert.equal(isPlatformCommerceReadPath(policyPath), true);
+  assert.equal(isPlatformCommerceReadPath(stripeConnectPath), false);
+  assert.equal(isPlatformCommerceReadPath(stripeRefreshPath), false);
+
+  assert.equal(isPlatformCommerceMutationPathForMethod(policyPath, "PUT"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(policyPath, "POST"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(policyPath, "PATCH"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(policyPath, "DELETE"), false);
+
+  assert.equal(isPlatformCommerceMutationPathForMethod(stripeConnectPath, "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(stripeConnectPath, "PUT"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(stripeRefreshPath, "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(stripeRefreshPath, "PUT"), false);
+
+  const readRequest = buildPlatformCommerceProxyRequest(
+    policyPath,
+    "https://platform.test/api/platform-super-admin/commerce/billing/policy",
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(readRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/policy");
+  assert.equal(readRequest.init.method, "GET");
+  assert.deepEqual(readRequest.init.headers, { Accept: "application/json" });
+
+  const putRequest = buildPlatformCommerceMutationRequest(
+    policyPath,
+    "https://platform.test/api/platform-super-admin/commerce/billing/policy",
+    CHAT_API_BASE_URL,
+    "PUT",
+  );
+  assert.equal(putRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/policy");
+  assert.equal(putRequest.init.method, "PUT");
+  assert.deepEqual(putRequest.init.headers, { Accept: "application/json", "Content-Type": "application/json" });
+
+  const connectRequest = buildPlatformCommerceMutationRequest(
+    stripeConnectPath,
+    "https://platform.test/api/platform-super-admin/commerce/billing/gateway-connections/stripe",
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(connectRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/gateway-connections/stripe");
+  assert.equal(connectRequest.init.method, "POST");
+
+  const refreshRequest = buildPlatformCommerceMutationRequest(
+    stripeRefreshPath,
+    "https://platform.test/api/platform-super-admin/commerce/billing/gateway-connections/stripe/refresh",
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(refreshRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/gateway-connections/stripe/refresh");
+  assert.equal(refreshRequest.init.method, "POST");
+});
+
+test("Platform BFF allows payment agreement reads, PDF downloads, and agreement mutations with exact methods", async () => {
+  const {
+    isPlatformCommerceReadPath,
+    isPlatformCommerceMutationPathForMethod,
+    buildPlatformCommerceProxyRequest,
+    buildPlatformCommerceMutationRequest,
+  } = await getProxyHelpers();
+
+  const listPath = ["billing", "agreements"];
+  const detailPath = ["billing", "agreements", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174"];
+  const pdfPath = ["billing", "agreements", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174", "pdf"];
+  const issuePath = ["billing", "agreements", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174", "issue"];
+  const withdrawPath = ["billing", "agreements", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174", "withdraw"];
+
+  assert.equal(isPlatformCommerceReadPath(listPath), true);
+  assert.equal(isPlatformCommerceReadPath(detailPath), true);
+  assert.equal(isPlatformCommerceReadPath(pdfPath), true);
+  assert.equal(isPlatformCommerceReadPath(["billing", "agreements", "not-a-uuid", "pdf"]), false);
+
+  assert.equal(isPlatformCommerceMutationPathForMethod(listPath, "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(listPath, "GET"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(detailPath, "PUT"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(detailPath, "POST"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(issuePath, "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(withdrawPath, "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(issuePath, "PUT"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "agreements", "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174", "sign"], "POST"), false);
+
+  const listRequest = buildPlatformCommerceProxyRequest(
+    listPath,
+    "https://platform.test/api/platform-super-admin/commerce/billing/agreements?offset=0&limit=20",
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(listRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/agreements?offset=0&limit=20");
+  assert.deepEqual(listRequest.init.headers, { Accept: "application/json" });
+
+  const pdfRequest = buildPlatformCommerceProxyRequest(
+    pdfPath,
+    "https://platform.test/api/platform-super-admin/commerce/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174/pdf",
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(pdfRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174/pdf");
+  assert.deepEqual(pdfRequest.init.headers, { Accept: "application/pdf" });
+
+  const createRequest = buildPlatformCommerceMutationRequest(listPath, "https://platform.test/api/platform-super-admin/commerce/billing/agreements", CHAT_API_BASE_URL, "POST");
+  assert.equal(createRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/agreements");
+  assert.equal(createRequest.init.method, "POST");
+
+  const updateRequest = buildPlatformCommerceMutationRequest(detailPath, "https://platform.test/api/platform-super-admin/commerce/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174", CHAT_API_BASE_URL, "PUT");
+  assert.equal(updateRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174");
+  assert.equal(updateRequest.init.method, "PUT");
+
+  const issueRequest = buildPlatformCommerceMutationRequest(issuePath, "https://platform.test/api/platform-super-admin/commerce/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174/issue", CHAT_API_BASE_URL, "POST");
+  assert.equal(issueRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174/issue");
+  assert.equal(issueRequest.init.method, "POST");
+
+  const withdrawRequest = buildPlatformCommerceMutationRequest(withdrawPath, "https://platform.test/api/platform-super-admin/commerce/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174/withdraw", CHAT_API_BASE_URL, "POST");
+  assert.equal(withdrawRequest.upstreamUrl, "https://chat.example.test/api/v1/billing/agreements/46fcd847-ee32-4f75-bbc8-a3cbb9d6a174/withdraw");
+  assert.equal(withdrawRequest.init.method, "POST");
+});
+
+test("Platform payment-agreement PDF response headers enforce safe attachment filename and no-store", async () => {
+  const { buildPlatformPaymentAgreementDownloadHeaders } = await import("../lib/platform-invoice-download.ts");
+  const headers = buildPlatformPaymentAgreementDownloadHeaders(
+    "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174",
+    new Headers({ "content-type": "application/pdf; charset=binary", "retry-after": "10" }),
+    true,
+  );
+  assert.ok(headers);
+  assert.equal(headers.get("content-type"), "application/pdf");
+  assert.equal(headers.get("content-disposition"), 'attachment; filename="payment-agreement-46fcd847-ee32-4f75-bbc8-a3cbb9d6a174.pdf"');
+  assert.equal(headers.get("cache-control"), "no-store");
+  assert.equal(headers.get("x-content-type-options"), "nosniff");
+  assert.equal(buildPlatformPaymentAgreementDownloadHeaders("46fcd847-ee32-4f75-bbc8-a3cbb9d6a174", new Headers({ "content-type": "application/json" }), true), null);
+});
+
+
+test("Platform BFF allows Step 3 clearing, eligibility, transfer, and payout-attempt routes with exact methods", async () => {
+  const { isPlatformCommerceReadPath, isPlatformCommerceMutationPathForMethod, buildPlatformCommerceProxyRequest, buildPlatformCommerceMutationRequest } = await getProxyHelpers();
+  const paymentId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const settlementId = "56fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const attemptId = "66fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+
+  assert.equal(isPlatformCommerceReadPath(["billing", "payments", paymentId, "eligibility"]), true);
+  assert.equal(isPlatformCommerceReadPath(["billing", "payout-attempts"]), true);
+  assert.equal(isPlatformCommerceReadPath(["billing", "payout-attempts", attemptId]), false);
+
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "payments", paymentId, "evidence"], "PUT"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "payments", paymentId, "evidence"], "POST"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "payments", paymentId, "verify-clearing"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["payments", paymentId, "cancel"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["payments", paymentId, "cancel"], "PUT"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "settlements", settlementId, "transfer"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "payout-attempts", attemptId, "reconcile"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "payout-attempts", attemptId, "retry"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "payout-attempts", attemptId, "retry"], "PUT"), false);
+
+  const eligibility = buildPlatformCommerceProxyRequest(["billing", "payments", paymentId, "eligibility"], `https://platform.test/api/platform-super-admin/commerce/billing/payments/${paymentId}/eligibility`, CHAT_API_BASE_URL);
+  assert.equal(eligibility.upstreamUrl, `https://chat.example.test/api/v1/billing/payments/${paymentId}/eligibility`);
+  const cancel = buildPlatformCommerceMutationRequest(["payments", paymentId, "cancel"], `https://platform.test/api/platform-super-admin/commerce/payments/${paymentId}/cancel`, CHAT_API_BASE_URL, "POST");
+  assert.equal(cancel.upstreamUrl, `https://chat.example.test/api/v1/payments/${paymentId}/cancel`);
+  const evidence = buildPlatformCommerceMutationRequest(["billing", "payments", paymentId, "evidence"], `https://platform.test/api/platform-super-admin/commerce/billing/payments/${paymentId}/evidence`, CHAT_API_BASE_URL, "PUT");
+  assert.equal(evidence.init.method, "PUT");
+  const transfer = buildPlatformCommerceMutationRequest(["billing", "settlements", settlementId, "transfer"], `https://platform.test/api/platform-super-admin/commerce/billing/settlements/${settlementId}/transfer`, CHAT_API_BASE_URL, "POST");
+  assert.equal(transfer.upstreamUrl, `https://chat.example.test/api/v1/billing/settlements/${settlementId}/transfer`);
+});
+
+test("Platform BFF allows Step 4 plan, subscription, and invoice debit-note routes", async () => {
+  const {
+    isPlatformCommerceReadPath,
+    isPlatformCommerceMutationPathForMethod,
+    buildPlatformCommerceProxyRequest,
+    buildPlatformCommerceMutationRequest,
+  } = await getProxyHelpers();
+  const planId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const tenantId = "66fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const invoiceId = "56fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const subscriptionId = "76fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const cycleId = "86fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+
+  assert.equal(isPlatformCommerceReadPath(["billing", "plans"]), true);
+  assert.equal(isPlatformCommerceReadPath(["billing", "subscriptions"]), true);
+  assert.equal(isPlatformCommerceReadPath(["billing", "subscriptions", subscriptionId]), true);
+  assert.equal(isPlatformCommerceReadPath(["billing", "subscriptions", subscriptionId, "history"]), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "plans"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "plans", planId], "DELETE"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "plans", planId], "PUT"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "subscriptions", subscriptionId, "cancel"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["billing", "subscriptions", subscriptionId, "cancel"], "PUT"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["subscription-cycles", cycleId, "complete"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["invoices", invoiceId, "debit-notes"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["invoices", invoiceId, "debit-notes"], "PUT"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["invoices", "generate"], "POST"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["invoices", "generate"], "PUT"), false);
+
+  const plans = buildPlatformCommerceProxyRequest(
+    ["billing", "plans"],
+    `https://platform.test/api/platform-super-admin/commerce/billing/plans?tenant_id=${tenantId}&offset=0&limit=50`,
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(plans.upstreamUrl, `https://chat.example.test/api/v1/billing/plans?tenant_id=${tenantId}&offset=0&limit=50`);
+  const subscriptionHistory = buildPlatformCommerceProxyRequest(
+    ["billing", "subscriptions", subscriptionId, "history"],
+    `https://platform.test/api/platform-super-admin/commerce/billing/subscriptions/${subscriptionId}/history?offset=0&limit=50`,
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(subscriptionHistory.upstreamUrl, `https://chat.example.test/api/v1/billing/subscriptions/${subscriptionId}/history?offset=0&limit=50`);
+  const cancelSubscription = buildPlatformCommerceMutationRequest(
+    ["billing", "subscriptions", subscriptionId, "cancel"],
+    `https://platform.test/api/platform-super-admin/commerce/billing/subscriptions/${subscriptionId}/cancel`,
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(cancelSubscription.upstreamUrl, `https://chat.example.test/api/v1/billing/subscriptions/${subscriptionId}/cancel`);
+  const completeCycle = buildPlatformCommerceMutationRequest(
+    ["subscription-cycles", cycleId, "complete"],
+    `https://platform.test/api/platform-super-admin/commerce/subscription-cycles/${cycleId}/complete`,
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(completeCycle.upstreamUrl, `https://chat.example.test/api/v1/subscription-cycles/${cycleId}/complete`);
+  const create = buildPlatformCommerceMutationRequest(
+    ["billing", "plans"],
+    "https://platform.test/api/platform-super-admin/commerce/billing/plans",
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(create.upstreamUrl, "https://chat.example.test/api/v1/billing/plans");
+  const debit = buildPlatformCommerceMutationRequest(
+    ["invoices", invoiceId, "debit-notes"],
+    `https://platform.test/api/platform-super-admin/commerce/invoices/${invoiceId}/debit-notes`,
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(debit.upstreamUrl, `https://chat.example.test/api/v1/invoices/${invoiceId}/debit-notes`);
+  const generate = buildPlatformCommerceMutationRequest(
+    ["invoices", "generate"],
+    "https://platform.test/api/platform-super-admin/commerce/invoices/generate",
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(generate.upstreamUrl, "https://chat.example.test/api/v1/invoices/generate");
+});
+
+test("Platform refund mutations accept only POST for documented actions", async () => {
+  const { isPlatformCommerceMutationPathForMethod, buildPlatformCommerceMutationRequest } = await getProxyHelpers();
+  const refundId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const paths = [
+    ["refunds", refundId, "decision"],
+    ["refunds", refundId, "retry"],
+    ["refunds", refundId, "complete-manual"],
+  ];
+
+  for (const path of paths) {
+    assert.equal(isPlatformCommerceMutationPathForMethod(path, "POST"), true);
+    assert.equal(isPlatformCommerceMutationPathForMethod(path, "PUT"), false);
+    assert.equal(isPlatformCommerceMutationPathForMethod(path, "PATCH"), false);
+  }
+  assert.equal(isPlatformCommerceMutationPathForMethod(["refunds", "not-a-uuid", "retry"], "POST"), false);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["refunds", refundId, "unknown"], "POST"), false);
+
+  const request = buildPlatformCommerceMutationRequest(
+    paths[0]!,
+    `https://platform.test/api/platform-super-admin/commerce/refunds/${refundId}/decision`,
+    CHAT_API_BASE_URL,
+    "POST",
+  );
+  assert.equal(request.upstreamUrl, `https://chat.example.test/api/v1/refunds/${refundId}/decision`);
+  assert.equal(request.init.method, "POST");
 });

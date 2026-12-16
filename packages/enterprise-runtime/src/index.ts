@@ -1,5 +1,5 @@
-export { CurrentEnterpriseProvider, useCurrentEnterprise } from "./CurrentEnterpriseContext";
-export { TenantProvider, useTenant } from "./TenantContext";
+export { CurrentEnterpriseProvider, useCurrentEnterprise, useOptionalCurrentEnterprise } from "./CurrentEnterpriseContext";
+export { TenantProvider, useTenant, useOptionalTenant } from "./TenantContext";
 export {
   getTenantMe,
   getTenantMembers,

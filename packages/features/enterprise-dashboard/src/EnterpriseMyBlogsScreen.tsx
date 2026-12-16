@@ -37,14 +37,19 @@ export default function EnterpriseMyBlogsScreen() {
     editing,
     form,
     setForm,
+    coverPreviewUrl,
+    setCoverPreviewUrl,
     activeForm,
     activeFormLoading,
+    activeFormError,
     authoringContext,
     customFields,
     setCustomFields,
     handleUploadMedia,
     handleRemoveMedia,
     uploadingKeys,
+    uploadCoverImage,
+    isCoverUploading,
     save,
     isSaving,
     isPreviewOpen,
@@ -114,9 +119,14 @@ export default function EnterpriseMyBlogsScreen() {
         onClose={closeDrawer}
         editing={editing}
         form={form}
-        onFormChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+        coverPreviewUrl={coverPreviewUrl}
+        onFormChange={(patch) => {
+          if (patch.coverImageUrl === "") setCoverPreviewUrl("");
+          setForm((prev) => ({ ...prev, ...patch }));
+        }}
         activeForm={activeForm}
         activeFormLoading={activeFormLoading}
+        activeFormError={activeFormError}
         authoringContext={authoringContext}
         categories={categories}
         customFields={customFields}
@@ -124,6 +134,8 @@ export default function EnterpriseMyBlogsScreen() {
         onUploadMedia={handleUploadMedia}
         onRemoveMedia={handleRemoveMedia}
         uploadingKeys={uploadingKeys}
+        onUploadCoverImage={uploadCoverImage}
+        isCoverUploading={isCoverUploading}
         onSave={(submit) => save(submit)}
         onOpenPreview={() => setIsPreviewOpen(true)}
         isSaving={isSaving}
@@ -136,6 +148,7 @@ export default function EnterpriseMyBlogsScreen() {
         activeForm={activeForm}
         customFields={customFields}
         categories={categories}
+        coverPreviewUrl={coverPreviewUrl}
       />
       {confirmDialog && (
         <BlogConfirmationModal

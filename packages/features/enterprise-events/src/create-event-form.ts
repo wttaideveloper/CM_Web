@@ -65,6 +65,7 @@ export interface CreateEventFormValues {
   price: string;
   pricing_type: "free" | "paid";
   currency: string;
+  tax_class: string;
   ticket_types: EventTicketFormValue[];
   capacity: string;
   min_participants: string;
@@ -87,7 +88,7 @@ export function createEmptyEventForm(): CreateEventFormValues {
     organiser_contact: "", start_date: "", end_date: "", duration_type: "", registration_cutoff: "",
     registration_open_at: "", registration_close_at: "", time_zone: "America/New_York", event_type: "", delivery_mode: "in_person",
     venue_name: "", venue_address: "", venue_city: "",
-    meeting_link: "", meeting_provider: "", price: "", pricing_type: "paid", currency: DEFAULT_EVENT_CURRENCY, ticket_types: [], capacity: "",
+    meeting_link: "", meeting_provider: "", price: "", pricing_type: "paid", currency: DEFAULT_EVENT_CURRENCY, tax_class: "", ticket_types: [], capacity: "",
     min_participants: "", max_participants: "", primary_image: "", gallery_images: [], videos: [], documents: [],
     custom_fields: [], sessions: [], modules: null, meals: null, accommodation: null,
   };
@@ -163,6 +164,7 @@ export function buildCreateEventPayload(
     price: pricingPayload.price,
     pricing_type: pricingPayload.pricing_type,
     currency: pricingPayload.currency,
+    tax_class: pricingPayload.pricing_type === "paid" ? values.tax_class.trim() || null : null,
     ticket_types: pricingPayload.ticket_types,
     capacity: toOptionalNumericString(values.capacity),
     min_participants: toOptionalNumericString(values.min_participants),
@@ -209,7 +211,7 @@ export function eventToFormValues(event: Event): CreateEventFormValues {
     registration_close_at: toDateTimeLocal(event.registration_close_at), time_zone: event.time_zone, event_type: event.event_type ?? "", delivery_mode: event.delivery_mode,
     venue_name: event.venue?.name ?? "", venue_address: event.venue?.address ?? "", venue_city: event.venue?.city ?? "",
     meeting_link: event.meeting_link ?? "", meeting_provider: event.meeting_provider ?? "", price: event.price ?? "", pricing_type: pricingType,
-    currency: normalizeEventFormCurrency(event.currency), ticket_types: event.ticket_types, capacity: event.capacity,
+    currency: normalizeEventFormCurrency(event.currency), tax_class: event.tax_class ?? "", ticket_types: event.ticket_types, capacity: event.capacity,
     min_participants: event.min_participants, max_participants: event.max_participants, primary_image: event.primary_image ?? "",
     gallery_images: event.gallery_images, videos: event.videos, documents: normalizeDocumentEntries(event.documents),
     custom_fields: event.custom_fields, sessions: event.sessions.map((session) => ({ ...(session.id ? { id: session.id } : {}), session_date: session.session_date ?? "", title: session.title, description: session.description ?? "", speaker: session.speaker ?? "", speaker_bio: session.speaker_bio ?? "", start_time: session.start_time ?? "", end_time: session.end_time ?? "", location: session.location ?? "", meeting_link: session.meeting_link ?? null })),
@@ -312,6 +314,7 @@ export function buildUpdateEventPayload(values: CreateEventFormValues, initialVa
     payload.sessions = synchronizedValues.sessions.map((session) => mapSessionForPayload(session, sessionsEnabledFields, synchronizedValues.delivery_mode));
   }
   if (changed("modules")) payload.modules = synchronizedValues.modules;
+  if (changed("tax_class")) payload.tax_class = synchronizedValues.tax_class.trim() || null;
   if (changed("meals")) payload.meals = synchronizedValues.meals;
   if (changed("accommodation")) payload.accommodation = synchronizedValues.accommodation;
   const datetimeKeys: Array<keyof Pick<CreateEventFormValues, "start_date" | "end_date" | "registration_cutoff" | "registration_open_at" | "registration_close_at">> = ["start_date", "end_date", "registration_cutoff", "registration_open_at", "registration_close_at"];
@@ -424,7 +427,7 @@ export function validateServiceSchedule(values: CreateEventFormValues, includePu
   return errors;
 }
 
-export function validateEventForm(values: CreateEventFormValues, mode: "create" | "edit" = "create"): Record<string, string[]> {
+export function validateEventForm(values: CreateEventFormValues, mode: "create" | "edit" = "create", requireTaxClass = false): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
   const require = (field: keyof CreateEventFormValues, label: string) => {
     if (!String(values[field]).trim()) errors[field] = [`${label} is required.`];
@@ -437,7 +440,11 @@ export function validateEventForm(values: CreateEventFormValues, mode: "create" 
     require("registration_cutoff", "Registration cutoff"); require("registration_open_at", "Registration opening");
     require("registration_close_at", "Registration closing");
     require("pricing_type", "Pricing type");
-    if (values.pricing_type === "paid") { if (!values.price.trim() && values.ticket_types.length === 0) errors.price = ["Paid Events need a price or at least one ticket type."]; require("currency", "Currency"); }
+    if (values.pricing_type === "paid") {
+      if (!values.price.trim() && values.ticket_types.length === 0) errors.price = ["Paid Events need a price or at least one ticket type."];
+      require("currency", "Currency");
+      if (requireTaxClass && !values.tax_class.trim()) errors.tax_class = ["Choose a tax class for this paid Event."];
+    }
     require("capacity", "Overall capacity");
     require("min_participants", "Minimum participants"); require("max_participants", "Maximum participants");
   }

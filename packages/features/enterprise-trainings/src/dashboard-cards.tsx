@@ -247,7 +247,7 @@ export function ParticipantDashboardCard({ dashboard, trainingId }: { dashboard:
         <Stat label="Certificate" value={dashboard.certificate_url ? "Ready" : "Pending"} />
       </div>
       {dashboard.certificate_url ? (
-        <a href={dashboard.certificate_url} target="_blank" rel="noreferrer" className="inline-block text-sm font-semibold text-[#1f6a58] underline">View certificate →</a>
+        <a href={dashboard.certificate_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm font-semibold text-[#1f6a58] underline">View certificate →</a>
       ) : null}
       {participantEmail && progressQuery.isLoading ? <p className="text-sm text-[#52736a]">Loading participant progress...</p> : null}
       {participantEmail && progressQuery.isError ? <p role="alert" className="text-sm font-semibold text-[#b42318]">{(progressQuery.error as Error).message}</p> : null}

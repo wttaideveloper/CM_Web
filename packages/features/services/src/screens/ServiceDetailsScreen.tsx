@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 
 import { getDynamicAttributes, type DynamicAttributeDto } from "@ihp/attributes";
 import { getEnterprises, getLocationById, type EnterpriseDto, type EnterpriseLocationDto } from "@ihp/enterprises";
-import { formatCurrency } from "@ihp/shared";
+import { MoneyCell } from "@ihp/ui";
 
 import { activateService, deactivateService, getServiceById } from "../services/service.service";
 import type { ServiceDto } from "../types/service.types";
@@ -41,7 +41,7 @@ function formatMaybeNumber(value: number | undefined, suffix = "") {
   return `${value}${suffix}`;
 }
 
-function DetailRow({ label, value }: { label: string; value: string }) {
+function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
       <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">{label}</p>
@@ -346,7 +346,7 @@ export default function ServiceDetailsScreen({
         <div className="mt-6 grid gap-4 md:grid-cols-2">
           <DetailRow label="Service Name" value={service.service_name || "N/A"} />
           <DetailRow label="Category" value={service.service_category || "N/A"} />
-          <DetailRow label="Price" value={formatCurrency(service.service_price, service.currency)} />
+          <DetailRow label="Price" value={<MoneyCell value={service.service_price} currency={service.currency} />} />
           <DetailRow label="Duration" value={`${service.duration || 0} min`} />
           <DetailRow label="Enterprise" value={enterpriseName} />
           <DetailRow label="Location" value={locationValue} />
@@ -364,11 +364,12 @@ export default function ServiceDetailsScreen({
             label="Package Price"
             value={
               service.package_price !== undefined
-                ? formatCurrency(service.package_price, service.currency)
+                ? <MoneyCell value={service.package_price} currency={service.currency} />
                 : "N/A"
             }
           />
           <DetailRow label="Currency" value={service.currency || "N/A"} />
+          <DetailRow label="Tax Class" value={service.tax_class || "N/A"} />
           <DetailRow label="Cancellation Policy" value={service.cancellation_policy || "N/A"} />
         </div>
 

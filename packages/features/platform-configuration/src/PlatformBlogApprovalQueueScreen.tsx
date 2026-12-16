@@ -5,19 +5,26 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useOptionalAuth } from "@ihp/auth";
 import {
   getAdminBlogPost,
+  getAdminBlogForm,
   getAdminBlogFormVersion,
+  listAdminBlogForms,
+  getPublicBlogPost,
   listAdminBlogCategories,
   listAdminBlogPosts,
   listAdminBlogQueue,
   reviewAdminBlogPost,
-  sanitizeBlogPostHtml,
   type BlogCategory,
   type BlogManageDetail,
   type BlogManageItem,
   type BlogCustomFieldValue,
   type BlogForm,
-  type BlogFormField,
+  type PublicBlogDetail,
+  resolveActiveBlogForm,
 } from "@ihp/shared";
+import { BlogFormFieldsDisplay, SafeRichText } from "@ihp/enterprise-dashboard";
+
+import { resolvePlatformReviewAssetUrl } from "./blog-review-assets";
+import { resolveReviewContent, type SourceBlogPost } from "./blog-review-content";
 
 type ReviewStatus = "pending_review" | "changes_requested" | "approved" | "rejected";
 
@@ -45,6 +52,10 @@ interface ReviewItem {
   customFields?: Record<string, BlogCustomFieldValue>;
   formId?: string | null;
   formVersion?: number | null;
+  module?: string | null;
+  linkedEntityId?: string | null;
+  linkedEntityType?: string | null;
+  linkedEntityTitle?: string | null;
 }
 
 const STATUS_LABEL: Record<ReviewStatus, string> = {
@@ -54,125 +65,145 @@ const STATUS_LABEL: Record<ReviewStatus, string> = {
   rejected: "Rejected",
 };
 
-const toReviewItem = (post: BlogManageItem | BlogManageDetail): ReviewItem => ({
-  id: post.id,
-  title: post.title,
-  type:
-    post.kind === "both" ||
-    ("custom_fields" in post && (post.custom_fields as Record<string, unknown>)?.post_type === "both")
-      ? "Blog & News"
-      : post.kind === "news"
-      ? "News"
-      : "Blog",
-  category: post.category ?? "Uncategorized",
-  categoryId: "category_id" in post ? post.category_id ?? null : null,
-  enterprise: post.business_name ?? "Platform Partner",
-  enterpriseId: "enterprise_id" in post ? post.enterprise_id : null,
-  tenantId: "tenant_id" in post ? post.tenant_id : null,
-  author: post.author_name ?? "Enterprise Admin",
-  authorType: "author_type" in post ? post.author_type : "merchant",
-  submittedAt: post.submitted_at ?? post.updated_at,
-  summary: post.excerpt ?? "",
-  content: "content" in post && typeof post.content === "string" ? post.content : "",
-  coverImageUrl: post.cover_image_url ?? null,
-  tags: post.tags ?? [],
-  status:
-    post.status === "published" || post.status === "unpublished"
-      ? "approved"
-      : post.status === "pending_approval"
-      ? "pending_review"
-      : post.status === "changes_requested"
-      ? "changes_requested"
-      : post.status === "rejected"
-      ? "rejected"
-      : "pending_review",
-  feedback: post.reviewer_note ?? undefined,
-  reviewerId: post.reviewer_id ?? null,
-  reviewerName: post.reviewer_name ?? null,
-  reviewedAt: post.reviewed_at ?? null,
-  customFields: "custom_fields" in post ? (post.custom_fields as Record<string, BlogCustomFieldValue>) : undefined,
-  formId: "form_id" in post ? post.form_id ?? null : null,
-  formVersion: "form_version" in post ? post.form_version ?? null : null,
-});
+const LINKED_MODULE_ALIASES: Record<string, string> = {
+  event: "events",
+  events: "events",
+  training: "trainings",
+  trainings: "trainings",
+  course: "trainings",
+  product: "products",
+  products: "products",
+  service: "services",
+  services: "services",
+};
 
-const SYSTEM_FIELD_KEYS = new Set([
-  "post_type", "title", "post_title_slug", "excerpt", "short_summary", "content",
-  "article_content", "category", "category_id", "cover_image", "cover_image_url",
-  "cover_image_file", "tags", "article_tags",
-]);
+function linkedModuleFromPost(post: BlogManageItem | BlogManageDetail | PublicBlogDetail): string | null {
+  const directModule = "module" in post ? post.module : undefined;
+  if (typeof directModule === "string" && directModule.trim() && directModule.trim().toLowerCase() !== "general") {
+    return directModule.trim().toLowerCase();
+  }
 
-function isSystemFieldKey(key: string): boolean {
-  return SYSTEM_FIELD_KEYS.has(key.replace(/^custom_fields\./, "").toLowerCase());
+  const candidates: unknown[] = ["linked_entity" in post ? post.linked_entity?.type : undefined];
+  const fields = "custom_fields" in post ? post.custom_fields : undefined;
+  if (fields && typeof fields === "object" && !Array.isArray(fields)) {
+    candidates.push(
+      (fields as Record<string, unknown>).contextual_module,
+      (fields as Record<string, unknown>).linked_module,
+      (fields as Record<string, unknown>).linked_entity_type,
+    );
+  }
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue;
+    const normalized = candidate.trim().toLowerCase();
+    const module = LINKED_MODULE_ALIASES[normalized] ?? normalized;
+    if (Object.values(LINKED_MODULE_ALIASES).includes(module)) return module;
+  }
+  return null;
 }
 
-function isProtectedSection(section: { id: string; title: string; type?: string | null }): boolean {
-  const title = section.title.trim().toLowerCase();
-  const type = section.type?.toLowerCase() ?? "";
-  return section.id === "section-core" || title === "main article details" || type.includes("protected") || type === "system";
+function LinkedContextBadge({
+  module,
+  title,
+  entityId,
+}: {
+  module?: string | null;
+  title?: string | null;
+  entityId?: string | null;
+}) {
+  if (!module || module === "general") return null;
+  const displayLabel = title ? `Linked ${module}: ${title}` : `Linked Context: ${module}`;
+  return (
+    <span
+      title={entityId ? `${displayLabel} (ID: ${entityId})` : displayLabel}
+      className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-xs font-semibold text-purple-800"
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-purple-500" />
+      {displayLabel}
+    </span>
+  );
 }
 
-function friendlyFieldName(key: string): string {
-  const normalized = key.replace(/^custom_fields\./, "").toLowerCase();
-  const inferred = normalized.match(/(?:^|_)((?:rich[_-]?text|multi[_-]?select|file[_-]?upload|media[_-]?upload|textarea|radio|select|number|date|time|url|text))(?:_|$)/)?.[1];
-  const labels: Record<string, string> = {
-    url: "Reference URL", date: "Date", text: "Short Text", time: "Time", radio: "Radio Button",
-    number: "Number", select: "Dropdown", textarea: "Long Text", rich_text: "Rich Text Field",
-    richtext: "Rich Text Field", file_upload: "Supporting Document", fileupload: "Supporting Document",
-    media_upload: "Additional Images", mediaupload: "Additional Images", multi_select: "Checkbox / Multi-select",
-    multiselect: "Checkbox / Multi-select",
+const toReviewItem = (post: SourceBlogPost): ReviewItem => {
+  const custom = "custom_fields" in post && post.custom_fields && typeof post.custom_fields === "object" && !Array.isArray(post.custom_fields)
+    ? (post.custom_fields as Record<string, unknown>)
+    : {};
+  const linkedId = ("linked_entity" in post && post.linked_entity?.id)
+    || (typeof custom.linked_entity_id === "string" ? custom.linked_entity_id : null)
+    || null;
+  const linkedType = ("linked_entity" in post && post.linked_entity?.type)
+    || (typeof custom.linked_entity_type === "string" ? custom.linked_entity_type : null)
+    || null;
+  const linkedTitle = typeof custom.linked_entity_title === "string"
+    ? custom.linked_entity_title
+    : typeof custom.context_entity_title === "string"
+    ? custom.context_entity_title
+    : null;
+
+  const rawStatus = "status" in post && typeof post.status === "string" ? post.status : "published";
+
+  return {
+    id: post.id,
+    title: post.title,
+    type:
+      post.kind === "both" || custom?.post_type === "both"
+        ? "Blog & News"
+        : post.kind === "news"
+        ? "News"
+        : "Blog",
+    category: post.category ?? "Uncategorized",
+    categoryId: "category_id" in post ? post.category_id ?? null : null,
+    enterprise: ("business_name" in post && post.business_name) ? post.business_name : "Platform Partner",
+    enterpriseId: "enterprise_id" in post ? post.enterprise_id : null,
+    tenantId: "tenant_id" in post ? post.tenant_id : null,
+    author: ("author_name" in post && post.author_name) ? post.author_name : "Enterprise Admin",
+    authorType: "author_type" in post && typeof post.author_type === "string" ? post.author_type : "merchant",
+    submittedAt: ("submitted_at" in post && typeof post.submitted_at === "string" && post.submitted_at)
+      ? post.submitted_at
+      : ("updated_at" in post && typeof post.updated_at === "string" && post.updated_at)
+      ? post.updated_at
+      : new Date().toISOString(),
+    summary: post.excerpt ?? "",
+    content: resolveReviewContent(post, custom),
+    coverImageUrl: post.cover_image_url ?? null,
+    tags: post.tags ?? [],
+    status:
+      rawStatus === "published" || rawStatus === "unpublished"
+        ? "approved"
+        : rawStatus === "pending_approval"
+        ? "pending_review"
+        : rawStatus === "changes_requested"
+        ? "changes_requested"
+        : rawStatus === "rejected"
+        ? "rejected"
+        : "pending_review",
+    feedback: "reviewer_note" in post && typeof post.reviewer_note === "string" ? post.reviewer_note : undefined,
+    reviewerId: "reviewer_id" in post ? post.reviewer_id ?? null : null,
+    reviewerName: "reviewer_name" in post ? post.reviewer_name ?? null : null,
+    reviewedAt: "reviewed_at" in post ? post.reviewed_at ?? null : null,
+    customFields: "custom_fields" in post && post.custom_fields && !Array.isArray(post.custom_fields)
+      ? (post.custom_fields as Record<string, BlogCustomFieldValue>)
+      : undefined,
+    formId: "form_id" in post ? post.form_id ?? null : null,
+    formVersion: "form_version" in post ? post.form_version ?? null : null,
+    module: linkedModuleFromPost(post),
+    linkedEntityId: linkedId,
+    linkedEntityType: linkedType,
+    linkedEntityTitle: linkedTitle,
   };
-  if (inferred && labels[inferred]) return labels[inferred];
-  return key.replace(/^custom_fields\./, "").replace(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
-}
+};
 
-function inferCustomFieldType(key: string): BlogFormField["type"] {
-  const normalized = key.replace(/^custom_fields\./, "").toLowerCase();
-  if (normalized.includes("media_upload") || normalized.includes("image")) return "media_upload";
-  if (normalized.includes("file_upload") || normalized.includes("document")) return "file_upload";
-  return "text";
-}
-
-function reviewValue(value: unknown): string {
-  if (Array.isArray(value)) return value.join(", ");
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  return String(value ?? "");
-}
-
-function sanitizeReviewHtml(value: string): string {
-  return sanitizeBlogPostHtml(value);
-}
-
-function renderContentHtml(value: string): string {
-  if (!value) return "No body content provided.";
-  const hasHtml = /<[a-z][\s\S]*>/i.test(value);
-  if (!hasHtml) {
-    return value
-      .split(/\n{2,}/)
-      .map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`)
-      .join("");
+function ReviewArticleBody({ content }: { content: string }) {
+  if (!content.trim()) return <p className="mt-3 text-sm italic text-[#7f9d94]">No body content provided.</p>;
+  if (!/<[a-z][\s\S]*>/i.test(content)) {
+    return <p className="mt-3 whitespace-pre-wrap leading-7 text-[#35544b]">{content}</p>;
   }
-  return sanitizeReviewHtml(value);
-}
-
-function reviewAssetUrl(value: string): string {
-  if (typeof window === "undefined" || !value) return value;
-  try {
-    const parsed = new URL(value, window.location.origin);
-    if (parsed.pathname.startsWith("/api/v1/cms/blogs/")) {
-      return `${window.location.origin}/api/platform-super-admin/blogs${parsed.pathname.replace(/^\/api\/v1/, "")}${parsed.search}`;
-    }
-  } catch {
-    // Keep original string if parsing fails.
-  }
-  return value;
-}
-
-function reviewChoiceLabel(field: BlogFormField | undefined, value: unknown): string {
-  const raw = reviewValue(value);
-  const options = field?.validation?.options;
-  if (typeof options !== "string") return raw;
-  const allowed = new Set(options.split(",").map((option) => option.trim()).filter(Boolean));
-  return raw.split(", ").map((item) => allowed.has(item) ? item : item).join(", ");
+  return (
+    <SafeRichText
+      html={content}
+      className="prose prose-sm mt-3 max-w-none leading-7 text-[#35544b]"
+      fallback="No body content provided."
+    />
+  );
 }
 
 const formatDate = (isoString: string): string => {
@@ -267,7 +298,7 @@ export default function PlatformBlogApprovalQueueScreen() {
     setError("");
     try {
       const [postsRes, queueRes, categoriesRes] = await Promise.all([
-        listAdminBlogPosts({ page: 1, pageSize: 500 }).catch(() => ({ items: [], total: 0 })),
+        listAdminBlogPosts({ page: 1, pageSize: 100 }).catch(() => ({ items: [], total: 0 })),
         listAdminBlogQueue({ page: 1, pageSize: 100 }).catch(() => ({ items: [], total: 0 })),
         listAdminBlogCategories().catch(() => []),
       ]);
@@ -296,26 +327,63 @@ export default function PlatformBlogApprovalQueueScreen() {
 
       setAllItems(combinedItems);
 
-      // Deep link support: If requestedPostId is present in URL
+      // Deep link support: let the activeId effect own hydration so a second fetch cannot cancel its result.
       if (requestedPostId) {
         const found = combinedItems.find((item) => item.id === requestedPostId);
         if (found) {
-          setActiveId(requestedPostId);
           setActiveItemDetail(found);
-        } else {
-          void getAdminBlogPost(requestedPostId)
-            .then((detail) => {
-              const directItem = toReviewItem(detail);
-              setActiveId(directItem.id);
-              setActiveItemDetail(directItem);
-            })
-            .catch(() => {});
         }
+        setActiveId((currentId) => currentId === requestedPostId ? currentId : requestedPostId);
       }
     } catch (reasonErr: unknown) {
       setError(reasonErr instanceof Error ? reasonErr.message : "Unable to load approval queue.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const fetchFullPostDetail = async (postId: string, cancelledRef?: { cancelled: boolean }) => {
+    setDetailLoading(true);
+    let resolvedPost: ReviewItem | null = null;
+    try {
+      const detail = await getAdminBlogPost(postId);
+      if (detail && (!cancelledRef || !cancelledRef.cancelled)) {
+        resolvedPost = toReviewItem(detail);
+      }
+    } catch {
+      // Fallback: try public blog endpoint if admin endpoint failed or returned incomplete content
+      try {
+        const publicDetail = await getPublicBlogPost(postId);
+        if (publicDetail && (!cancelledRef || !cancelledRef.cancelled)) {
+          resolvedPost = toReviewItem(publicDetail);
+        }
+      } catch {
+        resolvedPost = null;
+      }
+    }
+
+    if (!cancelledRef || !cancelledRef.cancelled) {
+      if (resolvedPost) {
+        setActiveItemDetail((prev) => ({
+          ...(prev ?? {}),
+          ...resolvedPost,
+          content: resolvedPost.content || prev?.content || "",
+          customFields: resolvedPost.customFields ?? prev?.customFields,
+          formId: resolvedPost.formId ?? prev?.formId,
+          formVersion: resolvedPost.formVersion ?? prev?.formVersion,
+        }));
+        if (resolvedPost.feedback) {
+          setReason(resolvedPost.feedback);
+        }
+      } else {
+        setActiveItemDetail((prev) => {
+          if (!prev?.content) {
+            setError("Unable to load full post details.");
+          }
+          return prev;
+        });
+      }
+      setDetailLoading(false);
     }
   };
 
@@ -329,36 +397,38 @@ export default function PlatformBlogApprovalQueueScreen() {
       setActiveItemDetail(null);
       return;
     }
-    let cancelled = false;
-    setDetailLoading(true);
-    void getAdminBlogPost(activeId)
-      .then((detail) => {
-        if (!cancelled && detail) {
-          const mapped = toReviewItem(detail);
-          setActiveItemDetail(mapped);
-          setReason(mapped.feedback ?? "");
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setError("Unable to load full post details.");
-      })
-      .finally(() => {
-        if (!cancelled) setDetailLoading(false);
-      });
+    const cancelledRef = { cancelled: false };
+    void fetchFullPostDetail(activeId, cancelledRef);
     return () => {
-      cancelled = true;
+      cancelledRef.cancelled = true;
     };
   }, [activeId]);
 
   useEffect(() => {
-    if (!activeItemDetail?.formId || !activeItemDetail.formVersion) {
+    if (activeItemDetail?.formId && activeItemDetail.formVersion) {
+      void getAdminBlogFormVersion(activeItemDetail.formId, activeItemDetail.formVersion)
+        .then(setActiveForm)
+        .catch(() => setActiveForm(null));
+      return;
+    }
+    if (!activeItemDetail) {
       setActiveForm(null);
       return;
     }
-    void getAdminBlogFormVersion(activeItemDetail.formId, activeItemDetail.formVersion)
-      .then(setActiveForm)
+    void listAdminBlogForms({ pageSize: 100 })
+      .then((res) => {
+        const kind = activeItemDetail.type === "News" ? "news" : activeItemDetail.type === "Blog & News" ? "both" : "blog";
+        const resolved = resolveActiveBlogForm(res.items, kind);
+        if (resolved) {
+          void getAdminBlogForm(resolved.id)
+            .then(setActiveForm)
+            .catch(() => setActiveForm(resolved));
+        } else {
+          setActiveForm(null);
+        }
+      })
       .catch(() => setActiveForm(null));
-  }, [activeItemDetail?.formId, activeItemDetail?.formVersion]);
+  }, [activeItemDetail?.formId, activeItemDetail?.formVersion, activeItemDetail?.type]);
 
   // Escape key listener for review drawer/modal
   useEffect(() => {
@@ -659,7 +729,7 @@ export default function PlatformBlogApprovalQueueScreen() {
               {filteredItems.map((item) => {
                 const categoryDisplay = getCategoryName(item);
                 const hasCover = Boolean(item.coverImageUrl);
-                const imageUrl = hasCover ? reviewAssetUrl(item.coverImageUrl ?? "") : "";
+                const imageUrl = hasCover ? resolvePlatformReviewAssetUrl(item.coverImageUrl ?? "") : "";
 
                 return (
                   <article
@@ -722,6 +792,12 @@ export default function PlatformBlogApprovalQueueScreen() {
                           <span className="inline-flex items-center rounded-full bg-[#f4faf7] px-2.5 py-0.5 text-xs font-semibold text-[#175245] border border-[#dceee5]">
                             {categoryDisplay}
                           </span>
+
+                          <LinkedContextBadge
+                            module={item.module}
+                            title={item.linkedEntityTitle}
+                            entityId={item.linkedEntityId}
+                          />
 
                           <span
                             className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider border ${
@@ -838,6 +914,11 @@ export default function PlatformBlogApprovalQueueScreen() {
                   <span className="inline-flex items-center rounded-full bg-[#f4faf7] px-2.5 py-0.5 text-xs font-semibold text-[#175245] border border-[#dceee5]">
                     {getCategoryName(activeItem)}
                   </span>
+                  <LinkedContextBadge
+                    module={activeItem.module}
+                    title={activeItem.linkedEntityTitle}
+                    entityId={activeItem.linkedEntityId}
+                  />
                   <span
                     className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider border ${
                       activeItem.status === "approved"
@@ -901,11 +982,34 @@ export default function PlatformBlogApprovalQueueScreen() {
                 </dl>
               </div>
 
+              {/* LINKED CONTEXTUAL MODULE DETAILS */}
+              {activeItem.module && activeItem.module !== "general" && (
+                <div className="flex items-center justify-between rounded-xl border border-purple-200 bg-purple-50/75 p-3.5 text-xs text-purple-900">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold uppercase tracking-wider text-purple-800">
+                      Linked Context:
+                    </span>
+                    <span className="capitalize font-semibold">{activeItem.module}</span>
+                    {activeItem.linkedEntityTitle && (
+                      <>
+                        <span className="text-purple-300">·</span>
+                        <span className="font-bold text-purple-950">{activeItem.linkedEntityTitle}</span>
+                      </>
+                    )}
+                  </div>
+                  {activeItem.linkedEntityId && (
+                    <span className="font-mono text-[11px] text-purple-700 bg-purple-100/60 px-2 py-0.5 rounded">
+                      ID: {activeItem.linkedEntityId}
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* 2. CUSTOMER-FACING ARTICLE PREVIEW */}
               <article className="overflow-hidden rounded-2xl border border-[#dfe9e4] bg-white shadow-sm">
                 {activeItem.coverImageUrl && (
                   <img
-                    src={reviewAssetUrl(activeItem.coverImageUrl)}
+                    src={resolvePlatformReviewAssetUrl(activeItem.coverImageUrl)}
                     alt={activeItem.title || "Article cover"}
                     className="max-h-64 w-full object-cover"
                   />
@@ -927,12 +1031,16 @@ export default function PlatformBlogApprovalQueueScreen() {
                   )}
                   <div className="mt-6">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#7f9d94]">Article</h3>
-                    <div
-                      className="prose prose-sm mt-3 max-w-none leading-7 text-[#35544b]"
-                      dangerouslySetInnerHTML={{
-                        __html: renderContentHtml(detailLoading ? "Loading full post body..." : activeItem.content || "No body content provided."),
-                      }}
-                    />
+                    {detailLoading && !activeItem.content ? (
+                      <div className="mt-3 space-y-2.5 animate-pulse">
+                        <div className="h-4 w-3/4 rounded bg-slate-200" />
+                        <div className="h-4 w-full rounded bg-slate-200" />
+                        <div className="h-4 w-5/6 rounded bg-slate-200" />
+                        <div className="h-4 w-2/3 rounded bg-slate-200" />
+                      </div>
+                    ) : (
+                      <ReviewArticleBody content={activeItem.content} />
+                    )}
                   </div>
                 </div>
               </article>
@@ -941,95 +1049,12 @@ export default function PlatformBlogApprovalQueueScreen() {
               {activeItem.customFields && Object.keys(activeItem.customFields).length > 0 && (
                 <div className="rounded-2xl border border-[#dfe9e4] bg-white p-5 shadow-sm">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#52736a]">Submitted details</h3>
-                  <div className="mt-4 space-y-5">
-                    {(() => {
-                      const configuredSections = (activeForm?.sections ?? []).filter((section) => !isProtectedSection(section));
-                      const configuredKeys = new Set(configuredSections.flatMap((section) => section.fields.map((field) => field.key)));
-                      const fallbackFields: BlogFormField[] = Object.keys(activeItem.customFields ?? {})
-                        .filter((key) => !isSystemFieldKey(key) && !configuredKeys.has(key))
-                        .map((key, index) => ({ id: key, key, label: friendlyFieldName(key), type: inferCustomFieldType(key), required: false, visible: true, order: index }));
-                      const sections = [...configuredSections, ...(fallbackFields.length ? [{ id: "custom-fallback", title: "", description: null, order: 999, fields: fallbackFields }] : [])];
-                      const seenKeys = new Set<string>();
-                      return sections.map((section) => {
-                        const fields = section.fields.filter((field) => {
-                          if (isSystemFieldKey(field.key) || seenKeys.has(field.key)) return false;
-                          seenKeys.add(field.key);
-                          const value = activeItem.customFields?.[field.key];
-                          return value !== "" && value !== null && value !== undefined;
-                        });
-                        if (!fields.length) return null;
-                        return (
-                          <section key={section.id}>
-                            {section.title && <h4 className="text-base font-semibold text-[#06201c]">{section.title}</h4>}
-                            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                              {fields.map((field) => {
-                                const value = activeItem.customFields?.[field.key];
-                                const type = field.type.toLowerCase();
-                                const displayValue = reviewChoiceLabel(field, value);
-                                const isRichText = type === "rich_text" || type === "richtext" || type === "html";
-                                const isImage = type === "media_upload" || type === "image" || type === "image_list";
-                                const isFile = type === "file_upload" || type === "document";
-                                const values = Array.isArray(value) ? value : value ? [value] : [];
-                                return (
-                                  <div
-                                    key={field.key}
-                                    className={`rounded-xl border p-4 ${
-                                      field.visibility_scope === "admin_only"
-                                        ? "border-purple-200 bg-purple-50/40"
-                                        : "border-[#edf3f0] bg-[#f8fbf9]"
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <h5 className="font-semibold text-[#175245]">{field.label || friendlyFieldName(field.key)}</h5>
-                                      {field.visibility_scope === "admin_only" && (
-                                        <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
-                                          Internal
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isRichText ? (
-                                      <div
-                                        className="prose prose-sm mt-3 max-w-none text-[#35544b]"
-                                        dangerouslySetInnerHTML={{ __html: sanitizeReviewHtml(displayValue) }}
-                                      />
-                                    ) : isImage ? (
-                                      <div className="mt-3 flex flex-wrap gap-2">
-                                        {values.map((item) => {
-                                          const url = reviewAssetUrl(String(item));
-                                          return (
-                                            <a key={url} href={url} target="_blank" rel="noreferrer">
-                                              <img src={url} alt={field.label} className="h-20 w-20 rounded-lg border border-[#d7e5df] object-cover" />
-                                            </a>
-                                          );
-                                        })}
-                                      </div>
-                                    ) : isFile ? (
-                                      <div className="mt-3 space-y-1">
-                                        {values.map((item) => (
-                                          <a
-                                            key={String(item)}
-                                            href={reviewAssetUrl(String(item))}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="block truncate text-sm font-semibold text-[#1f6a58] hover:underline"
-                                          >
-                                            Open attached document
-                                          </a>
-                                        ))}
-                                      </div>
-                                    ) : (
-                                      <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#35544b]">
-                                        {displayValue}
-                                      </p>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </section>
-                        );
-                      });
-                    })()}
+                  <div className="mt-4">
+                    <BlogFormFieldsDisplay
+                      sections={activeForm?.sections ?? []}
+                      values={activeItem.customFields}
+                      resolveMediaUrl={resolvePlatformReviewAssetUrl}
+                    />
                   </div>
                 </div>
               )}

@@ -23,8 +23,9 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^3.0.0",
     "concurrently": "^10.0.4",
-    "vitest": "^3.0.0",
-    "@vitest/coverage-v8": "^3.0.0"
+    "puppeteer-core": "^25.18.1",
+    "vitest": "^3.0.0"
   }
 }

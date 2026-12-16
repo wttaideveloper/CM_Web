@@ -19,6 +19,7 @@ test("accepts the production Event order shape with nullable payment fields", ()
     accommodation_subtotal: "0.00",
     currency: "USD",
     payment_status: "pending",
+    payment_id: "payment-123",
   }]);
 
   assert.equal(orders.length, 1);
@@ -26,4 +27,5 @@ test("accepts the production Event order shape with nullable payment fields", ()
   assert.equal(orders[0]?.refund_reason, null);
   assert.equal(orders[0]?.quantity, "1");
   assert.equal(orders[0]?.amount, "1212.00");
+  assert.equal(orders[0]?.payment_id, "payment-123");
 });

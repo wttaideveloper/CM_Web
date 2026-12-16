@@ -303,6 +303,18 @@ const nextConfig: NextConfig = {
       },
     );
 
+    // Backend Blog notifications/bookmarks still use the legacy CMS path; serve the real screen.
+    fallback.push(
+      {
+        source: "/enterprise/cms/posts",
+        destination: "/admin/my-blogs",
+      },
+      {
+        source: "/enterprise/cms/posts/:path*",
+        destination: "/admin/my-blogs/:path*",
+      },
+    );
+
     return { fallback };
   },
 };

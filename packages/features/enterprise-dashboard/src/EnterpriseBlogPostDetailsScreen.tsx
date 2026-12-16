@@ -5,17 +5,14 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
 import { BlogConfirmationModal } from "./BlogConfirmationModal";
-import {
-  deleteMyBlogPost,
-  sanitizeBlogPostHtml,
-  getAdminBlogFormVersion,
-  getMyBlogForm,
-  getMyBlogPost,
-  type BlogForm,
-  type BlogFormField,
-  type BlogManageDetail,
-  unpublishMyBlogPost,
-} from "@ihp/shared";
+import { BlogCoverImage, BlogMediaThumbnail } from "./BlogCoverImage";
+import { resolveBlogCoverImageUrl } from "./blog-authoring-utils";
+import { useQuery } from "@tanstack/react-query";
+import { getMyBlogHistory, type BlogCustomFieldValue } from "@ihp/shared";
+import { BlogFormFieldsDisplay } from "./BlogFormFieldsDisplay";
+import { SafeRichText } from "./SafeRichText";
+import { useDeleteBlogPostMutation, useMyBlogFormQuery, useMyBlogPostQuery, useUnpublishBlogPostMutation } from "./useBlogQueries";
+import EnterpriseBlogEngagementTab from "./EnterpriseBlogEngagementTab";
 
 const statusLabel: Record<string, string> = {
   draft: "Draft",
@@ -26,111 +23,11 @@ const statusLabel: Record<string, string> = {
   unpublished: "Unpublished",
 };
 
-const SYSTEM_FIELD_KEYS = new Set([
-  "post_type",
-  "title",
-  "post_title_slug",
-  "excerpt",
-  "short_summary",
-  "content",
-  "article_content",
-  "category",
-  "category_id",
-  "cover_image",
-  "cover_image_url",
-  "cover_image_file",
-  "tags",
-  "article_tags",
-]);
-
-function isSystemFieldKey(key: string): boolean {
-  return SYSTEM_FIELD_KEYS.has(key.replace(/^custom_fields\./, "").toLowerCase());
-}
-
-function isProtectedSection(section: { id: string; title: string; type?: string | null }): boolean {
-  const title = section.title.trim().toLowerCase();
-  const type = section.type?.toLowerCase() ?? "";
-  return section.id === "section-core" || title === "main article details" || type.includes("protected") || type === "system";
-}
-
-function friendlyFieldName(key: string): string {
-  const normalized = key.replace(/^custom_fields\./, "").toLowerCase();
-  const inferred = normalized.match(/(?:^|_)((?:rich[_-]?text|multi[_-]?select|file[_-]?upload|media[_-]?upload|textarea|radio|select|number|date|time|url|text))(?:_|$)/)?.[1];
-  const labels: Record<string, string> = {
-    url: "Reference URL",
-    date: "Date",
-    text: "Short Text",
-    time: "Time",
-    radio: "Radio Button",
-    number: "Number",
-    select: "Dropdown",
-    textarea: "Long Text",
-    "rich_text": "Rich Text Field",
-    richtext: "Rich Text Field",
-    "file_upload": "Supporting Document",
-    fileupload: "Supporting Document",
-    "media_upload": "Additional Images",
-    mediaupload: "Additional Images",
-    "multi_select": "Checkbox / Multi-select",
-    multiselect: "Checkbox / Multi-select",
-  };
-  if (inferred && labels[inferred]) return labels[inferred];
-  return key
-    .replace(/^custom_fields\./, "")
-    .replace(/[_-]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
-function inferCustomFieldType(key: string): BlogFormField["type"] {
-  const normalized = key.replace(/^custom_fields\./, "").toLowerCase();
-  if (normalized.includes("media_upload") || normalized.includes("image")) return "media_upload";
-  if (normalized.includes("file_upload") || normalized.includes("document")) return "file_upload";
-  return "text";
-}
-
-function renderValue(value: unknown): string {
-  if (Array.isArray(value)) return value.join(", ");
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  return String(value ?? "");
-}
-
-function assetUrl(value: string): string {
-  if (typeof window === "undefined") return value;
-  try {
-    const parsed = new URL(value, window.location.origin);
-    if (parsed.pathname.startsWith("/api/v1/cms/blogs/") && parsed.origin !== window.location.origin) {
-      return `${window.location.origin}${parsed.pathname}${parsed.search}`;
-    }
-  } catch {
-    // Keep the original value when it is not a valid absolute URL.
-  }
-  return value;
-}
-
-function sanitizeRichText(value: string): string {
-  return sanitizeBlogPostHtml(value);
-}
-
-function choiceLabel(field: BlogFormField | undefined, value: unknown): string {
-  const raw = renderValue(value);
-  const options = field?.validation?.options;
-  if (typeof options !== "string") return raw;
-  const labels = new Map(
-    options.split(",").map((option) => {
-      const trimmed = option.trim();
-      return [trimmed, trimmed] as const;
-    }),
-  );
-  return raw
-    .split(", ")
-    .map((item) => labels.get(item) ?? item)
-    .join(", ");
-}
-
 function formatPostDate(value: string | null | undefined): string {
   if (!value) return "—";
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+  if (Number.isNaN(parsed.getTime())) return value;
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(parsed);
 }
 
 /** Displays one tenant-scoped Blog or News post returned by the authenticated My Posts API. */
@@ -138,12 +35,9 @@ export default function EnterpriseBlogPostDetailsScreen() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { enterpriseId, isLoadingEnterprise, enterpriseError } = useCurrentEnterprise();
-  const [post, setPost] = useState<BlogManageDetail | null>(null);
-  const [accessDenied, setAccessDenied] = useState(false);
-  const [postForm, setPostForm] = useState<BlogForm | null>(null);
-  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
-  const [actionBusy, setActionBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<"article" | "engagement" | "history">("article");
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
     title: string;
@@ -156,48 +50,81 @@ export default function EnterpriseBlogPostDetailsScreen() {
   const isBlogsPath = typeof window !== "undefined" && window.location.pathname.startsWith("/admin/blogs");
   const basePath = isBlogsPath ? "/admin/blogs" : "/admin/my-blogs";
 
-  useEffect(() => {
-    if (!params.id) return;
-    if (!enterpriseId) return;
-    void getMyBlogPost(params.id, enterpriseId)
-      .then((loaded) => {
-        if (enterpriseId && loaded.enterprise_id && loaded.enterprise_id !== enterpriseId) {
-          setAccessDenied(true);
-          setPost(null);
-          return;
-        }
-        setAccessDenied(false);
-        setPost(loaded);
-      })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Unable to load this post."));
-  }, [params.id, enterpriseId]);
+  const postQuery = useMyBlogPostQuery(params.id, enterpriseId);
+  const post = postQuery.data;
+  const isEngagementEligible = post?.kind === "blog" && post?.status === "published";
+  const historyQuery = useQuery({
+    queryKey: ["my-blog-history", params.id, enterpriseId],
+    queryFn: () => getMyBlogHistory(params.id),
+    enabled: Boolean(params.id && enterpriseId && activeTab === "history"),
+    staleTime: 30_000,
+  });
+  const hasUsableForm = Boolean(
+    post?.form?.sections?.length &&
+      post.form.sections.some((section) => (section.fields ?? []).some((field) => Boolean(field.label))),
+  );
+  const needsFallbackForm = Boolean(post && !hasUsableForm);
+  const formQuery = useMyBlogFormQuery(post?.kind ?? "blog", enterpriseId, needsFallbackForm && Boolean(enterpriseId));
+  const postForm = hasUsableForm ? post?.form ?? null : formQuery.data ?? post?.form ?? null;
+  const unpublishMutation = useUnpublishBlogPostMutation();
+  const deleteMutation = useDeleteBlogPostMutation();
+
+  const canLoad = Boolean(params.id && enterpriseId);
+  const accessDenied = Boolean(post?.enterprise_id && enterpriseId && post.enterprise_id !== enterpriseId);
+  const loading = isLoadingEnterprise || (canLoad && (postQuery.isPending || (needsFallbackForm && formQuery.isPending)));
+  const queryError = postQuery.error instanceof Error ? postQuery.error.message : "";
+  const error = loadError || queryError || (!isLoadingEnterprise && !canLoad ? "Unable to load this post." : "");
+  const actionBusy = unpublishMutation.isPending || deleteMutation.isPending;
+
+  const decisionBanner = post?.status === "published"
+    ? { tone: "emerald", title: "Approved & published", message: "Super Admin approved this submission and it is now live." }
+    : post?.status === "changes_requested"
+    ? { tone: "amber", title: "Changes requested", message: "Super Admin asked for updates before this article can be published." }
+    : post?.status === "rejected"
+    ? { tone: "rose", title: "Submission rejected", message: "Super Admin declined this submission. Review the feedback below before resubmitting." }
+    : null;
 
   useEffect(() => {
-    if (!post?.form_id || !post.form_version) {
-      setPostForm(null);
-      return;
+    if (!isEngagementEligible && activeTab === "engagement") {
+      setActiveTab("article");
     }
-    void getAdminBlogFormVersion(post.form_id, post.form_version)
-      .then(setPostForm)
-      .catch(() => getMyBlogForm(post.kind, enterpriseId ?? undefined).then(setPostForm).catch(() => setPostForm(null)));
-  }, [enterpriseId, post?.form_id, post?.form_version, post?.kind]);
+  }, [isEngagementEligible, activeTab]);
 
   if (accessDenied) return <main className="min-h-screen bg-[#f8fafc] p-6"><div role="alert" className="mx-auto max-w-3xl rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">Access Denied: This blog post belongs to another enterprise.</div></main>;
   if (error || (!isLoadingEnterprise && enterpriseError)) return <main className="min-h-screen bg-[#f8fafc] p-6"><div role="alert" className="mx-auto max-w-3xl rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">{error || enterpriseError}</div></main>;
-  if (!post) return <main className="min-h-screen bg-[#f8fafc] p-6"><div role="status" className="mx-auto max-w-3xl animate-pulse space-y-4"><div className="h-8 w-64 rounded bg-[#e5eee9]" /><div className="h-64 rounded-2xl bg-white" /></div></main>;
+  if (loading || !post) return <main className="min-h-screen bg-[#f8fafc] p-6"><div role="status" className="mx-auto max-w-3xl animate-pulse space-y-4"><div className="h-8 w-64 rounded bg-[#e5eee9]" /><div className="h-64 rounded-2xl bg-white" /></div></main>;
 
   return (
     <main className="min-h-screen bg-[#f8fafc] p-5 text-[#06201c] sm:p-8">
       <div className="mx-auto max-w-3xl space-y-6">
         <Link href={basePath} className="text-sm font-semibold text-[#1f6a58] hover:underline">← Back to My Posts</Link>
+        {decisionBanner && (
+          <div
+            role="status"
+            className={`rounded-2xl border p-4 text-sm ${
+              decisionBanner.tone === "emerald"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : decisionBanner.tone === "amber"
+                ? "border-amber-200 bg-amber-50 text-amber-900"
+                : "border-rose-200 bg-rose-50 text-rose-900"
+            }`}
+          >
+            <p className="font-bold">{decisionBanner.title}</p>
+            <p className="mt-1">{decisionBanner.message}</p>
+          </div>
+        )}
         <header className="overflow-hidden rounded-2xl border border-[#dfe9e4] bg-white shadow-sm">
-          {post.cover_image_url && (
-            <img
-              src={assetUrl(post.cover_image_url)}
-              alt={post.title || "Article cover"}
-              className="max-h-[360px] w-full object-cover"
+          <div className="max-h-[360px] w-full overflow-hidden bg-[#f4faf7]">
+            <BlogCoverImage
+              imageUrl={post.cover_image_url}
+              title={post.title || "Article cover"}
+              type={post.kind === "news" ? "news" : post.kind === "both" ? "both" : "blog"}
+              status={post.status}
+              label="No cover image"
+              containerClassName="max-h-[360px] w-full"
+              imageClassName="max-h-[360px] w-full object-cover"
             />
-          )}
+          </div>
           <div className="p-6">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-[#f1f6f3] px-2 py-1 text-xs font-semibold uppercase text-[#52736a]">{post.kind}</span>
@@ -221,16 +148,13 @@ export default function EnterpriseBlogPostDetailsScreen() {
                   confirmLabel: "Unpublish Article",
                   destructive: true,
                   onConfirm: async () => {
-                    setActionBusy(true);
-                    setError("");
+                    setLoadError("");
                     setConfirmDialog(null);
                     try {
-                      setPost(await unpublishMyBlogPost(post.id));
+                      await unpublishMutation.mutateAsync({ id: post.id });
                       setActionMessage("Article unpublished. It is no longer publicly available.");
                     } catch (reason: unknown) {
-                      setError(reason instanceof Error ? reason.message : "Unable to unpublish this article.");
-                    } finally {
-                      setActionBusy(false);
+                      setLoadError(reason instanceof Error ? reason.message : "Unable to unpublish this article.");
                     }
                   },
                 });
@@ -265,15 +189,13 @@ export default function EnterpriseBlogPostDetailsScreen() {
                   confirmLabel: isDraft ? "Delete Draft" : "Discard Post",
                   destructive: true,
                   onConfirm: async () => {
-                    setActionBusy(true);
-                    setError("");
+                    setLoadError("");
                     setConfirmDialog(null);
                     try {
-                      await deleteMyBlogPost(post.id);
+                      await deleteMutation.mutateAsync(post.id);
                       router.replace(basePath);
                     } catch (reason: unknown) {
-                      setError(reason instanceof Error ? reason.message : "Unable to delete this post.");
-                      setActionBusy(false);
+                      setLoadError(reason instanceof Error ? reason.message : "Unable to delete this post.");
                     }
                   },
                 });
@@ -301,6 +223,76 @@ export default function EnterpriseBlogPostDetailsScreen() {
           )}
           </div>
         </header>
+        <div role="tablist" aria-label="Post sections" className="flex flex-wrap gap-2 rounded-2xl border border-[#dfe9e4] bg-white p-2 shadow-sm">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "article"}
+            onClick={() => setActiveTab("article")}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold ${activeTab === "article" ? "bg-[#1f6a58] text-white" : "text-[#52736a] hover:bg-[#f1f6f3]"}`}
+          >
+            Article Content
+          </button>
+          {isEngagementEligible && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "engagement"}
+              onClick={() => setActiveTab("engagement")}
+              className={`rounded-xl px-4 py-2 text-sm font-semibold ${activeTab === "engagement" ? "bg-[#1f6a58] text-white" : "text-[#52736a] hover:bg-[#f1f6f3]"}`}
+            >
+              Engagement
+            </button>
+          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "history"}
+            onClick={() => setActiveTab("history")}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold ${activeTab === "history" ? "bg-[#1f6a58] text-white" : "text-[#52736a] hover:bg-[#f1f6f3]"}`}
+          >
+            Timeline &amp; History
+          </button>
+        </div>
+        {activeTab === "engagement" && isEngagementEligible ? (
+          <EnterpriseBlogEngagementTab post={post} isEngagementEligible={isEngagementEligible} />
+        ) : activeTab === "history" ? (
+          <section className="rounded-2xl border border-[#dfe9e4] bg-white p-6 shadow-sm space-y-4" aria-label="Post timeline and history">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#7f9d94]">Submission &amp; Approval Timeline</h2>
+            {historyQuery.isLoading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map((i) => <div key={i} className="h-14 animate-pulse rounded-xl bg-[#f1f6f3]" />)}
+              </div>
+            ) : historyQuery.isError ? (
+              <p className="text-sm text-red-700">Unable to load post history right now.</p>
+            ) : (historyQuery.data?.items ?? []).length === 0 ? (
+              <p className="text-sm text-[#52736a]">No lifecycle events recorded for this post yet.</p>
+            ) : (
+              <ol className="space-y-3">
+                {(historyQuery.data?.items ?? []).map((entry) => (
+                  <li key={entry.id} className="rounded-xl border border-[#edf3f0] bg-[#fbfdfc] p-4 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold capitalize text-[#06201c]">{entry.action.replace(/[_-]+/g, " ")}</span>
+                      <span className="text-xs text-[#7f9d94]">{formatPostDate(entry.created_at)}</span>
+                    </div>
+                    {(entry.from_status || entry.to_status) && (
+                      <p className="mt-1 text-xs font-semibold text-[#1f6a58]">
+                        {entry.from_status ? `${entry.from_status} → ` : ""}{entry.to_status ?? ""}
+                      </p>
+                    )}
+                    {entry.reason && <p className="mt-1 text-xs text-[#35544b]">{entry.reason}</p>}
+                    {entry.actor_name && (
+                      <p className="mt-1 text-[11px] text-[#7f9d94]">
+                        By {entry.actor_name}{entry.actor_role ? ` (${entry.actor_role})` : ""}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        ) : (
+          <>
         <article className="rounded-2xl border border-[#dfe9e4] bg-white p-6 shadow-sm">
           <section className="rounded-xl border border-[#dceee5] bg-[#f5fbf7] p-4">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#52736a]">At a glance</h2>
@@ -308,75 +300,31 @@ export default function EnterpriseBlogPostDetailsScreen() {
           </section>
           <section className="mt-8">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#7f9d94]">Article</h2>
-            <div className="prose prose-sm mt-3 max-w-none leading-7 text-[#35544b]" dangerouslySetInnerHTML={{ __html: sanitizeRichText(post.content || "No content provided.") }} />
+            <SafeRichText
+              html={post.content || "No content provided."}
+              className="prose prose-sm mt-3 max-w-none leading-7 text-[#35544b]"
+              fallback="No content provided."
+            />
           </section>
         </article>
         {post.custom_fields && Object.keys(post.custom_fields).length > 0 && (
           <article className="rounded-2xl border border-[#dfe9e4] bg-white p-6 shadow-sm">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#7f9d94]">
-              Additional information
-            </h2>
-            <div className="mt-4 space-y-5">
-              {(() => {
-                const configuredSections = (postForm?.sections ?? []).filter((section) => !isProtectedSection(section));
-                const configuredKeys = new Set(configuredSections.flatMap((section) => section.fields.map((field) => field.key)));
-                const fallbackFields: BlogFormField[] = Object.keys(post.custom_fields ?? {})
-                  .filter((key) => !isSystemFieldKey(key) && !configuredKeys.has(key))
-                  .map((key, index) => ({ id: key, key, label: friendlyFieldName(key), type: inferCustomFieldType(key), required: false, visible: true, order: index }));
-                const sections = [...configuredSections, ...(fallbackFields.length ? [{ id: "custom-fallback", title: "", description: null, order: 999, fields: fallbackFields }] : [])];
-                const seenKeys = new Set<string>();
-                return sections.map((section) => {
-                  const fields = section.fields.filter((field) => {
-                    if (isSystemFieldKey(field.key) || seenKeys.has(field.key)) return false;
-                    seenKeys.add(field.key);
-                  const value = post.custom_fields?.[field.key];
-                  return value !== "" && value !== null && value !== undefined;
-                  });
-                  if (fields.length === 0) return null;
-                  return (
-                  <section key={section.id}>
-                    {section.title && <h3 className="text-lg font-semibold text-[#06201c]">{section.title}</h3>}
-                    {section.description && <p className="mt-1 text-sm text-[#52736a]">{section.description}</p>}
-                    <div className="mt-3 space-y-3">
-                      {fields.map((field) => {
-                        const value = post.custom_fields?.[field.key];
-                        const type = field.type.toLowerCase();
-                        const displayValue = choiceLabel(field, value);
-                        const isRichText = type === "rich_text" || type === "richtext" || type === "html";
-                        const isImage = type === "media_upload" || type === "image" || type === "image_list";
-                        const isFile = type === "file_upload" || type === "document";
-                        const values = Array.isArray(value) ? value : value ? [value] : [];
-                        return (
-                          <div key={field.key} className="rounded-xl border border-[#edf3f0] bg-[#f8fbf9] p-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <h4 className="font-semibold text-[#175245]">{field.label || friendlyFieldName(field.key)}</h4>
-                            </div>
-                            {isRichText ? (
-                              <div className="prose prose-sm mt-3 max-w-none text-[#35544b]" dangerouslySetInnerHTML={{ __html: sanitizeRichText(displayValue) }} />
-                            ) : isImage ? (
-                              <div className="mt-3 flex flex-wrap gap-3">
-                                {values.map((item) => {
-                                  const url = assetUrl(String(item));
-                                  return <a key={url} href={url} target="_blank" rel="noreferrer" className="block"><img src={url} alt={field.label} className="h-24 w-24 rounded-lg border border-[#d7e5df] object-cover" /></a>;
-                                })}
-                              </div>
-                            ) : isFile ? (
-                              <div className="mt-3 space-y-2">
-                                {values.map((item) => <a key={String(item)} href={assetUrl(String(item))} target="_blank" rel="noreferrer" className="block truncate text-sm font-semibold text-[#1f6a58] hover:underline">Open attached document</a>)}
-                              </div>
-                            ) : (
-                              <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#35544b]">{displayValue}</p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                  );
-                });
-              })()}
-            </div>
+            <BlogFormFieldsDisplay
+              sections={postForm?.sections ?? []}
+              values={post.custom_fields as Record<string, BlogCustomFieldValue>}
+              resolveMediaUrl={resolveBlogCoverImageUrl}
+              renderImage={(url, label) => (
+                <BlogMediaThumbnail
+                  url={url}
+                  alt={label}
+                  className="h-24 w-24 rounded-lg border border-[#d7e5df] object-cover"
+                  status={post.status}
+                />
+              )}
+            />
           </article>
+        )}
+          </>
         )}
       </div>
       {confirmDialog && (

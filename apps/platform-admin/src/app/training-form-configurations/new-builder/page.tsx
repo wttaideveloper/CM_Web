@@ -1,7 +1,6 @@
-import PlatformAdminShell from "@/components/PlatformAdminShell";
-import PlatformTrainingAuthGate from "@/components/PlatformTrainingAuthGate";
-import { NewTrainingFormBuilderScreen } from "@ihp/platform-form-configurations";
+import { redirect } from "next/navigation";
 
+/** The former nine-field builder is retired; all new Training forms use the full builder. */
 export default function NewPlatformTrainingFormBuilderPage() {
-  return <PlatformAdminShell><PlatformTrainingAuthGate><NewTrainingFormBuilderScreen /></PlatformTrainingAuthGate></PlatformAdminShell>;
+  redirect("/training-form-configurations/new");
 }

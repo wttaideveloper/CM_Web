@@ -3,8 +3,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
-import { getTrainingById, type TrainingDetail } from "@ihp/enterprise-trainings";
+import {
+  getTrainingById,
+  resolveTrainingCustomValueSections,
+  useActiveTrainingFormConfiguration,
+  useTrainingHistoricalFormConfiguration,
+  type TrainingDetail,
+} from "@ihp/enterprise-trainings";
 import { getPlatformEnterpriseById } from "@ihp/platform-enterprises";
+import { formatTrainingDateTime, formatTrainingDateTimeWithTime, formatTrainingScheduleRange } from "@ihp/shared";
 import { PlatformModuleReviewsTab } from "./PlatformModuleReviewsTab";
 import PlatformTrainingLessonContent from "./PlatformTrainingLessonContent";
 
@@ -19,24 +26,22 @@ type Props = {
 function shown(value: unknown): string {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    const parts = value.map(shown).filter((part) => part !== "Not provided");
+    return parts.length ? parts.join(", ") : "Not provided";
+  }
+  if (value && typeof value === "object") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "Not provided";
+    }
+  }
   return "Not provided";
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return "Not provided";
-  let date = new Date(value);
-  if (!Number.isFinite(date.getTime())) {
-    const match = value.match(/^(\d{1,2})\s*[-/]\s*(\d{1,2})\s*[-/]\s*(\d{4})(?:\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?$/i);
-    if (!match) return "Not provided";
-    let hours = Number(match[4] ?? 0);
-    const meridiem = match[6]?.toUpperCase();
-    if (meridiem === "PM" && hours < 12) hours += 12;
-    if (meridiem === "AM" && hours === 12) hours = 0;
-    date = new Date(Number(match[3]), Number(match[1]) - 1, Number(match[2]), hours, Number(match[5] ?? 0));
-  }
-  if (!Number.isFinite(date.getTime())) return "Not provided";
-  const includesTime = value.includes("T") || /\d{1,2}:\d{2}/.test(value);
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: includesTime ? "short" : undefined }).format(date);
+  return formatTrainingDateTime(value, "Not provided");
 }
 
 function DetailField({ label, value }: { label: string; value: React.ReactNode }) {
@@ -200,10 +205,18 @@ function TrainingDetailContent({ training }: { training: TrainingDetail }) {
   const objectives = Array.isArray(training.learning_objectives) ? training.learning_objectives.filter((value): value is string => typeof value === "string" && value.trim().length > 0) : [];
   const tags = Array.isArray(training.tags) ? training.tags.filter((value): value is string => typeof value === "string" && value.trim().length > 0) : [];
   const instructor = training.instructor?.name || training.instructor_name;
+  const startDate = training.start_date ?? trainingScheduleDate(extra, ["startDate", "training_start_date", "trainingStartDate", "starts_at", "start_datetime", "startDateTime"]);
+  const endDate = training.end_date ?? trainingScheduleDate(extra, ["endDate", "training_end_date", "trainingEndDate", "ends_at", "end_datetime", "endDateTime"]);
+  const startTime = stringValue(extra, "start_time", "startTime");
+  const endTime = stringValue(extra, "end_time", "endTime");
+  const hasSchedule = Boolean(startDate || endDate || startTime || endTime);
+  const schedule = formatTrainingScheduleRange({ startDate, startTime, endDate, endTime }, "Not provided");
   const detailPairs: [string, React.ReactNode][] = [
     ["Category", shown(training.category)], ["Subcategory", shown(training.subcategory)], ["Status", shown(training.status)],
-    ["Delivery mode", shown(training.delivery_mode)], ["Starts", formatDate(training.start_date ?? trainingScheduleDate(extra, ["startDate", "training_start_date", "trainingStartDate", "starts_at", "start_datetime", "startDateTime"]))],
-    ["Ends", formatDate(training.end_date ?? trainingScheduleDate(extra, ["endDate", "training_end_date", "trainingEndDate", "ends_at", "end_datetime", "endDateTime"]))], ["Time zone", shown(training.time_zone ?? extra.timezone as string | null | undefined)], ["Instructor", shown(instructor)],
+    ["Delivery mode", shown(training.delivery_mode)],
+    ...(hasSchedule ? [["Schedule", schedule] as [string, React.ReactNode]] : []),
+    ["Starts", formatTrainingDateTimeWithTime(startDate, startTime, "Not provided")],
+    ["Ends", formatTrainingDateTimeWithTime(endDate, endTime, "Not provided")], ["Time zone", shown(training.time_zone ?? extra.timezone as string | null | undefined)], ["Instructor", shown(instructor)],
     ...(showVenue ? [["Venue", shown(training.venue)], ["Address", shown(training.address)]] as [string, React.ReactNode][] : []),
     ...(showOnline ? [["Meeting provider", shown(training.meeting_provider)], ["Meeting link", training.meeting_link ? <a className="text-[#1f6a58] underline" href={training.meeting_link} target="_blank" rel="noreferrer">Open meeting</a> : "Not provided"], ["Delivery instructions", shown(training.delivery_instructions)]] as [string, React.ReactNode][] : []),
     ["Price", training.price ? `${training.price} ${training.currency ?? ""}`.trim() : "Not provided"], ["Capacity", shown(training.capacity)],
@@ -222,11 +235,23 @@ function TrainingDetailContent({ training }: { training: TrainingDetail }) {
     title: typeof section.title === "string" ? section.title : `Section ${index + 1}`,
     lessons: (Array.isArray(section.lessons) ? section.lessons : []).filter(isRecord),
   }));
+  const historicalFormQuery = useTrainingHistoricalFormConfiguration(training.id, Boolean(training.id));
+  const activeFormQuery = useActiveTrainingFormConfiguration(true);
+  const formConfig = historicalFormQuery.data ?? activeFormQuery.data ?? null;
+  const customSections = resolveTrainingCustomValueSections(training, formConfig, "")
+    .filter((section) => section.title.trim().length > 0);
 
   return <div className="space-y-4">
     <DetailSection title="Overview"><dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">{detailPairs.map(([label, value]) => <DetailField key={label} label={label} value={value} />)}</dl>{training.description ? <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-[#31594d]">{training.description}</p> : null}{training.subtitle ? <p className="mt-3 text-sm text-[#52736a]">{training.subtitle}</p> : null}{tags.length ? <p className="mt-3 text-sm text-[#52736a]"><b className="text-[#31594d]">Tags: </b>{tags.join(", ")}</p> : null}</DetailSection>
     {objectives.length ? <DetailSection title="Learning objectives"><ul className="list-disc space-y-1 pl-5 text-sm text-[#52736a]">{objectives.map((objective, index) => <li key={`${objective}-${index}`}>{objective}</li>)}</ul></DetailSection> : null}
     {training.requirements || training.prerequisites ? <DetailSection title="Requirements"><p className="whitespace-pre-wrap text-sm text-[#52736a]">{training.requirements || training.prerequisites}</p></DetailSection> : null}
+    {customSections.map((section) => (
+      <DetailSection key={section.id} title={section.title}>
+        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+          {section.fields.map((field) => <DetailField key={field.id} label={field.label} value={shown(field.value)} />)}
+        </dl>
+      </DetailSection>
+    ))}
     {faqs.length ? <DetailSection title="Frequently asked questions"><ul className="space-y-2 text-sm text-[#52736a]">{faqs.map((faq, index) => <li key={`${faq}-${index}`} className="rounded-xl bg-white p-3">{faq}</li>)}</ul></DetailSection> : null}
     {sections.length ? <DetailSection title="Training sections"><div className="space-y-3">{sections.map((section) => <div key={section.id} className="rounded-xl border border-[#e1ebe6] bg-white p-3"><p className="font-semibold text-[#183d32]">{section.title}</p>{section.lessons.length ? <ul className="mt-2 space-y-3">{section.lessons.map((lesson, lessonIndex) => <li key={stringValue(lesson, "id") || `${section.id}-lesson-${lessonIndex}`} className="rounded-lg bg-white p-3"><div className="flex flex-wrap items-center gap-2"><span className="text-xs text-[#7f9d94]">{lessonIndex + 1}.</span><span className="font-semibold text-[#183d32]">{stringValue(lesson, "title") || "Lesson"}</span><span className="rounded-full bg-[#eef4ff] px-2 py-0.5 text-[10px] font-bold uppercase text-[#2563eb]">{stringValue(lesson, "type", "lesson_type") || "Lesson"}</span></div><PlatformTrainingLessonContent lesson={lesson} assessments={assessments} timeZone={typeof extra.time_zone === "string" ? extra.time_zone : ""} /></li>)}</ul> : <p className="mt-1 text-sm text-[#52736a]">No lessons.</p>}</div>)}</div></DetailSection> : null}
   </div>;

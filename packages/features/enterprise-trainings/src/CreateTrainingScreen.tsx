@@ -1,31 +1,41 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCurrentEnterprise, useTenant } from "@ihp/enterprise-runtime";
+import { getTaxClassCatalog, listCurrencies } from "@ihp/commerce";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { clearPersistedDateTimeDrafts, useUnsavedChangesWarning } from "@ihp/ui";
 
 import { TrainingBasicsSection, TrainingCapacitySection, TrainingCourseBuilderSection, TrainingDeliverySection, TrainingMediaSection, TrainingPricingSection, TrainingScheduleSection } from "./CreateTrainingSections";
 import { buildCreateTrainingPayload, buildUpdateTrainingPayload, createEmptyTrainingForm, trainingToFormValues, validateTrainingForm, type CreateTrainingFormValues } from "./create-training-form";
-import { createTraining, getTrainingById, TrainingsApiError, updateTraining, updateTrainingStatus, type Training } from "./trainings.service";
+import { createTraining, getTrainingById, resubmitTraining, TrainingsApiError, updateTraining, updateTrainingStatus, type Training } from "./trainings.service";
 import { trainingFormConfigurationQueryKeys, useActiveTrainingFormConfiguration, useTrainingHistoricalFormConfiguration } from "./training-form-configuration.queries";
-import type { TrainingFormConfig, TrainingFormField, TrainingFormSection } from "./training-form-config.service";
+import { resolveTrainingFormVersionId, type TrainingFormConfig, type TrainingFormField, type TrainingFormSection } from "./training-form-config.service";
 import { useTrainingCategories } from "./training-categories.queries";
+import {
+  buildTrainingCustomValuePayloadList,
+  getTrainingCustomOtherText,
+  hydrateConfiguredCustomValues,
+  isTrainingConfiguredCustomValueField,
+  isTrainingCustomOtherSelection,
+  type TrainingConfiguredCustomValue,
+} from "./training-custom-values";
 import { canEditTraining } from "./training-status";
 import ConfiguredCreateTrainingSection from "./ConfiguredCreateTrainingSection";
 import { isTrainingFormFieldVisible, TRAINING_OTHER_OPTION_VALUE } from "./training-form-field-settings";
 import { getRequiredTrainingDeliverySubfields, getRequiredTrainingDeliveryValueKeys, getTrainingDeliveryCompositeKey, getTrainingDeliveryCompositeValueKeys, isTrainingAccessInformationField } from "./training-delivery-fields";
-import { sanitizeEbookHtml } from "./ebook-html-sanitizer";
+import { buildTrainingConfiguredDisplaySections, resolveTrainingConfiguredFieldValue } from "./training-configured-display";
+import { TrainingConfiguredValueView } from "./TrainingConfiguredValueView";
 
 const steps = ["Basic Information", "Schedule", "Location & Host", "Pricing & Tickets", "Capacity & Registration", "Images & Media", "Additional Configuration"] as const;
 const stepFields: ReadonlyArray<readonly string[]> = [
   ["title", "description", "category", "subcategory", "tags", "instructor_id", "requirements"],
   ["start_date", "end_date", "enrolment_start", "enrolment_end", "time_zone", "duration", "schedule_exceptions"],
   ["location_id", "delivery_mode"],
-  ["price", "currency", "promo_price", "coupon_code"],
+  ["price", "currency", "tax_class", "promo_price"],
   ["capacity", "requires_approval", "access_duration_days", "access_expiry_type", "access_expiry_days"],
   ["primary_image", "gallery_images", "promotional_video"],
   ["faqs", "discussions", "announcements", "moderation_history"],
@@ -60,6 +70,12 @@ function isTrainingScheduleTimeField(field: TrainingFormField): boolean {
     .some((key) => key === "start_time" || key === "end_time");
 }
 
+function isLegacyTrainingCouponField(field: TrainingFormField): boolean {
+  return getTrainingFieldIdentityAliases(field)
+    .map(normalizeTrainingFieldKey)
+    .includes("coupon_code");
+}
+
 function getTrainingFieldIdentityAliases(field: TrainingFormField): string[] {
   return [...getTrainingFieldAliases(field), field.id, field.label].filter(Boolean);
 }
@@ -72,6 +88,45 @@ function normalizeTrainingFieldKey(value: string): string {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^(core|custom)_/, "")
     .replace(/^_+|_+$/g, "");
+}
+
+/** Reads a link from a delivery-shaped record without accepting arbitrary custom values. */
+function meetingLinkFromComposite(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  for (const candidate of [record.meeting_link, record.meetingLink, record.meeting_url, record.join_url, record.online_meeting_link, record.url]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return null;
+}
+
+/** Finds a meeting link stored under a custom-sourced delivery field alias. */
+function resolveCustomMeetingLink(
+  values: CreateTrainingFormValues,
+  customValues: Record<string, unknown>,
+  fields: readonly TrainingFormField[],
+): string | null {
+  if (typeof values.meeting_link === "string" && values.meeting_link.trim()) return values.meeting_link.trim();
+  const aliases = new Set(["meeting_link", "meeting_url", "join_url", "online_meeting_link", "video_conference_link"]);
+  for (const field of fields) {
+    if (getTrainingDeliveryCompositeKey(field) !== "meeting_link") continue;
+    for (const alias of getTrainingFieldIdentityAliases(field)) {
+      const normalized = normalizeTrainingFieldKey(alias);
+      if (normalized) aliases.add(normalized);
+    }
+  }
+  for (const alias of aliases) {
+    const candidate = customValues[alias];
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    const nested = meetingLinkFromComposite(candidate);
+    if (nested) return nested;
+  }
+  // Custom values are keyed by field UUID, so inspect delivery-shaped entries as well.
+  for (const candidate of Object.values(customValues)) {
+    const nested = meetingLinkFromComposite(candidate);
+    if (nested) return nested;
+  }
+  return null;
 }
 
 function configurableListRendererKey(field: TrainingFormField): "tags" | "learning_objectives" | null {
@@ -129,7 +184,7 @@ function isConfiguredTrainingFieldApplicable(field: TrainingFormField, deliveryM
   const isLocationField = identifiers.some((value) => ["location", "location_id"].includes(value))
     || identifiers.some((value) => value.includes("location_id"));
   if (isLocationField) return false;
-  const isPricingField = identifiers.some((value) => ["price", "currency", "promo_price", "coupon_code"].includes(value))
+  const isPricingField = identifiers.some((value) => ["price", "currency", "promo_price", "coupon_code", "tax_class"].includes(value))
     || identifiers.some((value) => value.includes("promo_price") || value.includes("coupon_code"));
   if (isPricingField) return pricingType === "paid";
   const isVenueField = identifiers.some((value) => ["venue", "address", "venue_name", "venue_address"].includes(value));
@@ -196,9 +251,12 @@ function validateConfiguredSection(
     const value = valueKey
       ? values[key]
       : aliases.map((candidate) => customValues[candidate]).find((candidate) => candidate !== undefined);
-    if (value === TRAINING_OTHER_OPTION_VALUE) {
-      errors[field.key] = ["Custom entries are not saveable until the Training API documents their configuration and submission format. Select a configured option to save."];
-      continue;
+    if (isTrainingCustomOtherSelection(value)) {
+      const otherText = getTrainingCustomOtherText(field, value);
+      if (!otherText?.trim()) {
+        errors[field.key] = [`Enter a value for ${field.label} “Other”.`];
+        continue;
+      }
     }
     const isBoolean = field.type === "checkbox";
     if (field.required && (!hasConfiguredValue(value) || (isBoolean && value !== true && value !== "true"))) {
@@ -268,46 +326,6 @@ function validateConfiguredSection(
   return errors;
 }
 
-function hydrateConfiguredCustomValues(initialTraining: Training | undefined, activeForm: TrainingFormConfig | null): Record<string, unknown> {
-  if (!initialTraining || !activeForm) return {};
-  const raw = initialTraining as unknown as Record<string, unknown>;
-  const cv = (raw.custom_values ?? raw.customValues) as Record<string, unknown> | Array<Record<string, unknown>> | undefined;
-  let hydrated: Record<string, unknown> = {};
-  if (Array.isArray(cv)) {
-    const byId = new Map<string, unknown>();
-    const byKey = new Map<string, unknown>();
-    for (const entry of cv) {
-      if (entry && typeof entry === "object") {
-        const rec = entry as Record<string, unknown>;
-        if (typeof rec.field_id === "string") byId.set(rec.field_id, rec.value);
-        if (typeof rec.id === "string") byId.set(rec.id, rec.value);
-        if (typeof rec.key === "string") byKey.set(rec.key, rec.value);
-        if (typeof rec.field_key === "string") byKey.set(rec.field_key, rec.value);
-        if (typeof rec.stable_key === "string") byKey.set(rec.stable_key, rec.value);
-      }
-    }
-    for (const section of (Array.isArray(activeForm.sections) ? activeForm.sections : [])) {
-      for (const field of (Array.isArray(section.fields) ? section.fields : [])) {
-        const fieldKey = field.key ?? field.apiKey ?? "";
-        if (!fieldKey) continue;
-        const value = (field.id ? byId.get(field.id) : undefined)
-          ?? byKey.get(fieldKey)
-          ?? (field.apiKey ? byKey.get(field.apiKey) : undefined)
-          ?? (field.stable_key ? byKey.get(field.stable_key) : undefined);
-        if (value !== undefined) hydrated[fieldKey] = value;
-      }
-    }
-  } else if (cv && typeof cv === "object") {
-    hydrated = Object.fromEntries(Object.entries(cv as Record<string, unknown>));
-  } else {
-    const known = new Set(Object.keys(createEmptyTrainingForm()));
-    for (const [key, value] of Object.entries(raw)) {
-      if (!known.has(key) && value != null && value !== "") hydrated[key] = value as unknown;
-    }
-  }
-  return hydrated;
-}
-
 /** Renders the shared Enterprise Admin Training editor — uses active Super Admin form (global→enterprise-assigned) when present, else static fallback. */
 export default function CreateTrainingScreen({ mode = "create", initialTraining }: TrainingEditorProps) {
   const { t } = useTranslation("enterpriseTrainings");
@@ -315,15 +333,37 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
   const queryClient = useQueryClient();
   const { tenantId } = useTenant();
   const { enterpriseId, isLoadingEnterprise } = useCurrentEnterprise();
+  const currenciesQuery = useQuery({
+    queryKey: ["training-currencies"],
+    queryFn: () => listCurrencies(),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const taxClassesQuery = useQuery({
+    queryKey: ["commerce-tax-class-catalog"],
+    queryFn: () => getTaxClassCatalog(),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const activeCurrencyCodes = useMemo(
+    () => currenciesQuery.data?.items.filter((currency) => currency.is_active).map((currency) => currency.code) ?? [],
+    [currenciesQuery.data],
+  );
   const activeFormQ = useActiveTrainingFormConfiguration(mode === "create" || (mode === "edit" && Boolean(initialTraining)));
   const historicalFormQ = useTrainingHistoricalFormConfiguration(initialTraining?.id, mode === "edit" && Boolean(initialTraining));
-  const activeForm = useMemo(() => mode === "create"
-    ? activeFormQ.data ?? null
-    : applyActiveListRenderersToHistoricalForm(historicalFormQ.data ?? null, activeFormQ.data ?? null),
-  [mode, activeFormQ.data, historicalFormQ.data]);
+  const activeForm = useMemo(() => {
+    if (mode === "create") return activeFormQ.data ?? null;
+    const historicalForm = historicalFormQ.data ?? null;
+    const currentForm = activeFormQ.data ?? null;
+    return historicalForm && currentForm
+      ? applyActiveListRenderersToHistoricalForm(historicalForm, currentForm)
+      : historicalForm ?? currentForm ?? null;
+  }, [mode, activeFormQ.data, historicalFormQ.data]);
   const trainingFormSections = useMemo(() => (Array.isArray(activeForm?.sections) ? activeForm.sections : []).filter((section) => section.enabled !== false).map((section) => ({
     ...section,
-    fields: (Array.isArray(section.fields) ? section.fields : []).filter((field) => !isTrainingScheduleTimeField(field)),
+    fields: (Array.isArray(section.fields) ? section.fields : []).filter((field) =>
+      !isTrainingScheduleTimeField(field) && !isLegacyTrainingCouponField(field),
+    ),
   })).filter((section) => section.fields.length > 0) ?? [], [activeForm]);
   const formConfigLoading = mode === "create" ? activeFormQ.isLoading : historicalFormQ.isLoading || activeFormQ.isLoading;
   const formConfigError = mode === "create" ? activeFormQ.error : historicalFormQ.error;
@@ -332,7 +372,7 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
   const [activeStep, setActiveStep] = useState(0);
   const [initialValues] = useState(() => (initialTraining ? trainingToFormValues(initialTraining) : createEmptyTrainingForm()));
   const [values, setValues] = useState<CreateTrainingFormValues>(() => (initialTraining ? trainingToFormValues(initialTraining) : createEmptyTrainingForm()));
-  const [initialCustomValues] = useState<Record<string, unknown>>(() => hydrateConfiguredCustomValues(initialTraining, activeForm));
+  const [initialCustomValues, setInitialCustomValues] = useState<Record<string, unknown>>(() => hydrateConfiguredCustomValues(initialTraining, activeForm));
   const [customValues, setCustomValues] = useState<Record<string, unknown>>(() => hydrateConfiguredCustomValues(initialTraining, activeForm));
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -342,7 +382,15 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
   useEffect(() => {
     if (mode !== "edit" || !initialTraining || !activeForm) return;
     const hydratedCustomValues = hydrateConfiguredCustomValues(initialTraining, activeForm);
-    setCustomValues((current) => ({ ...hydratedCustomValues, ...current }));
+    setCustomValues((current) => {
+      const merged = { ...current };
+      for (const [key, value] of Object.entries(hydratedCustomValues)) {
+        if (merged[key] === undefined || merged[key] === null || merged[key] === "") merged[key] = value;
+      }
+      return merged;
+    });
+    // Hydrated server values are the new baseline; they must not make the form look edited.
+    setInitialCustomValues(hydratedCustomValues);
 
     const scheduleKeys = new Set(["start_date", "end_date", "start_time", "end_time", "enrolment_start", "enrolment_end"]);
     const customScheduleValues = (Array.isArray(activeForm.sections) ? activeForm.sections : []).filter((section) => section.enabled !== false).flatMap((section) => (Array.isArray(section.fields) ? section.fields : [])).flatMap((field) => {
@@ -372,98 +420,43 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
     }
   }, [activeForm, initialTraining, mode]);
 
-  // Backend rejects custom_values keys that collide with top-level TrainingCreate fields
-  // (e.g. stale `tags` stored as custom → `400 Unknown custom field: tags`). Only send
-  // custom keys that exist in the active form and are not top-level payload keys.
-  const sanitizeCustomValues = (basePayload: Record<string, unknown>, raw: Record<string, unknown>): Record<string, unknown> | undefined => {
-    const topLevelKeys = new Set(Object.keys(basePayload));
-    const knownCoreKeys = new Set([
-      "title", "description", "category", "subcategory", "tags", "learning_objectives", "requirements",
-      "start_date", "end_date", "start_time", "end_time", "enrolment_start", "enrolment_end", "time_zone",
-      "duration", "access_duration_days", "delivery_mode", "course_type", "location_id", "venue", "address",
-      "meeting_link", "meeting_provider", "delivery_instructions", "instructor_id", "instructor_name",
-      "instructor_bio", "level", "language", "target_audience", "price", "currency",
-      "promo_price", "coupon_code", "capacity", "requires_approval", "access_expiry_type", "access_expiry_days",
-      "primary_image", "gallery_images",
-      "documents", "promotional_video", "notes_pdf_url", "instructor_notes", "prerequisites",
-      "subtitle", "faqs", "instructor_photo",
-      "instructor_credentials", "badges",
-    ]);
-    const canonicalFieldKeys = new Map<string, string>();
-    for (const section of trainingFormSections) {
-      for (const field of section.fields) {
-        const aliases = getTrainingFieldIdentityAliases(field).map(normalizeTrainingFieldKey).filter(Boolean);
-        const preferred = normalizeTrainingFieldKey(field.apiKey ?? field.key);
-        if (!preferred) continue;
-        const coreField = aliases.find((alias) => knownCoreKeys.has(alias));
-        const canonicalKey = coreField
-          ?? (field.source === "custom" ? field.stable_key : null)
-          ?? field.apiKey
-          ?? field.key;
-        for (const alias of aliases) canonicalFieldKeys.set(alias, canonicalKey);
-      }
-    }
-    const formKeys = new Set(trainingFormSections.flatMap((sec) => sec.fields.flatMap((fld) => [fld.key, fld.apiKey, fld.stable_key].filter((key): key is string => Boolean(key)))));
-    const selected = new Map<string, unknown>();
-    for (const [key, value] of Object.entries(raw)) {
-      const rawNormalizedKey = normalizeTrainingFieldKey(key);
-      const canonicalKey = canonicalFieldKeys.get(rawNormalizedKey) ?? key;
-      const normalizedKey = normalizeTrainingFieldKey(canonicalKey);
-      if (!key || value === undefined || value === null || value === "") continue;
-      if (topLevelKeys.has(key)) continue;
-      if (knownCoreKeys.has(normalizedKey)) continue;
-      if ([...knownCoreKeys].some((coreKey) => normalizedKey.startsWith(`${coreKey}_`)) && !formKeys.has(key) && !formKeys.has(canonicalKey)) continue;
-      if (formKeys.size > 0 && !formKeys.has(key) && !formKeys.has(canonicalKey) && !formKeys.has(normalizedKey)) continue;
-      selected.set(canonicalKey, value);
-    }
-    return selected.size ? Object.fromEntries(selected) : undefined;
-  };
-  const getConfiguredCustomValues = (): Record<string, unknown> => {
-    if (!activeForm) return {};
+  const getConfiguredCustomValueEntries = (): TrainingConfiguredCustomValue[] => {
+    if (!activeForm) return [];
     const allFields = trainingFormSections.flatMap((section) => section.fields);
-    return Object.fromEntries(
-      trainingFormSections
-        .flatMap((section) => section.fields)
-        .filter((field) => field.source === "custom" && isTrainingFormFieldVisible(field, allFields, values, customValues))
-        .map((field) => {
-          const configuredKey = field.source === "custom"
-            ? field.stable_key ?? field.apiKey ?? field.key
-            : field.apiKey ?? field.key;
-          const value =
-            (field.apiKey && customValues[field.apiKey] !== undefined ? customValues[field.apiKey] : undefined)
-            ?? (field.key in values ? values[field.key as keyof CreateTrainingFormValues] : undefined)
-            ?? customValues[field.key]
-            ?? customValues[field.apiKey ?? field.key];
-          const normalizedAliases = getTrainingFieldIdentityAliases(field).map(normalizeTrainingFieldKey);
-          const isLearningObjectives = normalizedAliases.includes("learning_objectives");
-          const customValue = isLearningObjectives && Array.isArray(value)
-            ? value.filter((objective): objective is string => typeof objective === "string").join("\n")
-            : value;
-          const configuredOptionValue = field.source === "custom" && field.type === "select"
-            ? (Array.isArray(customValue) ? customValue : [customValue])
-              .map((selectedValue) => typeof selectedValue === "string"
-                ? field.configuredOptions?.find((option) => option.value === selectedValue || option.label === selectedValue)?.value ?? selectedValue
-                : selectedValue)
-              .filter((selectedValue) => selectedValue !== undefined && selectedValue !== null && selectedValue !== "")
-            : customValue;
-          const expectsArrayValue = field.valueType?.toLowerCase() === "array"
-            || field.valueType?.trim().endsWith("[]") === true;
-          const serializedCustomValue = field.source === "custom" && field.type === "select" && !expectsArrayValue
-            ? (Array.isArray(configuredOptionValue) ? configuredOptionValue[0] : configuredOptionValue)
-            : configuredOptionValue;
-          return [configuredKey, serializedCustomValue] as const;
-        })
-        .filter(([, value]) => value !== undefined && value !== null && value !== ""),
-    );
+    return trainingFormSections
+      .flatMap((section) => section.fields)
+      .filter((field) => isTrainingConfiguredCustomValueField(field)
+        && isTrainingFormFieldVisible(field, allFields, values, customValues))
+      .map((field) => {
+        const value =
+          (field.apiKey && customValues[field.apiKey] !== undefined ? customValues[field.apiKey] : undefined)
+          ?? (field.key in values ? values[field.key as keyof CreateTrainingFormValues] : undefined)
+          ?? customValues[field.key]
+          ?? (field.id && field.id in customValues ? customValues[field.id] : undefined)
+          ?? (field.label && customValues[field.label] !== undefined ? customValues[field.label] : undefined)
+          ?? customValues[field.apiKey ?? field.key];
+        const normalizedAliases = getTrainingFieldIdentityAliases(field).map(normalizeTrainingFieldKey);
+        const isLearningObjectives = normalizedAliases.includes("learning_objectives");
+        const customValue = isLearningObjectives && Array.isArray(value)
+          ? value.filter((objective): objective is string => typeof objective === "string").join("\n")
+          : value;
+        const configuredOptionValue = field.source === "custom" && field.type === "select"
+          ? (Array.isArray(customValue) ? customValue : [customValue])
+            .map((selectedValue) => typeof selectedValue === "string"
+              ? field.configuredOptions?.find((option) => option.value === selectedValue || option.label === selectedValue)?.value ?? selectedValue
+              : selectedValue)
+            .filter((selectedValue) => selectedValue !== undefined && selectedValue !== null && selectedValue !== "")
+          : customValue;
+        const expectsArrayValue = field.valueType?.toLowerCase() === "array"
+          || field.valueType?.trim().endsWith("[]") === true;
+        const serializedCustomValue = field.source === "custom" && field.type === "select" && !expectsArrayValue
+          ? (Array.isArray(configuredOptionValue) ? configuredOptionValue[0] : configuredOptionValue)
+          : configuredOptionValue;
+        return { field, value: serializedCustomValue };
+      })
+      .filter(({ value }) => value !== undefined && value !== null && value !== "");
   };
-  const getVisibleCustomValues = (): Record<string, unknown> => {
-    if (!activeForm) return customValues;
-    const allFields = trainingFormSections.flatMap((section) => section.fields);
-    const visibleCustomKeys = new Set(allFields
-      .filter((field) => field.source === "custom" && isTrainingFormFieldVisible(field, allFields, values, customValues))
-      .flatMap((field) => [field.key, field.apiKey, field.stable_key].filter((key): key is string => Boolean(key))));
-    return Object.fromEntries(Object.entries(customValues).filter(([key]) => visibleCustomKeys.has(key)));
-  };
+  const getConfiguredCustomValueList = () => buildTrainingCustomValuePayloadList(getConfiguredCustomValueEntries());
   const applyConfiguredPayload = <T extends Record<string, unknown>>(payload: T): T => {
     if (!activeForm) return payload;
     const allFields = trainingFormSections.flatMap((section) => section.fields);
@@ -496,12 +489,16 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
       "price",
       "currency",
       "promo_price",
-      "coupon_code",
     ]);
     const changedMediaKeys = new Set<string>();
     if (values.primary_image !== initialValues.primary_image) changedMediaKeys.add("primary_image");
     if (JSON.stringify(values.gallery_images) !== JSON.stringify(initialValues.gallery_images)) changedMediaKeys.add("gallery_images");
-    return Object.fromEntries(Object.entries(payload).filter(([key]) => configuredKeys.has(key) || alwaysIncluded.has(key) || changedMediaKeys.has(key))) as T;
+    // The Training API reads meeting_link from the entity, never from custom_values.
+    const meetingLink = resolveCustomMeetingLink(values, customValues, allFields);
+    const effectivePayload = meetingLink && !String(payload.meeting_link ?? "").trim()
+      ? { ...payload, meeting_link: meetingLink }
+      : payload;
+    return Object.fromEntries(Object.entries(effectivePayload).filter(([key]) => configuredKeys.has(key) || alwaysIncluded.has(key) || changedMediaKeys.has(key))) as T;
   };
 
   const saveMutation = useMutation({
@@ -510,16 +507,32 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
         if (!initialTraining) throw new Error("The training could not be loaded.");
         if (!canEditTraining(initialTraining.status)) throw new Error("This Training cannot be edited in its current lifecycle state.");
         const baseUpdate = applyConfiguredPayload(buildUpdateTrainingPayload(values) as unknown as Record<string, unknown>);
-        const custom = sanitizeCustomValues(baseUpdate as unknown as Record<string, unknown>, { ...getVisibleCustomValues(), ...getConfiguredCustomValues() });
+        const customValueList = getConfiguredCustomValueList();
         // Keep sessions: edit form has no sessions editor, so carry the stored array through —
         // otherwise a replace-semantics PUT would wipe it. Never drop server data on edit.
         const initialRaw = initialTraining as unknown as Record<string, unknown>;
         const keptSessions = Array.isArray(initialRaw.sessions) ? (initialRaw.sessions as unknown[]) : undefined;
-        const updated = await updateTraining(initialTraining.id, { ...baseUpdate, ...(keptSessions ? { sessions: keptSessions } : {}), ...(custom ? { custom_values: custom } : {}) } as Parameters<typeof updateTraining>[1]);
+        // The backend validates custom values against the form version linked to this training.
+        // Without it, otherwise-valid custom values are silently dropped on update.
+        const formVersionId = resolveTrainingFormVersionId(activeForm, initialTraining.form_configuration_version_id);
+        const updated = await updateTraining(initialTraining.id, {
+          ...baseUpdate,
+          ...(formVersionId ? { form_configuration_version_id: formVersionId } : {}),
+          ...(keptSessions ? { sessions: keptSessions } : {}),
+          // The API validates array entries against the linked form version by exact field UUID.
+          custom_values: customValueList,
+        } as Parameters<typeof updateTraining>[1]);
         if (initialTraining.status !== "unpublished") return updated;
         try {
+          // Backend state machine requires unpublished -> draft before pending_approval
+          await updateTrainingStatus(initialTraining.id, { status: "draft" });
           return await updateTrainingStatus(initialTraining.id, { status: "pending_approval" });
         } catch (error) {
+          try {
+            return (await resubmitTraining(initialTraining.id)) as Training;
+          } catch {
+            // continue with error handling
+          }
           const latestTraining = await getTrainingById(initialTraining.id).catch(() => null);
           if (latestTraining?.status === "pending_approval") return latestTraining;
           await Promise.all([
@@ -531,9 +544,13 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
       }
       if (!tenantId || !enterpriseId) throw new Error("A tenant and enterprise are required.");
       const basePayload = applyConfiguredPayload(buildCreateTrainingPayload(values, tenantId, enterpriseId) as unknown as Record<string, unknown>);
-      const custom = sanitizeCustomValues(basePayload as unknown as Record<string, unknown>, { ...getVisibleCustomValues(), ...getConfiguredCustomValues() });
+      const customValueList = getConfiguredCustomValueList();
       const payload = (activeForm
-        ? { ...basePayload, form_configuration_version_id: activeForm.version_id ?? activeForm.id, ...(custom ? { custom_values: custom } : {}) }
+        ? {
+            ...basePayload,
+            form_configuration_version_id: resolveTrainingFormVersionId(activeForm),
+            ...(customValueList.length ? { custom_values: customValueList } : {}),
+          }
         : basePayload) as unknown as Parameters<typeof createTraining>[0];
       return createTraining(payload);
     },
@@ -559,9 +576,9 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
           return [key, configuredField && hasFormatError ? [getTrainingFormatError(configuredField, t)] : messages];
         }));
         setErrors((current) => ({ ...current, ...readableFieldErrors }));
-        setSubmitError(error.status === 401 || error.status === 403 ? "Your session cannot save this training. Please sign in again." : error.message);
+        setSubmitError(error.status === 401 || error.status === 403 ? "Your session cannot save this training. Please sign in again." : "The training couldn't be saved. Please try again.");
       } else {
-        setSubmitError(error instanceof Error ? error.message : "Unable to save training.");
+        setSubmitError("The training couldn't be saved. Please try again.");
       }
     },
   });
@@ -604,7 +621,10 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
         ...getRequiredTrainingDeliveryValueKeys(field),
       ]))
       : undefined;
-    const validationErrors = validateTrainingForm(values, configuredRequiredKeys);
+    const validationErrors = validateTrainingForm(values, configuredRequiredKeys, taxClassesQuery.data?.require_tax_class === true);
+    if (values.pricing_type === "paid" && values.currency.trim() && currenciesQuery.data && !activeCurrencyCodes.includes(values.currency.trim())) {
+      validationErrors.currency = ["Choose a currently available currency."];
+    }
     if (activeForm) {
       for (const field of allFields) {
         if (field.enabled === false || !isTrainingFormFieldVisible(field, allFields, values, customValues)) continue;
@@ -656,7 +676,7 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
     }
     if (!activeForm) return validationErrors;
     const configuredKeys = new Set(trainingFormSections.flatMap((section) => section.fields.filter((field) => !isTrainingAccessInformationField(field)).flatMap(getTrainingFieldAliases)));
-    const businessRuleKeys = new Set(["delivery_mode", "meeting_link", "venue", "address", "price", "currency"]);
+    const businessRuleKeys = new Set(["delivery_mode", "meeting_link", "venue", "address", "price", "currency", "tax_class"]);
     for (const key of Object.keys(validationErrors)) {
       if (!configuredKeys.has(key) && !businessRuleKeys.has(key)) delete validationErrors[key];
     }
@@ -674,13 +694,18 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
       .reduce<Record<string, string[]>>((result, [key, messages]) => ({ ...result, [key]: messages }), {});
     Object.assign(validationErrors, configuredErrors);
     return validationErrors;
-  }, [activeForm, customValues, mode, trainingCategories, trainingCategoriesQuery.data, trainingFormSections, values]);
+  }, [activeCurrencyCodes, activeForm, currenciesQuery.data, customValues, mode, taxClassesQuery.data?.require_tax_class, trainingCategories, trainingCategoriesQuery.data, trainingFormSections, values]);
   const isDirty = JSON.stringify(values) !== JSON.stringify(initialValues)
     || JSON.stringify(customValues) !== JSON.stringify(initialCustomValues);
   useUnsavedChangesWarning(isDirty);
-  const getSectionFieldKeys = (index: number): string[] => activeForm
-    ? configuredSections[index]?.fields.flatMap(getTrainingFieldAliases) ?? []
-    : [...(stepFields[index] ?? [])];
+  const getSectionFieldKeys = (index: number): string[] => {
+    if (!activeForm) return [...(stepFields[index] ?? [])];
+    const fields = configuredSections[index]?.fields.flatMap(getTrainingFieldAliases) ?? [];
+    const hasPricingFields = fields.some((field) => ["pricing_type", "price", "currency"].includes(field));
+    return values.pricing_type === "paid" && hasPricingFields && !fields.includes("tax_class")
+      ? [...fields, "tax_class"]
+      : fields;
+  };
   const focusValidationError = (key: string, nextErrors: Record<string, string[]>) => {
     setErrors(nextErrors);
     setPendingFocusField(key);
@@ -693,7 +718,7 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
         const configuredErrors = validateConfiguredSection(currentSection, values, customValues, allFields, (field) => getTrainingFormatError(field, t));
         const currentErrors = Object.fromEntries(
           Object.entries({ ...allErrors, ...configuredErrors }).filter(([field]) =>
-            currentSection.fields.some((configuredField: TrainingFormField) => getTrainingFieldAliases(configuredField).includes(field)),
+            getSectionFieldKeys(activeStep).includes(field),
           ),
         );
         if (Object.keys(currentErrors).length > 0) {
@@ -718,6 +743,18 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
   };
   const submit = () => {
     if (mode === "edit" && !isDirty) return;
+    if (values.pricing_type === "paid" && (currenciesQuery.isPending || currenciesQuery.isError || !currenciesQuery.data || activeCurrencyCodes.length === 0)) {
+      setSubmitError("Currently available currencies couldn't be checked. Try again before saving.");
+      return;
+    }
+    if (values.pricing_type === "paid" && !values.tax_class.trim()
+      && (!taxClassesQuery.data || taxClassesQuery.isPending || taxClassesQuery.isError)) {
+      setSubmitError("Tax requirements couldn't be checked. Try again before saving this paid Training.");
+      const pricingStep = editorSteps.findIndex((_, index) => getSectionFieldKeys(index).includes("tax_class"));
+      if (pricingStep >= 0) setActiveStep(pricingStep);
+      setPendingFocusField("tax_class");
+      return;
+    }
     if (Object.keys(allErrors).length > 0) {
       const firstError = Object.keys(allErrors).find((key) => allErrors[key]?.length);
       if (firstError) {
@@ -736,6 +773,17 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
     .map((section) => ({ ...section, fields: section.fields.filter((field) => field.enabled !== false) }))
     .filter((section) => section.fields.length > 0)
     .sort((left, right) => left.order - right.order) : [];
+  const reviewSections = activeForm ? buildTrainingConfiguredDisplaySections(
+    { ...activeForm, sections: trainingFormSections },
+    (field, aliases) => {
+      if (!isConfiguredTrainingFieldApplicable(field, values.delivery_mode, values.pricing_type)
+        || !isTrainingFormFieldVisible(field, trainingFormSections.flatMap((section) => section.fields), values, customValues)) return undefined;
+      return resolveTrainingConfiguredFieldValue(field, aliases, {
+        formValues: values as unknown as Record<string, unknown>,
+        customValues,
+      });
+    },
+  ) : [];
   const editorSteps = activeForm ? [...configuredSections.map(s => s.title || "Section"), "Review & Submit"] : [...steps];
   const sharedProps = {
     values,
@@ -855,22 +903,8 @@ export default function CreateTrainingScreen({ mode = "create", initialTraining 
             ) : (
               <section className="space-y-4">
                 <h2 className="text-xl font-bold text-[#06201c]">Review & Submit</h2>
-                <p className="text-sm text-[#52736a]">Review all sections from the Super Admin global form before creating.</p>
-                <div className="grid gap-3">
-                  {configuredSections.map((sec) => (
-                    <div key={sec.id} className="rounded-xl border border-[#e1ebe6] bg-[#f9fcfa] px-4 py-3">
-                      <p className="text-sm font-bold text-[#06201c]">{sec.title}</p>
-                      <div className="mt-2 space-y-1 text-sm text-[#52736a]">
-                        {sec.fields.filter((field) => !isTrainingAccessInformationField(field) && isConfiguredTrainingFieldApplicable(field, values.delivery_mode, values.pricing_type) && isTrainingFormFieldVisible(field, trainingFormSections.flatMap((section) => section.fields), values, customValues)).map((field) => {
-                          const raw = field.key in values ? values[field.key as keyof CreateTrainingFormValues] : customValues[field.key];
-                          const isRichText = field.type === "rich_text";
-                          const displayValue = Array.isArray(raw) ? raw.join(", ") : typeof raw === "boolean" ? (raw ? "Yes" : "No") : raw === null || raw === undefined || raw === "" ? "Not provided" : String(raw);
-                          return <p key={field.id}><span className="font-semibold text-[#06201c]">{field.label}:</span>{isRichText && displayValue !== "Not provided" ? <span className="prose prose-sm ml-1 inline max-w-none text-[#52736a]" dangerouslySetInnerHTML={{ __html: sanitizeEbookHtml(displayValue) }} /> : <span className="ml-1">{displayValue}</span>}</p>;
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <p className="text-sm text-[#52736a]">Review all sections from the {mode === "edit" ? "historical" : "Super Admin global"} form before saving.</p>
+                <TrainingConfiguredValueView sections={reviewSections} />
               </section>
             )
           ) : (

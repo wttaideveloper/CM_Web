@@ -666,7 +666,7 @@ export function ProgramDetailsSidebar({ programId }: { programId: string }) {
         <section className="rounded-2xl border border-[#e1ebe6] bg-white p-6 shadow-sm">
           <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Certificate</p>
           {issuedAt ? <p className="mt-1 text-xs text-[#52736a]">Issued {formatProgramDate(issuedAt)}</p> : null}
-          <a href={certificateUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-[#1f6a58] underline">View certificate →</a>
+          <a href={certificateUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm font-semibold text-[#1f6a58] underline">View certificate →</a>
         </section>
       ) : null}
     </div>

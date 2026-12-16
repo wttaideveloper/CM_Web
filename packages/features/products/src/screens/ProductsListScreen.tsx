@@ -1,16 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { getEnterprises, type EnterpriseDto } from "@ihp/enterprises";
 import { formatCurrency } from "@ihp/shared";
 
 import { getProducts } from "../services/product.service";
+import { parseProductImages } from "../utils/product-image.utils";
 import type { ProductDto, ProductListItem } from "../types/product.types";
 import type { ProductsListScreenProps } from "../types/product-screen-config.types";
-
-const filters = ["Category", "Enterprise", "Status"];
 
 function statusClass(status: string) {
   if (status === "Active") {
@@ -118,6 +117,72 @@ function toEnterpriseList(data: EnterpriseDto[] | { items?: EnterpriseDto[] } | 
   return [];
 }
 
+function ListSkeleton() {
+  return (
+    <div role="status" aria-label="Loading products" className="divide-y divide-[#edf3f0]">
+      {[1, 2, 3, 4, 5, 6].map((row) => (
+        <div key={row} className="flex h-16 items-center gap-3 px-3">
+          <span className="h-9 w-9 shrink-0 animate-pulse rounded-full bg-[#edf3f0]" />
+          <span className="h-3 w-1/4 animate-pulse rounded-full bg-[#edf3f0]" />
+          <span className="h-3 w-1/6 animate-pulse rounded-full bg-[#f1f6f3]" />
+          <span className="h-3 w-1/12 animate-pulse rounded-full bg-[#f1f6f3]" />
+          <span className="ml-auto h-6 w-16 animate-pulse rounded-full bg-[#edf3f0]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function GridSkeleton() {
+  return (
+    <div role="status" aria-label="Loading products" className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {[1, 2, 3, 4, 5, 6, 7, 8].map((card) => (
+        <div key={card} className="overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-sm">
+          <div className="h-[160px] animate-pulse bg-[#edf3f0]" />
+          <div className="space-y-2 p-4">
+            <div className="h-3 w-3/4 animate-pulse rounded-full bg-[#edf3f0]" />
+            <div className="h-3 w-1/2 animate-pulse rounded-full bg-[#f1f6f3]" />
+            <div className="mt-4 h-3 w-2/5 animate-pulse rounded-full bg-[#edf3f0]" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptyState({ filtered, onClear, action }: { filtered: boolean; onClear?: () => void; action?: ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-[#e1ebe6] bg-white px-5 py-16 text-center shadow-sm">
+      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e8f6ee] text-[#1f6a58]">
+        <svg aria-hidden="true" className="h-7 w-7" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M21 8.5 12 3 3 8.5v7L12 21l9-5.5v-7Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+          <path d="M3 8.5 12 14l9-5.5M12 14v7" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+        </svg>
+      </div>
+      <p className="mt-4 text-base font-bold text-[#06201c]">
+        {filtered ? "No products match your filters." : "No products found."}
+      </p>
+      <p className="mt-2 text-sm text-[#52736a]">
+        {filtered
+          ? "Try a different search term or reset the status filter."
+          : "Create a product to get started."}
+      </p>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+        {filtered && onClear ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className="inline-flex h-11 items-center rounded-full border border-[#d7e5df] px-5 text-sm font-bold text-[#1f6a58] hover:bg-[#f4faf7]"
+          >
+            Clear filters
+          </button>
+        ) : null}
+        {action}
+      </div>
+    </div>
+  );
+}
+
 function mapProductToListItem(
   product: ProductDto,
   enterpriseNameMap: Record<string, string>,
@@ -140,7 +205,7 @@ function mapProductToListItem(
     status,
     enterprise: enterpriseNameMap[product.enterprise_id] || "N/A",
     stock: product.stock_quantity !== undefined ? String(product.stock_quantity) : "N/A",
-    sales: "—",
+    sku: product.sku?.trim() || undefined,
     rating: typeof product.rating === "number" && Number.isFinite(product.rating) ? product.rating : null,
     reviewsCount: typeof product.reviews_count === "number" ? product.reviews_count : undefined,
   };
@@ -157,6 +222,8 @@ export default function ProductsListScreen({
 }: ProductsListScreenProps = {}) {
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [products, setProducts] = useState<ProductListItem[]>([]);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "Active" | "Inactive" | "Deactivated">("all");
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -207,6 +274,19 @@ export default function ProductsListScreen({
     void fetchProducts();
   }, []);
 
+  const displayedProducts = products.filter((product) => {
+    if (statusFilter !== "all" && product.status !== statusFilter) return false;
+    const query = searchTerm.trim().toLowerCase();
+    if (!query) return true;
+    return (
+      product.name.toLowerCase().includes(query) ||
+      (product.sku ?? "").toLowerCase().includes(query) ||
+      product.category.toLowerCase().includes(query) ||
+      product.enterprise.toLowerCase().includes(query) ||
+      product.id.toLowerCase().includes(query)
+    );
+  });
+
   return (
     <>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -228,27 +308,53 @@ export default function ProductsListScreen({
 
       <div className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <input
-            type="search"
-            placeholder="Search products..."
-            className="h-12 w-full rounded-2xl border border-[#d7e5df] bg-[#f9fcfa] px-4 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58] lg:max-w-sm"
-          />
+          <div className="relative w-full lg:max-w-sm">
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder="Search by name, SKU or category..."
+              aria-label="Search products"
+              className="h-12 w-full rounded-2xl border border-[#d7e5df] bg-[#f9fcfa] pl-4 pr-11 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58] focus:ring-2 focus:ring-[#1f6a58]/15"
+            />
+            {searchTerm ? (
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                aria-label="Clear search"
+                title="Clear search"
+                className="absolute right-1.5 top-1.5 flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] transition-colors hover:bg-[#e8f6ee] hover:text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
+              >
+                <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </button>
+            ) : null}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            {filters.map((filter) => (
+            {(["all", "Active", "Inactive", "Deactivated"] as const).map((filter) => (
               <button
                 key={filter}
-                className="h-10 rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#52736a]"
+                type="button"
+                onClick={() => setStatusFilter(filter)}
+                className={`h-10 rounded-full border px-4 text-sm font-semibold ${
+                  statusFilter === filter
+                    ? "border-[#1f6a58] bg-[#e8f6ee] text-[#1f6a58]"
+                    : "border-[#d7e5df] text-[#52736a] hover:bg-[#f4faf7]"
+                }`}
               >
-                {filter}
+                {filter === "all" ? "All" : filter}
               </button>
             ))}
-            <div className="ml-1 flex rounded-full border border-[#d7e5df] bg-[#f9fcfa] p-1">
+            <div className="ml-1 flex rounded-full border border-[#d7e5df] bg-[#f9fcfa] p-1" role="group" aria-label="View mode">
               <button
                 type="button"
                 onClick={() => setViewMode("list")}
                 aria-label="List view"
-                className={`flex h-8 w-8 items-center justify-center rounded-full ${
-                  viewMode === "list" ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a]"
+                aria-pressed={viewMode === "list"}
+                title="List view"
+                className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] ${
+                  viewMode === "list" ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a] hover:bg-[#f4faf7]"
                 }`}
               >
                 <ListIcon />
@@ -257,8 +363,10 @@ export default function ProductsListScreen({
                 type="button"
                 onClick={() => setViewMode("grid")}
                 aria-label="Grid view"
-                className={`flex h-8 w-8 items-center justify-center rounded-full ${
-                  viewMode === "grid" ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a]"
+                aria-pressed={viewMode === "grid"}
+                title="Grid view"
+                className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] ${
+                  viewMode === "grid" ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a] hover:bg-[#f4faf7]"
                 }`}
               >
                 <GridIcon />
@@ -271,14 +379,11 @@ export default function ProductsListScreen({
       {viewMode === "list" ? (
         <section className="mt-5 overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-sm">
           {isLoading ? (
-            <div className="px-5 py-16 text-center">
-              <p className="text-base font-bold text-[#06201c]">Loading products...</p>
-              <p className="mt-2 text-sm text-[#52736a]">Please wait while we fetch the latest data.</p>
-            </div>
+            <ListSkeleton />
           ) : error ? (
             <div className="px-5 py-16 text-center">
               <p className="text-base font-bold text-[#06201c]">Unable to load products.</p>
-              <p className="mt-2 text-sm text-[#52736a]">Please try again.</p>
+              <p className="mt-2 text-sm text-[#52736a]">{error}</p>
               <button
                 type="button"
                 onClick={() => void fetchProducts()}
@@ -287,10 +392,25 @@ export default function ProductsListScreen({
                 Retry
               </button>
             </div>
-          ) : products.length === 0 ? (
-            <div className="px-5 py-16 text-center">
-              <p className="text-base font-bold text-[#06201c]">No products found.</p>
-              <p className="mt-2 text-sm text-[#52736a]">Create a product to get started.</p>
+          ) : displayedProducts.length === 0 ? (
+            <div className="px-5 py-6">
+              <EmptyState
+                filtered={products.length > 0}
+                onClear={() => {
+                  setSearchTerm("");
+                  setStatusFilter("all");
+                }}
+                action={
+                  !readOnly && products.length === 0 ? (
+                    <Link
+                      href={createHref}
+                      className="inline-flex h-11 items-center rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm"
+                    >
+                      + Add Product
+                    </Link>
+                  ) : null
+                }
+              />
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -302,30 +422,41 @@ export default function ProductsListScreen({
                   <th className="w-[12%] px-3 py-3 font-bold">Category</th>
                   <th className="w-[9%] px-3 py-3 font-bold">Price</th>
                   <th className="w-[9%] px-3 py-3 font-bold">Stock</th>
-                  <th className="w-[8%] px-3 py-3 font-bold">Sales</th>
+                  <th className="w-[8%] px-3 py-3 font-bold">SKU</th>
                   <th className="w-[12%] px-3 py-3 font-bold">Status</th>
                   <th className="w-[8%] px-3 py-3 font-bold">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#edf3f0]">
-                {products.map((product, index) => (
-                  <tr key={product.id} className="h-16 cursor-pointer text-xs transition-colors duration-150 hover:bg-emerald-50/60">
+                {displayedProducts.map((product, index) => (
+                  <tr key={product.id} className="h-16 text-xs transition-colors duration-150 hover:bg-[#f4faf7]">
                     <td className="px-3">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e8f6ee] text-xs font-bold text-[#1f6a58]">
-                          P{index + 1}
+                        <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#e8f6ee] text-xs font-bold text-[#1f6a58]">
+                          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
+                            P{index + 1}
+                          </span>
+                          {product.image ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={parseProductImages(product.image)[0]}
+                              alt=""
+                              className="relative h-full w-full object-cover"
+                              onError={(e) => { (e.currentTarget as HTMLElement).style.display = "none"; }}
+                            />
+                          ) : null}
                         </span>
-                        <span className="truncate font-semibold text-[#06201c]">
+                        <span title={product.name} className="truncate font-semibold text-[#06201c]">
                           {product.name}
                         </span>
                       </div>
-                      {product.reviewsCount !== undefined ? <p className="ml-[46px] text-[11px] font-semibold text-[#805900]">{product.reviewsCount > 0 ? `${product.rating?.toFixed(1) ?? "No rating"} ★ (${product.reviewsCount})` : "No ratings yet"}</p> : null}
+                      <p className="ml-[46px] text-[11px] font-semibold text-[#805900]">{product.reviewsCount !== undefined && product.reviewsCount > 0 ? `${product.rating?.toFixed(1) ?? "No rating"} ★ (${product.reviewsCount})` : "No ratings yet"}</p>
                     </td>
                     <td className="truncate px-3 text-[#52736a]">{product.enterprise}</td>
                     <td className="truncate px-3 text-[#52736a]">{product.category}</td>
                     <td className="px-3 font-semibold text-[#06201c]">{product.price}</td>
                     <td className="truncate px-3 text-[#52736a]">{product.stock}</td>
-                    <td className="px-3 text-[#52736a]">{product.sales}</td>
+                    <td className="truncate px-3 text-[#52736a]">{product.sku ?? "—"}</td>
                     <td className="px-3">
                       <span
                         className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${statusClass(
@@ -339,16 +470,18 @@ export default function ProductsListScreen({
                       <div className="flex gap-1.5 text-[#52736a]">
                         <Link
                           href={`${detailHrefBase}/${product.id}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-full border border-[#d7e5df] hover:bg-[#f4faf7]"
+                          className="flex h-9 w-9 items-center justify-center rounded-full border border-[#d7e5df] transition-colors hover:bg-[#f4faf7] hover:text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
                           aria-label={`View ${product.name}`}
+                          title="View Details"
                         >
                           <EyeIcon />
                         </Link>
                         {!readOnly ? (
                           <Link
                             href={`${editHrefBase}/${product.id}/edit`}
-                            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#d7e5df] hover:bg-[#f4faf7]"
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#d7e5df] transition-colors hover:bg-[#f4faf7] hover:text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
                             aria-label={`Edit ${product.name}`}
+                            title="Edit Product"
                           >
                             <EditIcon />
                           </Link>
@@ -365,14 +498,11 @@ export default function ProductsListScreen({
       ) : (
         <section className="mt-5">
           {isLoading ? (
-            <div className="rounded-2xl border border-[#e1ebe6] bg-white px-5 py-16 text-center shadow-sm">
-              <p className="text-base font-bold text-[#06201c]">Loading products...</p>
-              <p className="mt-2 text-sm text-[#52736a]">Please wait while we fetch the latest data.</p>
-            </div>
+            <GridSkeleton />
           ) : error ? (
             <div className="rounded-2xl border border-[#e1ebe6] bg-white px-5 py-16 text-center shadow-sm">
               <p className="text-base font-bold text-[#06201c]">Unable to load products.</p>
-              <p className="mt-2 text-sm text-[#52736a]">Please try again.</p>
+              <p className="mt-2 text-sm text-[#52736a]">{error}</p>
               <button
                 type="button"
                 onClick={() => void fetchProducts()}
@@ -381,44 +511,105 @@ export default function ProductsListScreen({
                 Retry
               </button>
             </div>
-          ) : products.length === 0 ? (
-            <div className="rounded-2xl border border-[#e1ebe6] bg-white px-5 py-16 text-center shadow-sm">
-              <p className="text-base font-bold text-[#06201c]">No products found.</p>
-              <p className="mt-2 text-sm text-[#52736a]">Create a product to get started.</p>
-            </div>
+          ) : displayedProducts.length === 0 ? (
+            <EmptyState
+              filtered={products.length > 0}
+              onClear={() => {
+                setSearchTerm("");
+                setStatusFilter("all");
+              }}
+              action={
+                !readOnly && products.length === 0 ? (
+                  <Link
+                    href={createHref}
+                    className="inline-flex h-11 items-center rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm"
+                  >
+                    + Add Product
+                  </Link>
+                ) : null
+              }
+            />
           ) : (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {products.map((product, index) => (
+              {displayedProducts.map((product, index) => (
                 <article
                   key={product.id}
-                  className="overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-sm"
+                  className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-sm transition hover:shadow-md"
                 >
-                  <div className="relative h-[160px] bg-gradient-to-br from-[#1f6a58] via-[#5a9a76] to-[#d5e2db]">
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.22)_0_1px,transparent_1px)] bg-[length:28px_28px]" />
-                    <div className="absolute left-4 top-4 rounded-full bg-white/90 px-3 py-1 text-xs font-bold text-[#1f6a58]">
-                      {product.category}
-                    </div>
-                    <div className="absolute bottom-4 left-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-sm font-bold text-[#1f6a58]">
-                      P{index + 1}
+                  <div>
+                    <Link
+                      href={`${detailHrefBase}/${product.id}`}
+                      className="relative block h-[160px] overflow-hidden bg-gradient-to-br from-[#1f6a58] via-[#5a9a76] to-[#d5e2db]"
+                      aria-label={`View ${product.name}`}
+                    >
+                      {product.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={parseProductImages(product.image)[0]}
+                          alt={product.name}
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                          onError={(e) => { (e.currentTarget as HTMLElement).style.display = "none"; }}
+                        />
+                      ) : null}
+                      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.22)_0_1px,transparent_1px)] bg-[length:28px_28px]" />
+                      <div className="absolute left-4 top-4 rounded-full bg-white/90 px-3 py-1 text-xs font-bold text-[#1f6a58] shadow-sm">
+                        {product.category}
+                      </div>
+                      <div className="absolute bottom-4 left-4 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-xs font-bold text-[#1f6a58] shadow-sm">
+                        P{index + 1}
+                      </div>
+                    </Link>
+
+                    <div className="p-4 pb-2">
+                      <Link href={`${detailHrefBase}/${product.id}`} className="hover:underline">
+                        <h3 title={product.name} className="line-clamp-1 text-sm font-bold text-[#06201c]">{product.name}</h3>
+                      </Link>
+                      <p className="mt-1 text-xs font-semibold text-[#805900]">
+                        {product.reviewsCount !== undefined && product.reviewsCount > 0
+                          ? `${product.rating?.toFixed(1) ?? "No rating"} ★ · ${product.reviewsCount} ${product.reviewsCount === 1 ? "review" : "reviews"}`
+                          : "No ratings yet"}
+                      </p>
+                      <p className="mt-1 truncate text-xs text-[#52736a]">{product.enterprise}</p>
                     </div>
                   </div>
-                  <div className="p-4">
-                    <h3 className="text-sm font-bold text-[#06201c]">{product.name}</h3>
-                    {product.reviewsCount !== undefined ? <p className="mt-1 text-xs font-semibold text-[#805900]">{product.reviewsCount > 0 ? `${product.rating?.toFixed(1) ?? "No rating"} ★ · ${product.reviewsCount} ${product.reviewsCount === 1 ? "review" : "reviews"}` : "No ratings yet"}</p> : null}
-                    <p className="mt-1 text-sm text-[#52736a]">{product.enterprise}</p>
-                    <div className="mt-3 flex items-center justify-between">
-                      <span className="text-sm font-bold text-[#06201c]">{product.price}</span>
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-bold ${
-                          product.status === "Active"
-                            ? "bg-[#e8f6ee] text-[#16825b]"
-                            : product.status === "Deactivated"
-                              ? "bg-[#fff1f0] text-[#b42318]"
-                            : "bg-[#f1f4f3] text-[#6b7f79]"
-                        }`}
-                      >
-                        {product.status}
-                      </span>
+
+                  <div className="border-t border-[#edf3f0] px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-sm font-bold text-[#06201c]">{product.price}</span>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            product.status === "Active"
+                              ? "bg-[#e8f6ee] text-[#16825b]"
+                              : product.status === "Deactivated"
+                                ? "bg-[#fff1f0] text-[#b42318]"
+                                : "bg-[#f1f4f3] text-[#6b7f79]"
+                          }`}
+                        >
+                          {product.status}
+                        </span>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5 text-[#52736a]">
+                        <Link
+                          href={`${detailHrefBase}/${product.id}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-full border border-[#d7e5df] transition hover:bg-[#f4faf7] hover:text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
+                          aria-label={`View ${product.name}`}
+                          title="View Details"
+                        >
+                          <EyeIcon />
+                        </Link>
+                        {!readOnly ? (
+                          <Link
+                            href={`${editHrefBase}/${product.id}/edit`}
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#d7e5df] transition hover:bg-[#f4faf7] hover:text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
+                            aria-label={`Edit ${product.name}`}
+                            title="Edit Product"
+                          >
+                            <EditIcon />
+                          </Link>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 </article>

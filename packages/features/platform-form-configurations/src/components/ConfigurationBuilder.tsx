@@ -14,6 +14,7 @@ import { getTrainingCompositeFieldDefinition } from "../model/training-composite
 import { getTrainingDefaultPlaceholder } from "../model/form-configuration.mock";
 import { validateFormConfiguration } from "../model/form-configuration-validation";
 import { isRemovedCreateEventField } from "../model/removed-form-fields";
+import { friendlyTrainingFormConfigurationError } from "../model/training-form-configuration-errors";
 import type { ConfiguredField, CoreFieldRegistryItem, FormConfiguration, FormRenderer, FormSection } from "../model/form-configuration.types";
 import { AssignmentEditor, type AssignmentTenantOption } from "./AssignmentEditor";
 import { ConfigurationPreview } from "./ConfigurationPreview";
@@ -375,9 +376,14 @@ export function ConfigurationBuilder({ initialConfiguration, coreFieldRegistry, 
       setPersistedTenantIds([...savedConfiguration.tenantIds]);
       setPersistedEnterpriseIds([...(savedConfiguration.enterpriseIds ?? [])]);
       const warningCount = allValidationIssues.length;
-      setFeedback(action === "save" && warningCount ? `Draft saved with ${warningCount} configuration warning${warningCount === 1 ? "" : "s"}.` : action === "save" ? "Configuration saved." : detailsCopy.publishedSuccessfully);
+      const successCopy = action === "publish"
+        ? detailsCopy.publishedSuccessfully
+        : configuration.type === "training"
+          ? trainingFormConfigurationCopy.saveSuccess
+          : "Configuration saved.";
+      setFeedback(action === "save" && warningCount ? `Draft saved with ${warningCount} configuration warning${warningCount === 1 ? "" : "s"}.` : successCopy);
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to save this configuration."); }
+    } catch (reason) { setError(friendlyTrainingFormConfigurationError(reason, action)); }
     finally { persistInFlightRef.current = false; }
   };
   const persistAssignments = async () => {
@@ -390,7 +396,7 @@ export function ConfigurationBuilder({ initialConfiguration, coreFieldRegistry, 
       setPersistedTenantIds([...savedTenantIds]);
       setConfiguration((current) => ({ ...current, tenantIds: [...savedTenantIds] }));
       setFeedback("Assignments saved.");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to save assignments."); }
+    } catch (reason) { setError(friendlyTrainingFormConfigurationError(reason, "assignments")); }
     finally { setIsPersistingTenantAssignments(false); }
   };
   const persistEnterpriseAssignments = async () => {
@@ -403,7 +409,7 @@ export function ConfigurationBuilder({ initialConfiguration, coreFieldRegistry, 
       setPersistedEnterpriseIds([...savedEnterpriseIds]);
       setConfiguration((current) => ({ ...current, enterpriseIds: [...savedEnterpriseIds] }));
       setFeedback("Enterprise assignments saved.");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to save enterprise assignments."); }
+    } catch (reason) { setError(friendlyTrainingFormConfigurationError(reason, "assignments")); }
     finally { setIsPersistingEnterpriseAssignments(false); }
   };
   const updateField = (localId: string, patch: Partial<ConfiguredField>) => update({ fields: configuration.fields.map((field) => field.localId === localId ? { ...field, ...patch } : field) });

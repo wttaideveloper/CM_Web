@@ -11,6 +11,9 @@ test("Finance navigation exposes Enterprise Payments, Refunds, Invoices, Settlem
     { label: "Refunds", href: "/admin/finance/refunds", owner: "enterprise-admin" },
     { label: "Invoices", href: "/admin/finance/invoices", owner: "enterprise-admin" },
     { label: "Settlements", href: "/admin/finance/settlements", owner: "enterprise-admin" },
+    { label: "Agreements", href: "/admin/finance/agreements", owner: "enterprise-admin" },
+    { label: "Subscriptions", href: "/admin/finance/subscriptions", owner: "enterprise-admin" },
+    { label: "Coupons", href: "/admin/finance/coupons", owner: "enterprise-admin" },
     { label: "Reports", href: "/admin/finance/reports", owner: "enterprise-admin" },
     { label: "Tax Profile", href: "/admin/finance/tax-profile", owner: "enterprise-admin" },
   ]);

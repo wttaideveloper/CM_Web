@@ -1,3 +1,4 @@
+import { CommerceApiError } from "@ihp/commerce";
 import type { MerchantTaxProfileResponse } from "@ihp/commerce";
 
 export type EnterpriseMerchantTaxProfile = MerchantTaxProfileResponse;
@@ -13,6 +14,8 @@ export function parseEnterpriseMerchantTaxProfile(value: unknown, authenticatedT
     || !isNullableString(value.tax_id_type)
     || !isNullableString(value.legal_name)
     || !isNullableString(value.address)
+    || !(value.postal_code === undefined || isNullableString(value.postal_code))
+    || (typeof value.postal_code === "string" && value.postal_code.length > 20)
     || typeof value.is_tax_registered !== "boolean"
     || typeof value.tenant_id !== "string"
     || !UUID_PATTERN.test(value.tenant_id)
@@ -27,6 +30,7 @@ export function parseEnterpriseMerchantTaxProfile(value: unknown, authenticatedT
     tax_id_type: value.tax_id_type,
     legal_name: value.legal_name,
     address: value.address,
+    postal_code: value.postal_code ?? null,
     is_tax_registered: value.is_tax_registered,
     tenant_id: value.tenant_id,
     updated_at: value.updated_at,
@@ -51,6 +55,16 @@ export function isMissingEnterpriseMerchantTaxProfile(error: unknown): boolean {
     && error.message === MERCHANT_TAX_PROFILE_MISSING_DETAIL;
 }
 
+/** Maps validation failures to helpful copy without exposing API error details. */
+export function merchantTaxProfileSaveErrorKey(error: unknown): "merchantTaxProfileInvalidState" | "merchantTaxProfileInvalidDetails" | "merchantTaxProfileSaveFailed" {
+  if (error instanceof CommerceApiError && error.status === 422 && error.errorDetail?.code === "invalid_state") {
+    return "merchantTaxProfileInvalidState";
+  }
+  return error instanceof Error && "status" in error && error.status === 422
+    ? "merchantTaxProfileInvalidDetails"
+    : "merchantTaxProfileSaveFailed";
+}
+
 /** Resolves the UI state without interpreting unrelated failures as an absent profile. */
 export function getEnterpriseMerchantTaxProfileState(input: {
   isLoading: boolean;
@@ -68,6 +82,7 @@ export function merchantTaxProfileDisplayFields(profile: EnterpriseMerchantTaxPr
   return [
     { key: "merchantCountry", value: profile.country },
     { key: "merchantState", value: profile.state ?? "" },
+    { key: "merchantPostalCode", value: profile.postal_code ?? "" },
     { key: "merchantTaxId", value: profile.tax_id ?? "" },
     { key: "merchantTaxIdType", value: profile.tax_id_type ?? "" },
     { key: "merchantLegalName", value: profile.legal_name ?? "" },

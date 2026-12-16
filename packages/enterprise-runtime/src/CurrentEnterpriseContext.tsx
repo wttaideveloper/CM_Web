@@ -93,8 +93,13 @@ export function CurrentEnterpriseProvider({ children }: { children: ReactNode })
   return <CurrentEnterpriseContext.Provider value={value}>{children}</CurrentEnterpriseContext.Provider>;
 }
 
+/** Returns the current enterprise context when present; intended for Platform surfaces without an Enterprise tenant scope. */
+export function useOptionalCurrentEnterprise(): CurrentEnterpriseContextValue | null {
+  return useContext(CurrentEnterpriseContext);
+}
+
 export function useCurrentEnterprise() {
-  const context = useContext(CurrentEnterpriseContext);
+  const context = useOptionalCurrentEnterprise();
 
   if (!context) {
     throw new Error("useCurrentEnterprise must be used within CurrentEnterpriseProvider.");

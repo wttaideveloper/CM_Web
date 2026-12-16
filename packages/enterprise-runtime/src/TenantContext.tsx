@@ -69,9 +69,14 @@ export function TenantProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** Returns tenant state when a TenantProvider is mounted; Platform surfaces may render without one. */
+export function useOptionalTenant() {
+  return useContext(TenantContext);
+}
+
 /** Returns the server-derived tenant state; consumers must render beneath TenantProvider. */
 export function useTenant() {
-  const context = useContext(TenantContext);
+  const context = useOptionalTenant();
 
   if (!context) {
     throw new Error("useTenant must be used within TenantProvider.");

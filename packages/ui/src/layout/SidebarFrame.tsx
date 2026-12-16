@@ -15,7 +15,7 @@ export default function SidebarFrame({
 
       <div
         className={`fixed inset-0 z-40 lg:hidden ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"}`}
-        aria-hidden={!mobileOpen}
+        inert={!mobileOpen}
       >
         <button
           type="button"

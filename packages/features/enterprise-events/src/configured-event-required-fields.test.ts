@@ -185,3 +185,18 @@ test("Free Events do not require the hidden Event currency field", () => {
     currency: ["Event currency is required."],
   });
 });
+
+test("non-finite numeric custom values such as NaN are treated as missing", () => {
+  const stalls = field({
+    source: "custom",
+    core_key: null,
+    stable_key: "exhibition_stalls",
+    label: "Number of Exhibition Stalls",
+    renderer: "number",
+    value_type: "number",
+  });
+  assert.deepEqual(validateRequiredConfiguredEventFields(configuration(stalls), emptyValues, { exhibition_stalls: Number.NaN }), {
+    exhibition_stalls: ["Number of Exhibition Stalls is required."],
+  });
+  assert.deepEqual(validateRequiredConfiguredEventFields(configuration(stalls), emptyValues, { exhibition_stalls: 12 }), {});
+});

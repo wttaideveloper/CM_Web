@@ -6,6 +6,7 @@ export { default as ProductEditScreen } from "./screens/ProductEditScreen";
 export * from "./services/product.service";
 export * from "./services/product-order.service";
 export * from "./types/product.types";
+export * from "./utils/product-image.utils";
 export * from "./types/product-order.types";
 export * from "./types/product-screen-config.types";
 export { productTaxClassEnglish } from "./product-tax-class.en";

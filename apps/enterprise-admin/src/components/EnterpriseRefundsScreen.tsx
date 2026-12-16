@@ -2,12 +2,16 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { CommerceApiError, listRefunds, type RefundResponse } from "@ihp/commerce";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
+import { DateCell, ShortId } from "@ihp/ui";
 
-import { assertEnterpriseRefundListTenant, buildEnterpriseRefundParams, enterpriseFinanceAmount, enterpriseFinanceDate, enterpriseFinancePageCount, enterpriseRefundStatusLabel, enterpriseRefundsInvoicesQueryKeys, hasEnterpriseFinanceScope, normalizeEnterpriseFinancePage, ENTERPRISE_FINANCE_PAGE_SIZE, type EnterpriseRefundFilters } from "@/lib/enterprise-refunds-invoices";
+import { assertEnterpriseRefundListTenant, buildEnterpriseRefundParams, enterpriseFinanceAmount, enterpriseFinancePageCount, enterpriseRefundFiltersFromQuery, enterpriseRefundStatusLabel, enterpriseRefundsInvoicesQueryKeys, hasEnterpriseFinanceScope, normalizeEnterpriseFinancePage, ENTERPRISE_FINANCE_PAGE_SIZE, type EnterpriseRefundFilters } from "@/lib/enterprise-refunds-invoices";
+import EnterpriseCustomerDisplay from "./EnterpriseCustomerDisplay";
 import EnterpriseRefundDetailsPanel from "./EnterpriseRefundDetailsPanel";
 import { FinanceRecordError, FinanceRecordPager } from "./EnterpriseFinanceRecordStates";
+import EnterpriseSearchableSelectField from "./EnterpriseSearchableSelectField";
 
 const REQUEST_OPTIONS = { baseUrl: "/api/enterprise-commerce" } as const;
 const EMPTY_FILTERS: EnterpriseRefundFilters = { status: "", paymentId: "", dateFrom: "", dateTo: "", overdue: "" };
@@ -15,10 +19,16 @@ const EMPTY_FILTERS: EnterpriseRefundFilters = { status: "", paymentId: "", date
 /** Renders backend-paginated, read-only refunds for the authenticated enterprise. */
 export default function EnterpriseRefundsScreen({ accountId, tenantId, enterpriseId, enterpriseName }: { accountId: string | null; tenantId: string | null; enterpriseId: string; enterpriseName: string }) {
   const { t } = useTranslation("enterpriseFinanceRecords");
-  const [draft, setDraft] = useState(EMPTY_FILTERS);
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const searchParams = useSearchParams();
+  const [initialFilters] = useState(() => enterpriseRefundFiltersFromQuery(searchParams));
+  const [draft, setDraft] = useState(initialFilters);
+  const [filters, setFilters] = useState(initialFilters);
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const detailsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (selectedId) detailsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [selectedId]);
   const params = useMemo(() => buildEnterpriseRefundParams(filters, page), [filters, page]);
   const queryKeys = useMemo(() => accountId && tenantId ? enterpriseRefundsInvoicesQueryKeys(accountId, tenantId, enterpriseId) : null, [accountId, tenantId, enterpriseId]);
   const query = useQuery({
@@ -38,15 +48,28 @@ export default function EnterpriseRefundsScreen({ accountId, tenantId, enterpris
   const pageCount = enterpriseFinancePageCount(data?.total ?? 0, data?.page_size ?? ENTERPRISE_FINANCE_PAGE_SIZE);
 
   return <main className="min-w-0 space-y-5 bg-white p-4 sm:p-6 lg:p-8">
-    <header><p className="text-xs font-bold uppercase tracking-[0.15em] text-[#7f9d94]">{t("refundsTitle")}</p><h1 className="mt-1 text-2xl font-extrabold text-[#06201c]">{t("refundsTitle")}</h1><p className="mt-2 max-w-3xl text-sm text-[#52736a]">{t("refundsDescription", { enterprise: enterpriseName })}</p></header>
+    <header><p className="text-xs font-bold uppercase tracking-[0.15em] text-[#52736a]">{t("refundsTitle")}</p><h1 className="mt-1 text-2xl font-extrabold text-[#06201c]">{t("refundsTitle")}</h1><p className="mt-2 max-w-3xl text-sm text-[#52736a]">{t("refundsDescription", { enterprise: enterpriseName })}</p></header>
     <form onSubmit={submit} aria-labelledby="enterprise-refund-filters-heading" className="rounded-2xl border border-[#e1ebe6] bg-white p-4 shadow-sm sm:p-5">
       <h2 id="enterprise-refund-filters-heading" className="text-base font-bold text-[#06201c]">{t("refundsFilters")}</h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <label className="text-sm font-semibold text-[#31594d]">{t("refundStatus")}<input value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" /></label>
-        <label className="text-sm font-semibold text-[#31594d]">{t("paymentId")}<input value={draft.paymentId} onChange={(event) => setDraft((current) => ({ ...current, paymentId: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" /></label>
-        <label className="text-sm font-semibold text-[#31594d]">{t("dateFrom")}<input type="date" value={draft.dateFrom} onChange={(event) => setDraft((current) => ({ ...current, dateFrom: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" /></label>
-        <label className="text-sm font-semibold text-[#31594d]">{t("dateTo")}<input type="date" value={draft.dateTo} onChange={(event) => setDraft((current) => ({ ...current, dateTo: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" /></label>
-        <label className="text-sm font-semibold text-[#31594d]">{t("overdue")}<select value={draft.overdue} onChange={(event) => setDraft((current) => ({ ...current, overdue: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] bg-white px-3 font-normal"><option value="">{t("anyOverdue")}</option><option value="true">{t("overdueYes")}</option><option value="false">{t("overdueNo")}</option></select></label>
+        <div>
+          <label className="text-sm font-semibold text-[#31594d]">{t("refundStatus")}<EnterpriseSearchableSelectField value={draft.status} options={[{ value: "", label: t("anyStatus") }, ...["requested", "approved", "processing", "completed", "rejected", "failed"].map((status) => ({ value: status, label: status.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) }))]} placeholder={t("anyStatus")} onChange={(value) => setDraft((current) => ({ ...current, status: value }))} /></label>
+        </div>
+        <div>
+          <label htmlFor="enterprise-refund-payment-id" className="text-sm font-semibold text-[#31594d]">{t("paymentId")}</label>
+          <input id="enterprise-refund-payment-id" value={draft.paymentId} onChange={(event) => setDraft((current) => ({ ...current, paymentId: event.target.value }))} placeholder={t("refundPaymentIdPlaceholder")} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal placeholder:text-[#52736a]" />
+        </div>
+        <div>
+          <label htmlFor="enterprise-refund-date-from" className="text-sm font-semibold text-[#31594d]">{t("dateFrom")}</label>
+          <input id="enterprise-refund-date-from" type="date" value={draft.dateFrom} onChange={(event) => setDraft((current) => ({ ...current, dateFrom: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+        </div>
+        <div>
+          <label htmlFor="enterprise-refund-date-to" className="text-sm font-semibold text-[#31594d]">{t("dateTo")}</label>
+          <input id="enterprise-refund-date-to" type="date" value={draft.dateTo} onChange={(event) => setDraft((current) => ({ ...current, dateTo: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+        </div>
+        <div>
+          <label className="text-sm font-semibold text-[#31594d]">{t("overdue")}<EnterpriseSearchableSelectField value={draft.overdue} options={[{ value: "", label: t("anyOverdue") }, { value: "true", label: t("overdueYes") }, { value: "false", label: t("overdueNo") }]} placeholder={t("anyOverdue")} onChange={(value) => setDraft((current) => ({ ...current, overdue: value }))} /></label>
+        </div>
       </div>
       <div className="mt-4 flex flex-wrap gap-3"><button type="submit" className="rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-bold text-white">{t("apply")}</button><button type="button" onClick={reset} className="rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#31594d]">{t("reset")}</button></div>
     </form>
@@ -56,11 +79,13 @@ export default function EnterpriseRefundsScreen({ accountId, tenantId, enterpris
       {query.isPending ? <p role="status" className="p-4 text-sm text-[#52736a]">{t("loading")}</p> : null}
       {query.isError ? <div className="m-4"><FinanceRecordError error={query.error} onRetry={() => void query.refetch()} /></div> : null}
       {data ? <>
-        {data.items.length === 0 ? <p className="m-4 rounded-xl border border-[#edf3f0] p-6 text-center text-sm text-[#52736a]">{t("noRefunds")}</p> : <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><caption className="sr-only">{t("refundsList")}</caption><thead className="border-y border-[#edf3f0] bg-[#fbfdfc] text-xs text-[#52736a]"><tr>{[t("refundId"), t("paymentId"), t("amount"), t("status"), t("reason"), t("created"), t("actions")].map((label) => <th key={label} scope="col" className="px-3 py-3">{label}</th>)}</tr></thead><tbody className="divide-y divide-[#edf3f0]">{data.items.map((refund) => <tr key={refund.id} className="align-top"><td className="max-w-52 break-all px-3 py-3 font-mono text-xs">{refund.id}</td><td className="max-w-52 break-all px-3 py-3 font-mono text-xs">{refund.payment_id}</td><td className="whitespace-nowrap px-3 py-3">{enterpriseFinanceAmount(refund.amount, refund.currency)}</td><td className="px-3 py-3">{enterpriseRefundStatusLabel(refund)}</td><td className="max-w-56 px-3 py-3">{refund.reason || t("noValue")}</td><td className="whitespace-nowrap px-3 py-3">{enterpriseFinanceDate(refund.created_at)}</td><td className="px-3 py-3"><button type="button" onClick={() => setSelectedId(refund.id)} className="whitespace-nowrap font-bold text-[#1f6a58] underline">{t("viewDetails")}</button></td></tr>)}</tbody></table></div>}
+        {data.items.length === 0 ? <p className="m-4 rounded-xl border border-[#edf3f0] p-6 text-center text-sm text-[#52736a]">{t("noRefunds")}</p> : <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><caption className="sr-only">{t("refundsList")}</caption><thead className="border-y border-[#edf3f0] bg-[#fbfdfc] text-xs text-[#52736a]"><tr>{[t("refundId"), t("paymentId"), "Customer", t("amount"), t("status"), t("reason"), t("created"), t("actions")].map((label) => <th key={label} scope="col" className="px-3 py-3">{label}</th>)}</tr></thead><tbody className="divide-y divide-[#edf3f0]">{data.items.map((refund) => <tr key={refund.id} className="align-top"><td className="whitespace-nowrap px-3 py-3"><ShortId value={refund.id} /></td><td className="whitespace-nowrap px-3 py-3"><ShortId value={refund.payment_id} /></td><td className="px-3 py-3"><EnterpriseCustomerDisplay record={refund} fallback={t("noValue")} /></td><td className="whitespace-nowrap px-3 py-3">{enterpriseFinanceAmount(refund.amount, refund.currency)}</td><td className="px-3 py-3">{enterpriseRefundStatusLabel(refund)}</td><td className="max-w-56 px-3 py-3">{refund.reason || t("noValue")}</td><td className="whitespace-nowrap px-3 py-3"><DateCell value={refund.created_at} /></td><td className="px-3 py-3"><button type="button" onClick={() => setSelectedId(refund.id)} className="whitespace-nowrap font-bold text-[#1f6a58] underline">{t("viewDetails")}</button></td></tr>)}</tbody></table></div>}
         <FinanceRecordPager page={data.page} pageCount={pageCount} total={data.total} busy={query.isFetching} onPage={setPage} />
       </> : null}
     </section>
-    {selectedId && accountId && tenantId ? <EnterpriseRefundDetailsPanel accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} refundId={selectedId} onClose={() => setSelectedId(null)} /> : null}
-    <p className="text-xs text-[#7f9d94]">{t("pageLoadingHint")}</p>
+    <div ref={detailsRef} className="scroll-mt-24">
+      {selectedId && accountId && tenantId ? <EnterpriseRefundDetailsPanel accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} refundId={selectedId} onClose={() => setSelectedId(null)} /> : null}
+    </div>
+    <p className="text-xs text-[#52736a]">{t("pageLoadingHint")}</p>
   </main>;
 }

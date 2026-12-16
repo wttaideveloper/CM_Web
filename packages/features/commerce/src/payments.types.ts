@@ -53,6 +53,9 @@ export interface PaymentResponse {
   tenant_id?: string | null;
   customer_user_id?: string | null;
   customer_email?: string | null;
+  customer_name?: string | null;
+  user_name?: string | null;
+  buyer_name?: string | null;
   provider: string;
   capture_method: string;
   item_currency: string;
@@ -74,6 +77,14 @@ export interface PaymentResponse {
   failure_message?: string | null;
   next_action?: CommerceRecord | null;
   invoice_id?: string | null;
+  payment_intent_id?: string | null;
+  client_secret?: string | null;
+  key_id?: string | null;
+  order_id?: string | null;
+  amount?: string | null;
+  name?: string | null;
+  email?: string | null;
+  test_tokens?: readonly string[] | null;
   lines: readonly PaymentLineOut[];
   tax_breakdown: readonly TaxBreakdownRow[];
   reverse_charge?: boolean;
@@ -91,7 +102,41 @@ export interface PaymentResponse {
   actions?: readonly string[];
 }
 
+/** Exact response contract for GET /billing/policy. */
+export interface PaymentPolicyResponse {
+  enterprise_gateway_selection: boolean;
+  platform_gateway: "stripe" | "razorpay" | "paypal" | "plaid" | "test";
+  settlement_mode: "manual" | "automatic";
+  hold_days: number;
+  saved_methods_enabled: boolean;
+}
+
+/** Exact response contract for GET /billing/payments/{payment_id}/eligibility. */
+export interface PaymentEligibilityResponse {
+  eligible: boolean;
+  eligible_at: string | null;
+  reasons: readonly string[];
+}
+
 export type PaymentListResponse = CommercePageResponse<PaymentResponse>;
 
 /** The deployed gateway transaction endpoint has an unconstrained JSON response schema. */
 export type PaymentGatewayTransactionHistory = CommerceJsonValue;
+
+/** Payment verification payload variants for POST /payments/{id}/verify. */
+export type PaymentVerifyPayload =
+  | { payment_intent_id: string }
+  | { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
+  | { test_token: string };
+
+/** Known payment statuses returned by the Payments API. */
+export type PaymentStatus =
+  | "succeeded"
+  | "authorized"
+  | "processing"
+  | "requires_action"
+  | "requires_payment_method"
+  | "failed"
+  | "review"
+  | "cancelled"
+  | "expired";

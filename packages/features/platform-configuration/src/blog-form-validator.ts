@@ -92,7 +92,7 @@ export function validateFieldConfiguration(field: SchemaFieldItem): string | nul
     const isTagsField = field.key === "tags" || field.key === "article_tags" || field.label?.trim().toLowerCase() === "tags";
     if (isCategoryField || isTagsField) return null;
 
-    const configuredOptions = field.key === "post_type" ? "Blog, News" : validation.options;
+    const configuredOptions = field.key === "post_type" ? "Blog, News, Blog & News" : validation.options;
     const options = typeof configuredOptions === "string"
       ? configuredOptions.split(",").map((option) => option.trim()).filter(Boolean)
       : Array.isArray(configuredOptions)

@@ -2,18 +2,35 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { InvoiceResponse, RefundResponse } from "@ihp/commerce";
 
-import { assertEnterpriseInvoiceListTenant, assertEnterpriseInvoiceTemplateTenant, assertEnterpriseInvoiceTenant, assertEnterpriseRefundListTenant, assertEnterpriseRefundTenant, buildEnterpriseInvoiceParams, buildEnterpriseRefundParams, enterpriseFinanceAmount, enterpriseFinanceErrorKey, enterpriseFinancePageCount, enterpriseRefundsInvoicesQueryKeys, hasEnterpriseFinanceScope, normalizeEnterpriseFinancePage } from "./enterprise-refunds-invoices.ts";
+import { assertEnterpriseInvoiceListTenant, assertEnterpriseInvoiceTemplateTenant, assertEnterpriseInvoiceTenant, assertEnterpriseRefundListTenant, assertEnterpriseRefundTenant, buildEnterpriseInvoiceParams, buildEnterpriseRefundParams, enterpriseFinanceAmount, enterpriseFinanceErrorKey, enterpriseFinancePageCount, enterpriseInvoiceDateTime, enterpriseRefundFiltersFromQuery, enterpriseRefundsInvoicesQueryKeys, hasEnterpriseFinanceScope, normalizeEnterpriseFinancePage } from "./enterprise-refunds-invoices.ts";
 import { buildCommerceUrl } from "../../../../packages/features/commerce/src/commerce-url.ts";
 
 test("refund and invoice filters use page pagination and omit tenant overrides", () => {
   const refunds = buildEnterpriseRefundParams({ status: "processing", paymentId: " payment-1 ", dateFrom: "2026-01-01", dateTo: "2026-01-31", overdue: "false" }, 2);
   const invoices = buildEnterpriseInvoiceParams({ documentType: "credit_note", paymentId: "pay-2", search: " INV-1 ", dateFrom: "", dateTo: "2026-02-01" }, 3);
   assert.deepEqual(refunds, { page: 2, page_size: 25, status: "processing", payment_id: "payment-1", date_from: "2026-01-01", date_to: "2026-01-31", overdue: false });
-  assert.deepEqual(invoices, { page: 3, page_size: 25, doc_type: "credit_note", payment_id: "pay-2", search: "INV-1", date_from: undefined, date_to: "2026-02-01" });
+  assert.deepEqual(invoices, { page: 3, page_size: 25, doc_type: "credit_note", payment_id: "pay-2", search: "INV-1", date_from: undefined, date_to: "2026-02-01T23:59:59.999Z" });
   assert.equal("tenant_id" in refunds, false);
   assert.equal("tenant_id" in invoices, false);
   assert.equal(buildCommerceUrl("/refunds", refunds, "/api/enterprise-commerce"), "/api/enterprise-commerce/refunds?page=2&page_size=25&status=processing&payment_id=payment-1&date_from=2026-01-01&date_to=2026-01-31&overdue=false");
-  assert.equal(buildCommerceUrl("/invoices", invoices, "/api/enterprise-commerce"), "/api/enterprise-commerce/invoices?page=3&page_size=25&doc_type=credit_note&payment_id=pay-2&search=INV-1&date_to=2026-02-01");
+  assert.equal(buildCommerceUrl("/invoices", invoices, "/api/enterprise-commerce"), "/api/enterprise-commerce/invoices?page=3&page_size=25&doc_type=credit_note&payment_id=pay-2&search=INV-1&date_to=2026-02-01T23%3A59%3A59.999Z");
+  assert.deepEqual(buildEnterpriseInvoiceParams({ documentType: "", paymentId: "", search: "", dateFrom: "2026-02-01", dateTo: "" }, 1), { page: 1, page_size: 25, doc_type: undefined, payment_id: undefined, search: undefined, date_from: "2026-02-01T00:00:00.000Z", date_to: undefined });
+  assert.equal(enterpriseInvoiceDateTime("invalid"), undefined);
+});
+
+test("refund filters can be prefilled from a module payment link", () => {
+  const filters = enterpriseRefundFiltersFromQuery({
+    get: (key) => key === "payment_id" ? "payment-123" : null,
+  });
+
+  assert.deepEqual(filters, {
+    status: "",
+    paymentId: "payment-123",
+    dateFrom: "",
+    dateTo: "",
+    overdue: "",
+  });
+  assert.equal(buildEnterpriseRefundParams(filters, 1).payment_id, "payment-123");
 });
 
 test("finance list fallback preserves totals and requested page metadata", () => {
@@ -33,6 +50,9 @@ test("financial cache keys are account, tenant and enterprise scoped", () => {
   assert.notDeepEqual(first.refund("refund-id"), otherTenant.refund("refund-id"));
   assert.notDeepEqual(first.invoice("invoice-id"), otherEnterprise.invoice("invoice-id"));
   assert.notDeepEqual(first.invoiceTemplates, otherEnterprise.invoiceTemplates);
+  assert.deepEqual(first.coupons.list({ page: 2, page_size: 25 }).slice(0, first.coupons.all.length), first.coupons.all);
+  assert.notDeepEqual(first.coupons.list({ page: 1, state: "active" }), first.coupons.list({ page: 1, state: "inactive" }));
+  assert.notDeepEqual(first.coupons.all, otherAccount.coupons.all);
   assert.equal(hasEnterpriseFinanceScope("account-1", "tenant-1", "enterprise-1"), true);
   assert.equal(hasEnterpriseFinanceScope("account-1", null, "enterprise-1"), false);
   assert.equal(hasEnterpriseFinanceScope(null, "tenant-1", "enterprise-1"), false);

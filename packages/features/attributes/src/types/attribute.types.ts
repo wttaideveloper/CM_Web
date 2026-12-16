@@ -1,5 +1,13 @@
 export type AttributeEntityType = "enterprise" | "product" | "service";
 
+export type DynamicAttributeMedia = {
+  url: string;
+  type: "image" | "video";
+  name: string;
+  size: number;
+  mime: string;
+};
+
 export type DynamicAttributeDto = {
   id: string;
   entity_type: string;
@@ -10,6 +18,7 @@ export type DynamicAttributeDto = {
   is_required?: boolean;
   status?: string;
   created_at?: string;
+  media?: DynamicAttributeMedia[];
 };
 
 export type CreateDynamicAttributePayload = {
@@ -18,10 +27,12 @@ export type CreateDynamicAttributePayload = {
   attribute_name: string;
   attribute_value: string;
   attribute_type: string;
+  media?: DynamicAttributeMedia[];
 };
 
 export type UpdateDynamicAttributePayload = Partial<{
   attribute_name: string;
   attribute_value: string;
   attribute_type: string;
+  media: DynamicAttributeMedia[];
 }>;

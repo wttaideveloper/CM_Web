@@ -6,14 +6,14 @@ import { useParams } from "next/navigation";
 
 import { getTrainingById } from "@ihp/enterprise-trainings";
 import type { TrainingDetail } from "@ihp/enterprise-trainings";
+import { formatTrainingDateTimeWithTime, formatTrainingScheduleRange } from "@ihp/shared";
 
 function displayValue(value: string | null | undefined): string {
   return typeof value === "string" && value.trim() ? value.trim() : "Not provided";
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value || !Number.isFinite(Date.parse(value))) return "Not provided";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
+  return formatTrainingDateTimeWithTime(value, null, "Not provided");
 }
 
 function humanize(value: string | null | undefined): string {
@@ -77,6 +77,16 @@ export default function PlatformTrainingDetailsScreen() {
   const objectives = getLearningObjectives(training);
   const faqs = Array.isArray(training.faqs) ? training.faqs.map(getFaqValue).filter(Boolean) : [];
   const instructorName = training.instructor?.name ?? training.instructor_name;
+  const scheduleRecord = training as unknown as Record<string, unknown>;
+  const startTime = typeof scheduleRecord.start_time === "string" ? scheduleRecord.start_time : null;
+  const endTime = typeof scheduleRecord.end_time === "string" ? scheduleRecord.end_time : null;
+  const hasSchedule = Boolean(training.start_date || training.end_date || startTime || endTime);
+  const schedule = formatTrainingScheduleRange({
+    startDate: training.start_date,
+    startTime,
+    endDate: training.end_date,
+    endTime,
+  }, "Not provided");
 
   return (
     <div className="w-full">
@@ -93,8 +103,11 @@ export default function PlatformTrainingDetailsScreen() {
           </div>
 
           <dl className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            <DetailItem label="Starts" value={formatDate(training.start_date)} />
-            <DetailItem label="Ends" value={formatDate(training.end_date)} />
+            {hasSchedule ? <DetailItem label="Schedule" value={schedule} /> : null}
+            <DetailItem label="Starts" value={formatTrainingDateTimeWithTime(training.start_date, startTime, "Not provided")} />
+            <DetailItem label="Ends" value={formatTrainingDateTimeWithTime(training.end_date, endTime, "Not provided")} />
+            <DetailItem label="Enrolment opens" value={formatDate(training.enrolment_start)} />
+            <DetailItem label="Enrolment closes" value={formatDate(training.enrolment_end)} />
             <DetailItem label="Instructor" value={displayValue(instructorName)} />
             {showsVenue(training.delivery_mode) ? <DetailItem label="Venue" value={displayValue(training.venue)} /> : null}
             <DetailItem label="Price" value={training.price ? `${training.price} ${training.currency ?? ""}`.trim() : "Not provided"} />

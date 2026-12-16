@@ -166,7 +166,7 @@ function SidebarContent({
                 className={`mb-2 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[11px] font-bold uppercase tracking-[0.22em] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f5d4a] focus-visible:ring-offset-2 ${
                   group.items.some((item) => isActive(currentPath, item))
                     ? "bg-[#e9f4ee] text-[#0f5d4a]"
-                    : "text-[#8ca69e] hover:bg-[#f4faf7] hover:text-[#0f5d4a]"
+                    : "text-[#52736a] hover:bg-[#f4faf7] hover:text-[#0f5d4a]"
                 }`}
               >
                 {group.icon ? (
@@ -185,7 +185,7 @@ function SidebarContent({
                 </svg>
               </button>
             ) : (
-              <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-[0.22em] text-[#8ca69e]">
+              <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-[0.22em] text-[#52736a]">
                 {group.title}
               </p>
             )}

@@ -6,7 +6,7 @@ import {
   platformNavigationGroups,
   type PlatformNavigationItem,
 } from "@ihp/platform-layout";
-import { PlatformApprovalDataProvider, PlatformEnterpriseReadProvider, usePendingEventApprovalCount, usePendingTrainingApprovalCount } from "@ihp/platform-configuration";
+import { getPendingEbooks, PlatformApprovalDataProvider, PlatformEnterpriseReadProvider, usePendingEventApprovalCount, usePendingTrainingApprovalCount } from "@ihp/platform-configuration";
 import { getPlatformEnterpriseById } from "@ihp/platform-enterprises";
 import { listAdminBlogQueue } from "@ihp/shared";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -56,6 +56,7 @@ const platformOwnedNavigationRoutes = new Set([
   "/blog-forms",
   "/blog-form-builder",
   "/blog-posts",
+  "/blog-engagement",
   "/blog-approval-queue",
   "/blog-categories",
   "/blog-governance",
@@ -125,6 +126,16 @@ function PlatformAdminShellContent({ children }: { children: ReactNode }) {
     retry: 1,
     refetchInterval: 30_000,
   });
+  const pendingEbookApprovals = useQuery({
+    queryKey: ["platform", "ebook-approval-queue", "pending-count"],
+    queryFn: async () => {
+      const res = await getPendingEbooks(1, 1);
+      return res.total;
+    },
+    staleTime: 10_000,
+    retry: 1,
+    refetchInterval: 30_000,
+  });
   const pendingEnterpriseRequests = useQuery({
     queryKey: ["platform", "tenant-applications", "under-review-count"],
     queryFn: getPendingEnterpriseRequestCount,
@@ -159,7 +170,9 @@ function PlatformAdminShellContent({ children }: { children: ReactNode }) {
   const navigationGroups = useMemo(() => {
     const approvalBadge = pendingEventApprovals.data?.pagination.total !== undefined
       && pendingTrainingApprovals.data?.pagination.total !== undefined
-      ? pendingEventApprovals.data.pagination.total + pendingTrainingApprovals.data.pagination.total
+      ? pendingEventApprovals.data.pagination.total
+        + pendingTrainingApprovals.data.pagination.total
+        + (pendingEbookApprovals.data ?? 0)
       : 0;
     return platformNavigationGroups.map((group) => ({
       ...group,
@@ -181,6 +194,7 @@ function PlatformAdminShellContent({ children }: { children: ReactNode }) {
   }, [
     pendingEventApprovals.data,
     pendingTrainingApprovals.data,
+    pendingEbookApprovals.data,
     pendingEnterpriseRequests.data,
     pendingBlogApprovals.data,
   ]);
@@ -193,6 +207,7 @@ function PlatformAdminShellContent({ children }: { children: ReactNode }) {
       approvalNotifications={{
         eventCount: pendingEventApprovals.data?.pagination.total ?? null,
         trainingCount: pendingTrainingApprovals.data?.pagination.total ?? null,
+        ebookCount: pendingEbookApprovals.data ?? null,
         approvalQueueHref: "/approval-queue",
         enterpriseRequestCount: pendingEnterpriseRequests.data ?? null,
         tenantApplicationsHref: "/tenant-applications",

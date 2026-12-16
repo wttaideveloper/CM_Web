@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getAdminBlogGovernance,
   getAdminBlogGovernanceAudit,
+  listAdminBlogPosts,
   resetAdminBlogGovernance,
   saveStoredGovernanceResponse,
   updateAdminBlogGovernanceModule,
@@ -98,6 +99,21 @@ export default function PlatformBlogGovernanceScreen() {
     staleTime: 15_000,
     enabled: activeTab === "audit",
   });
+
+  // Query: Affected post count for live card impact & disable preview
+  const postsImpactQuery = useQuery({
+    queryKey: ["cms", "governance", "impact"],
+    queryFn: () => listAdminBlogPosts({ page: 1, pageSize: 100 }),
+    staleTime: 30_000,
+    enabled: activeTab === "controls" || Boolean(confirmDisableTarget),
+  });
+  const modulePostCount = (moduleKey: BlogModuleKey) =>
+    (postsImpactQuery.data?.items ?? []).filter(
+      (post) => (post.module ?? "general") === moduleKey,
+    ).length;
+  const affectedPostCount = confirmDisableTarget
+    ? modulePostCount(confirmDisableTarget.key)
+    : 0;
 
   // Mutation: Enable or disable one module (PATCH /api/v1/cms/blogs/admin/governance/{module})
   const toggleMutation = useMutation({
@@ -363,9 +379,16 @@ export default function PlatformBlogGovernanceScreen() {
                       {item.description}
                     </p>
 
-                    <div className="mt-4 border-t border-[#edf3f0] pt-3 text-xs text-[#52736a]">
-                      <span className="font-semibold text-slate-700">Scope:</span>{" "}
-                      {item.impact}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#edf3f0] pt-3 text-xs text-[#52736a]">
+                      <div>
+                        <span className="font-semibold text-slate-700">Scope:</span>{" "}
+                        {item.impact}
+                      </div>
+                      {postsImpactQuery.data && (
+                        <span className="shrink-0 rounded-full border border-[#d7e5df] bg-[#f8fbf9] px-2.5 py-0.5 text-[11px] font-semibold text-[#175245]">
+                          {modulePostCount(item.key)} {modulePostCount(item.key) === 1 ? "article" : "articles"}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -442,9 +465,16 @@ export default function PlatformBlogGovernanceScreen() {
                       {item.description}
                     </p>
 
-                    <div className="mt-4 border-t border-[#edf3f0] pt-3 text-xs text-[#52736a]">
-                      <span className="font-semibold text-slate-700">Scope:</span>{" "}
-                      {item.impact}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#edf3f0] pt-3 text-xs text-[#52736a]">
+                      <div>
+                        <span className="font-semibold text-slate-700">Scope:</span>{" "}
+                        {item.impact}
+                      </div>
+                      {postsImpactQuery.data && (
+                        <span className="shrink-0 rounded-full border border-[#d7e5df] bg-[#f8fbf9] px-2.5 py-0.5 text-[11px] font-semibold text-[#175245]">
+                          {modulePostCount(item.key)} {modulePostCount(item.key) === 1 ? "article" : "articles"}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -615,6 +645,11 @@ export default function PlatformBlogGovernanceScreen() {
                   in Enterprise Admin and Customer Mobile.
                 </p>
                 <div className="mt-3 rounded-xl border border-[#b6dfce] bg-[#eff8f3] p-3 text-xs font-semibold text-[#175245]">
+                  {!postsImpactQuery.isLoading && postsImpactQuery.data && (
+                    <p className="mb-1 text-[#06201c]">
+                      Impact: {affectedPostCount} existing {affectedPostCount === 1 ? "article" : "articles"} in this module will be hidden from Enterprise Admin &amp; Mobile.
+                    </p>
+                  )}
                   Past articles remain completely safe and will not be deleted.
                   Re-enabling this module will restore them immediately.
                 </div>

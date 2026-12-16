@@ -1,11 +1,18 @@
 export const settlementStatusPreviewStates = ["pending", "processing", "completed", "failed", "cancelled"] as const;
 
-export const settlementStatusLabels: Record<(typeof settlementStatusPreviewStates)[number], string> = {
+export const settlementStatusLabels: Record<string, string> = {
   pending: "Pending",
   processing: "Processing",
   completed: "Completed",
   failed: "Failed",
   cancelled: "Cancelled",
+  canceled: "Cancelled",
+  paid: "Paid",
+  succeeded: "Paid",
+  on_hold: "On hold",
+  review: "Review required",
+  requires_action: "Action required",
+  expired: "Expired",
 };
 
 export const settlementActionNames = [
@@ -56,10 +63,15 @@ export type SettlementPreview = {
 /** No settlement records are fabricated before the documented settlement APIs are connected. */
 export const settlementPreviews: readonly SettlementPreview[] = [];
 
-/** Returns a known label and preserves unknown backend statuses without rejecting them. */
+/** Converts backend settlement states into readable labels without exposing enum syntax. */
 export function getSettlementStatusLabel(status: string): string {
-  const normalizedStatus = status.toLowerCase() as keyof typeof settlementStatusLabels;
-  return settlementStatusLabels[normalizedStatus] ?? status;
+  const normalizedStatus = status.trim().toLowerCase();
+  const knownLabel = Object.prototype.hasOwnProperty.call(settlementStatusLabels, normalizedStatus)
+    ? settlementStatusLabels[normalizedStatus]
+    : undefined;
+  if (knownLabel) return knownLabel;
+  if (!normalizedStatus) return "Unknown";
+  return normalizedStatus.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 /** Maps operation codes to labels without enabling a financial mutation locally. */

@@ -13,7 +13,8 @@ export class TrainingApprovalError extends Error {
 /** Supported Super Admin Training approval decisions. */
 export type TrainingApprovalDecision = "approve" | "request_changes" | "reject";
 
-const trainingsBasePath = "/api/v1/trainings/";
+/** All Super Admin dossier reads and mutations go through this bearer-token BFF. */
+export const trainingApprovalsBffBasePath = "/api/platform-super-admin/training-approvals";
 
 /** Base path for the admin approval endpoints. Platform Admin passes its bearer-token BFF
  * (`/api/platform-super-admin/training-approvals`); the cookie rewrite is the default. */
@@ -27,10 +28,13 @@ async function parseTraining(response: Response): Promise<TrainingApprovalReview
 }
 
 /** Loads the validated Training dossier used by the Platform Admin approval review. */
-export async function getTrainingApprovalReview(trainingId: string): Promise<TrainingApprovalReview> {
+export async function getTrainingApprovalReview(
+  trainingId: string,
+  basePath: string = trainingApprovalsBffBasePath,
+): Promise<TrainingApprovalReview> {
   const response = await fetch(
-    `${trainingsBasePath}${encodeURIComponent(trainingId)}`,
-    { credentials: "include" },
+    `${basePath}/${encodeURIComponent(trainingId)}`,
+    { credentials: "include", cache: "no-store" },
   );
   return parseTraining(response);
 }
@@ -89,9 +93,12 @@ export interface ModerationHistoryEntry {
 }
 
 /** Loads moderation / approval history for a Training. Response schema is undocumented; returns whatever the backend sends. */
-export async function getTrainingModerationHistory(trainingId: string): Promise<ModerationHistoryEntry[]> {
+export async function getTrainingModerationHistory(
+  trainingId: string,
+  basePath: string = trainingApprovalsBffBasePath,
+): Promise<ModerationHistoryEntry[]> {
   const response = await fetch(
-    `/api/v1/trainings/${encodeURIComponent(trainingId)}/moderation-history`,
+    `${basePath}/${encodeURIComponent(trainingId)}/moderation-history`,
     { credentials: "include", cache: "no-store" },
   );
   if (!response.ok) return [];
@@ -107,21 +114,90 @@ export function useHistoricalTrainingFormConfigurationVersion(
   configurationId: string | null | undefined,
   versionId: string | null | undefined,
   trainingId?: string,
+  basePath: string = trainingApprovalsBffBasePath,
 ) {
   return useQuery({
-    queryKey: ["platform", "training-approval", "form-version", configurationId ?? "", versionId ?? "", trainingId ?? ""],
+    queryKey: ["platform", "training-approval", "form-version", basePath, configurationId ?? "", versionId ?? "", trainingId ?? ""],
     queryFn: async () => {
+      // 1. Direct version lookup if both configurationId and versionId are known
       if (configurationId && versionId) {
-        const res = await fetch(`/api/platform-super-admin/training-form-configurations/${encodeURIComponent(configurationId)}/versions/${encodeURIComponent(versionId)}`, { credentials: "include", cache: "no-store" });
-        if (res.ok) return (await res.json()) as Record<string, unknown>;
+        try {
+          const res = await fetch(`/api/platform-super-admin/training-form-configurations/${encodeURIComponent(configurationId)}/versions/${encodeURIComponent(versionId)}`, { credentials: "include", cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data && typeof data === "object") return data as Record<string, unknown>;
+          }
+        } catch {
+          // continue fallback
+        }
       }
+
+      // 2. Training-specific historical endpoints through BFF
       if (trainingId) {
-        const res = await fetch(`/api/v1/trainings/${encodeURIComponent(trainingId)}/form-configuration`, { credentials: "include", cache: "no-store" });
-        if (res.ok) return (await res.json()) as Record<string, unknown>;
+        for (const suffix of ["form/common", "form-configuration"]) {
+          try {
+            const res = await fetch(`${basePath}/${encodeURIComponent(trainingId)}/${suffix}`, { credentials: "include", cache: "no-store" });
+            if (res.ok) {
+              const data = await res.json().catch(() => null);
+              if (data && typeof data === "object") return data as Record<string, unknown>;
+            }
+          } catch {
+            // continue fallback
+          }
+        }
       }
+
+      // 3. Look up via platform training form configurations (resolves versionId or active configuration)
+      try {
+        const listRes = await fetch("/api/platform-super-admin/training-form-configurations", { credentials: "include", cache: "no-store" });
+        if (listRes.ok) {
+          const configs = (await listRes.json().catch(() => null)) as Array<Record<string, unknown>> | null;
+          if (Array.isArray(configs) && configs.length > 0) {
+            if (versionId) {
+              for (const cfg of configs) {
+                const cfgId = typeof cfg.id === "string" ? cfg.id : null;
+                if (!cfgId) continue;
+                try {
+                  const verRes = await fetch(`/api/platform-super-admin/training-form-configurations/${encodeURIComponent(cfgId)}/versions/${encodeURIComponent(versionId)}`, { credentials: "include", cache: "no-store" });
+                  if (verRes.ok) {
+                    const verData = await verRes.json().catch(() => null);
+                    if (verData && typeof verData === "object") return verData as Record<string, unknown>;
+                  }
+                } catch {
+                  // continue
+                }
+              }
+            }
+            const activeConfig = configs.find((c) => c.is_active === true) ?? configs.find((c) => c.scope === "global") ?? configs[0];
+            if (activeConfig && typeof activeConfig.id === "string") {
+              const detailRes = await fetch(`/api/platform-super-admin/training-form-configurations/${encodeURIComponent(activeConfig.id)}`, { credentials: "include", cache: "no-store" });
+              if (detailRes.ok) {
+                const detailData = await detailRes.json().catch(() => null);
+                if (detailData && typeof detailData === "object") return detailData as Record<string, unknown>;
+              }
+            }
+          }
+        }
+      } catch {
+        // continue fallback
+      }
+
+      // 4. Try public/rewritten active endpoints as final fallback
+      for (const activePath of ["/api/v1/trainings/form/common", "/api/v1/trainings/form-configuration/active", "/api/v1/training-form-configurations/active"]) {
+        try {
+          const res = await fetch(activePath, { credentials: "include", cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data && typeof data === "object") return data as Record<string, unknown>;
+          }
+        } catch {
+          // continue
+        }
+      }
+
       return null;
     },
-    enabled: Boolean((configurationId && versionId) || trainingId),
+    enabled: Boolean(configurationId || versionId || trainingId),
     retry: 1,
     staleTime: 5 * 60 * 1000,
   });

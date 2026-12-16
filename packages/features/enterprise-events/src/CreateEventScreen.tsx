@@ -7,6 +7,7 @@ import { useCurrentEnterprise, useTenant } from "@ihp/enterprise-runtime";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { clearPersistedDateTimeDrafts, useUnsavedChangesWarning } from "@ihp/ui";
+import { getTaxClassCatalog, listCurrencies } from "@ihp/commerce";
 
 import { AdditionalConfigurationSection, CapacityAndRegistrationSection, MediaSection, PricingAndTicketsSection, ReviewSection } from "./CreateEventConfigurationSections";
 import { BasicInformationSection, LocationAndHostSection, ScheduleSection } from "./CreateEventDetailsSections";
@@ -30,9 +31,10 @@ import { eventFieldMaxLength, EVENT_DESCRIPTION_MAX_LENGTH } from "./event-field
 import EventCreateLeaveDialog from "./EventCreateLeaveDialog";
 import { eventCurrencyForSource, findEventCurrencyChange, getEventCurrencyPolicy, hasEventMonetaryValues, isEventCurrencySource, resetEventMonetaryValues, resolveEventCurrencySource, synchronizeEventCurrencies, validateEventCurrencies, type EventCurrencyPolicy, type EventCurrencySource, type EventCurrencyUiState } from "./event-currency";
 import { clearEventCreateDraft, eventCreateDraftKey, getEventCreateDraft, saveEventCreateDraft } from "./event-create-draft-memory";
+import { isNumericEventFieldType } from "./event-form-field-type";
 
 const steps = ["Basic Information", "Schedule", "Venue & Host", "Pricing & Tickets", "Capacity & Registration", "Images & Media", "Additional Configuration", "Review & Submit"] as const;
-const stepFields: ReadonlyArray<readonly string[]> = [["title", "description", "category", "organiser_name", "organiser_contact"], ["start_date", "end_date", "registration_cutoff", "registration_open_at", "registration_close_at"], ["venue_name", "venue_address", "venue_city"], ["price", "currency", "ticket_types"], ["capacity", "min_participants", "max_participants"], ["media"], ["sessions", "custom_fields"], []];
+const stepFields: ReadonlyArray<readonly string[]> = [["title", "description", "category", "organiser_name", "organiser_contact"], ["start_date", "end_date", "registration_cutoff", "registration_open_at", "registration_close_at"], ["venue_name", "venue_address", "venue_city"], ["price", "currency", "ticket_types", "tax_class"], ["capacity", "min_participants", "max_participants"], ["media"], ["sessions", "custom_fields"], []];
 
 function fieldDomId(key: string): string { return `event-field-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`; }
 function firstErrorKey(order: readonly string[], errors: Record<string, string[]>): string | null { return order.find((key) => Boolean(errors[key]?.length)) ?? null; }
@@ -81,7 +83,7 @@ const eventCreateHistoryIndexKey = "__ihpEventCreateHistoryIndex";
 const NUMERIC_EVENT_FIELD_TYPES = new Set(["number", "numeric", "integer", "decimal", "float", "number_input", "numeric_input"]);
 
 function isNumericEventField(field: ActiveEventFormField): boolean {
-  return [field.renderer, field.value_type].some((value) => NUMERIC_EVENT_FIELD_TYPES.has(value.trim().toLowerCase().replace(/[\s-]+/g, "_")));
+  return isNumericEventFieldType(field);
 }
 
 function getEventFormatError(
@@ -212,11 +214,13 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
       }),
     }))
     .filter((section) => section.fields.length > 0), [formConfiguration]);
+  const currenciesQuery = useQuery({ queryKey: ["event-currencies"], queryFn: () => listCurrencies(), retry: false, staleTime: 30_000 });
+  const taxClassesQuery = useQuery({ queryKey: ["commerce-tax-class-catalog"], queryFn: () => getTaxClassCatalog(), retry: false, staleTime: 30_000 });
   const currencyOptions = useMemo(() => {
-    const configuredOptions = formConfiguration?.sections.flatMap((section) => section.fields).find((field) => field.source === "core" && (field.core_key === "currency" || field.stable_key === "currency"))?.options ?? [];
-    if (mode !== "create") return configuredOptions.some((option) => option.value === "USD") ? configuredOptions : [{ value: "USD", label: "USD \u2014 US Dollar", position: 0 }, ...configuredOptions];
-    return configuredOptions;
-  }, [formConfiguration, mode]);
+    return currenciesQuery.data?.items
+      ?.filter((currency) => currency.is_active)
+      .map((currency, index) => ({ value: currency.code, label: currency.code, position: index })) ?? [];
+  }, [currenciesQuery.data]);
   const effectiveCurrencySource = currencyPolicy ? resolveEventCurrencySource(values, currencyPolicy, currencySourcePreference) : null;
   const effectiveCurrency = eventCurrencyForSource(values, effectiveCurrencySource);
   const currencyState: EventCurrencyUiState | undefined = currencyPolicy ? {
@@ -242,7 +246,7 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
   const isCreateBlockedByEnterprise = mode === "create" && !enterpriseId;
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (mode === "edit") { if (!initialEvent) throw new Error("The event could not be loaded."); if (!canEditEvent(initialEvent.status)) throw new Error("This Event cannot be edited in its current lifecycle state."); const sessionsDirty = JSON.stringify(values.sessions) !== JSON.stringify(initialValues.sessions); const configuredFieldKeys = formConfiguration ? configuredCoreKeys(formConfiguration) : undefined; const sessionsField = formConfiguration?.sections.flatMap((section) => section.fields).find((field) => field.source === "core" && (field.core_key === "sessions" || field.stable_key === "sessions")); const sessionsEnabledFields = sessionsField?.composite_config?.enabled_fields; const payload = buildUpdateEventPayload(values, initialValues, locationId, initialLocationId, configuredFieldKeys, sessionsEnabledFields, currencyPolicy ?? undefined); if (sessionsDirty && payload.sessions) { const latestEvent = await getEventById(initialEvent.id); payload.sessions = mergeLatestEventSessions(initialValues.sessions, values.sessions, latestEvent.sessions).map((session) => mapSessionForPayload(session, sessionsEnabledFields, values.delivery_mode)); } if (formConfiguration && JSON.stringify(customValues) !== JSON.stringify(initialCustomValues)) payload.custom_values = formConfiguration.sections.flatMap((section) => section.fields).filter((field) => field.source === "custom").map((field) => { const key = field.stable_key ?? field.id; return { field_id: field.id, value: serializeCustomFieldValue(field, customValues[key] ?? null) }; }); const updatedEvent = await updateEvent(initialEvent.id, payload); if (initialEvent.status !== "approved") return updatedEvent; try { return await updateEventStatus(initialEvent.id, { status: "pending_approval" }); } catch (error) { const latestEvent = await getEventById(initialEvent.id).catch(() => null); if (latestEvent?.status === "pending_approval") return latestEvent; await Promise.all([queryClient.invalidateQueries({ queryKey: ["events", "list"] }), queryClient.invalidateQueries({ queryKey: ["events", "detail", initialEvent.id] })]); throw new Error("The event changes were saved, but could not be submitted for Super Admin approval. The event remains approved. Please reload and try again.", { cause: error }); } }
+      if (mode === "edit") { if (!initialEvent) throw new Error("The event could not be loaded."); if (!canEditEvent(initialEvent.status)) throw new Error("This Event cannot be edited in its current lifecycle state."); const sessionsDirty = JSON.stringify(values.sessions) !== JSON.stringify(initialValues.sessions); const configuredFieldKeys = formConfiguration ? configuredCoreKeys(formConfiguration) : undefined; const sessionsField = formConfiguration?.sections.flatMap((section) => section.fields).find((field) => field.source === "core" && (field.core_key === "sessions" || field.stable_key === "sessions")); const sessionsEnabledFields = sessionsField?.composite_config?.enabled_fields; const payload = buildUpdateEventPayload(values, initialValues, locationId, initialLocationId, configuredFieldKeys, sessionsEnabledFields, currencyPolicy ?? undefined); const formVersionId = formConfiguration?.version_id ?? formConfiguration?.configuration_id ?? initialEvent.form_configuration_version_id; if (formVersionId) payload.form_configuration_version_id = formVersionId; if (sessionsDirty && payload.sessions) { const latestEvent = await getEventById(initialEvent.id); payload.sessions = mergeLatestEventSessions(initialValues.sessions, values.sessions, latestEvent.sessions).map((session) => mapSessionForPayload(session, sessionsEnabledFields, values.delivery_mode)); } if (formConfiguration && JSON.stringify(customValues) !== JSON.stringify(initialCustomValues)) payload.custom_values = formConfiguration.sections.flatMap((section) => section.fields).filter((field) => field.source === "custom").map((field) => { const key = field.stable_key ?? field.id; return { field_id: field.id, value: serializeCustomFieldValue(field, customValues[key] ?? null) }; }); /* Custom values are validated against the linked form version, so field_id must be the exact UUID from formConfiguration. */ const updatedEvent = await updateEvent(initialEvent.id, payload); if (initialEvent.status !== "approved") return updatedEvent; try { return await updateEventStatus(initialEvent.id, { status: "pending_approval" }); } catch (error) { const latestEvent = await getEventById(initialEvent.id).catch(() => null); if (latestEvent?.status === "pending_approval") return latestEvent; await Promise.all([queryClient.invalidateQueries({ queryKey: ["events", "list"] }), queryClient.invalidateQueries({ queryKey: ["events", "detail", initialEvent.id] })]); throw new Error("The event changes were saved, but could not be submitted for Super Admin approval. The event remains approved. Please reload and try again.", { cause: error }); } }
       if (!tenantId || !enterpriseId) throw new Error("A tenant and enterprise are required.");
       const activeConfiguration = activeFormConfiguration.data;
       const configuredCoreFieldKeys = activeConfiguration
@@ -255,7 +259,7 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
       return createEvent(buildCreateEventPayload(values, tenantId, enterpriseId, locationId, activeConfiguration?.version_id, configuredCustomValues, configuredCoreFieldKeys, sessionsField?.composite_config?.enabled_fields, currencyPolicy ?? undefined));
     },
     onSuccess: async () => { eventCreateSubmitted.current = true; eventCreateAllowNavigation.current = true; eventCreateSubmissionStarted.current = true; pendingLeaveAction.current = null; setLeaveConfirmationOpen(false); setMediaUploads([]); if (createDraftKey) clearEventCreateDraft(createDraftKey); clearPersistedDateTimeDrafts(); if (!initialEvent) { router.push("/admin/events"); await queryClient.invalidateQueries({ queryKey: ["events", "list"] }); return; } await queryClient.invalidateQueries({ queryKey: ["events", "list"] }); await queryClient.invalidateQueries({ queryKey: ["events", "detail", initialEvent.id] }); router.push(`/admin/events/${initialEvent.id}${initialEvent.status === "approved" ? "?notice=approval-submitted" : ""}`); },
-    onError: (error) => { eventCreateSubmissionStarted.current = false; if (error instanceof EventsApiError) { const configuredFields = formConfiguration?.sections.flatMap((section) => section.fields) ?? []; const actionableErrors = Object.fromEntries(Object.entries(error.fieldErrors).map(([fieldKey, messages]) => { const resolvedKey = resolveValidationKey(fieldKey, allFieldOrder) ?? fieldKey; const matchingField = configuredFields.find((field) => [field.core_key, field.stable_key, field.id].some((candidate) => candidate === resolvedKey || candidate === fieldKey)); return [fieldKey, matchingField && messages.some((message) => /invalid format/i.test(message)) ? [getEventFormatError(matchingField, t)] : messages]; })); const displayErrors = normalizeValidationErrors(actionableErrors, allFieldOrder); setErrors((current) => ({ ...current, ...displayErrors })); const firstStructuredItem = error.structuredErrors.find((item) => allFieldOrder.some((field) => resolveValidationKey(item.fieldKey, [field]) === field)); const firstStructuredRoot = firstStructuredItem?.fieldKey; const firstStructuredNested = firstStructuredItem?.nestedPath.filter((part) => part !== "options"); const structuredFocus = firstStructuredRoot && firstStructuredNested?.length ? `${firstStructuredRoot}.${firstStructuredNested.join(".")}` : firstStructuredRoot; const first = structuredFocus ?? firstErrorKey(allFieldOrder, displayErrors) ?? Object.keys(displayErrors).find((key) => displayErrors[key]?.length); if (first) { const sectionIndex = editorSteps.findIndex((_, index) => sectionFields(index).includes(firstStructuredRoot ?? first)); if (sectionIndex >= 0) setActiveStep(sectionIndex); setPendingFocusField(first); } const mappedToField = Boolean(firstStructuredRoot || firstErrorKey(allFieldOrder, displayErrors)); setSubmitError(error.status === 401 || error.status === 403 ? "Your session cannot save this event. Please sign in again." : mappedToField ? null : error.message); } else setSubmitError(error instanceof Error ? error.message : "Unable to save event."); },
+    onError: (error) => { eventCreateSubmissionStarted.current = false; if (error instanceof EventsApiError) { const configuredFields = formConfiguration?.sections.flatMap((section) => section.fields) ?? []; const actionableErrors = Object.fromEntries(Object.entries(error.fieldErrors).map(([fieldKey, messages]) => { const resolvedKey = resolveValidationKey(fieldKey, allFieldOrder) ?? fieldKey; const matchingField = configuredFields.find((field) => [field.core_key, field.stable_key, field.id].some((candidate) => candidate === resolvedKey || candidate === fieldKey)); return [fieldKey, matchingField && messages.some((message) => /invalid format/i.test(message)) ? [getEventFormatError(matchingField, t)] : messages]; })); const displayErrors = normalizeValidationErrors(actionableErrors, allFieldOrder); setErrors((current) => ({ ...current, ...displayErrors })); const firstStructuredItem = error.structuredErrors.find((item) => allFieldOrder.some((field) => resolveValidationKey(item.fieldKey, [field]) === field)); const firstStructuredRoot = firstStructuredItem?.fieldKey; const firstStructuredNested = firstStructuredItem?.nestedPath.filter((part) => part !== "options"); const structuredFocus = firstStructuredRoot && firstStructuredNested?.length ? `${firstStructuredRoot}.${firstStructuredNested.join(".")}` : firstStructuredRoot; const first = structuredFocus ?? firstErrorKey(allFieldOrder, displayErrors) ?? Object.keys(displayErrors).find((key) => displayErrors[key]?.length); if (first) { const sectionIndex = editorSteps.findIndex((_, index) => sectionFields(index).includes(firstStructuredRoot ?? first)); if (sectionIndex >= 0) setActiveStep(sectionIndex); setPendingFocusField(first); } const mappedToField = Boolean(firstStructuredRoot || firstErrorKey(allFieldOrder, displayErrors)); setSubmitError(error.status === 401 || error.status === 403 ? "Your session cannot save this Event. Please sign in again." : mappedToField ? null : "We couldn't save this Event. Please try again."); } else setSubmitError("We couldn't save this Event. Please try again."); },
   });
   const update = <Key extends keyof CreateEventFormValues>(key: Key, value: CreateEventFormValues[Key]) => {
     hasUserEditedFormRef.current = true;
@@ -346,7 +350,7 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
         });
         updateMediaUpload(upload.id, { status: "ready", progress: 100, asset });
       })
-      .catch((error: unknown) => updateMediaUpload(upload.id, { status: "error", error: error instanceof EventMediaApiError ? error.message : error instanceof Error ? error.message : "The upload failed." }));
+      .catch(() => updateMediaUpload(upload.id, { status: "error", error: "The upload couldn't be completed. Please try again." }));
   };
   const onMediaUpload = (field: EventMediaField, file: File, replaceIndex?: number) => {
     hasUserEditedFormRef.current = true;
@@ -426,10 +430,17 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
     setPendingFocusField(null);
   }, [activeStep, pendingFocusField]);
   const allErrors = useMemo(() => {
-    const nextErrors = formConfiguration ? validateConfiguredEventForm(formConfiguration, values, customValues, eventCategoriesQuery.data ?? [], mode, (field) => getEventFormatError(field, t)) : validateEventForm(values, mode);
-    if (currencyPolicy) Object.assign(nextErrors, validateEventCurrencies(values, currencyPolicy));
+    const nextErrors = formConfiguration ? validateConfiguredEventForm(formConfiguration, values, customValues, eventCategoriesQuery.data ?? [], mode, (field) => getEventFormatError(field, t)) : validateEventForm(values, mode, taxClassesQuery.data?.require_tax_class === true);
+    if (taxClassesQuery.data?.require_tax_class && values.pricing_type === "paid" && !values.tax_class.trim()) {
+      nextErrors.tax_class = ["Choose a tax class for this paid Event."];
+    }
+    if (currencyPolicy) Object.assign(nextErrors, validateEventCurrencies(
+      values,
+      currencyPolicy,
+      currenciesQuery.data ? currencyOptions.map((option) => option.value) : undefined,
+    ));
     return nextErrors;
-  }, [currencyPolicy, customValues, eventCategoriesQuery.data, formConfiguration, mode, t, values]);
+  }, [currencyOptions, currenciesQuery.data, currencyPolicy, customValues, eventCategoriesQuery.data, formConfiguration, mode, t, taxClassesQuery.data?.require_tax_class, values]);
   const isDirty = JSON.stringify(values) !== JSON.stringify(initialValues)
     || JSON.stringify(customValues) !== JSON.stringify(initialCustomValues)
     || mediaUploads.length > 0
@@ -621,7 +632,9 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
   const sectionFields = (index: number): string[] => {
     if (!formConfiguration) return [...(stepFields[index] ?? [])];
     const fields = configuredSections[index]?.fields.map((field) => field.source === "core" ? field.core_key ?? field.stable_key ?? field.id : field.stable_key ?? field.id) ?? [];
-    return fields.includes("event_type") ? [...fields, "meals", "accommodation"] : fields;
+    const hasPricingFields = fields.some((field) => ["pricing_type", "price", "currency", "ticket_types"].includes(field));
+    const withTaxClass = values.pricing_type === "paid" && hasPricingFields && !fields.includes("tax_class") ? [...fields, "tax_class"] : fields;
+    return withTaxClass.includes("event_type") ? [...withTaxClass, "meals", "accommodation"] : withTaxClass;
   };
   const allFieldOrder = editorSteps.flatMap((_, index) => sectionFields(index));
   const normalizedAllErrors = useMemo(() => normalizeValidationErrors(allErrors, allFieldOrder), [allErrors, allFieldOrder]);
@@ -635,9 +648,45 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
   };
   const sectionHasErrors = (index: number) => firstErrorKey(sectionFields(index), displayErrors) !== null;
   const continueToNext = () => { const currentErrors = Object.fromEntries(Object.entries(normalizedAllErrors).filter(([field]) => sectionFields(activeStep).includes(field))); const first = firstErrorKey(sectionFields(activeStep), currentErrors); if (first) { focusError(first, currentErrors); return; } setErrors({}); setActiveStep((current) => Math.min(current + 1, editorSteps.length - 1)); };
-  const submit = () => { if (mode === "create" && eventCreateSubmissionStarted.current) return; if (mode === "edit" && !isDirty) return; if (mediaUploads.some((upload) => upload.status === "uploading" || upload.status === "error")) { setSubmitError("Finish or remove the Event media uploads before saving."); return; } const first = firstErrorKey(allFieldOrder, normalizedAllErrors) ?? Object.keys(normalizedAllErrors).find((field) => normalizedAllErrors[field]?.length); if (first) { const sectionIndex = editorSteps.findIndex((_, index) => sectionFields(index).includes(first)); focusError(first, normalizedAllErrors); if (sectionIndex >= 0) setActiveStep(sectionIndex); const count = errorCount(normalizedAllErrors); setSubmitError(`${count} validation error${count === 1 ? "" : "s"} need attention.`); return; } setSubmitError(null); if (mode === "create") eventCreateSubmissionStarted.current = true; saveMutation.mutate(); };
-  const mediaProps = { mediaPolicy: mediaPolicyQuery.data, policyError: mediaPolicyQuery.error instanceof Error ? mediaPolicyQuery.error.message : undefined, uploads: mediaUploads, onMediaLinkChange, onMediaAddLink, onMediaRemove, onMediaUpload, onMediaRetry, onMediaUploadRemove };
-  const sharedProps = { values, update, errors: displayErrors, currencyOptions, eventTypes: availableEventTypes, eventTypesLoading: eventTypesQuery.isLoading, eventTypesError: eventTypesQuery.isError, createMode: mode === "create", ...mediaProps, customMediaPreviews, onCustomMediaPreviewChange: addCustomMediaPreview, ...(currencyState ? { currencyState } : {}), ...(mode === "create" ? { sessionGenerationRules, onSessionGenerationRulesChange: updateSessionGenerationRules } : {}) };
+  const submit = () => {
+    if (mode === "create" && eventCreateSubmissionStarted.current) return;
+    if (mode === "edit" && !isDirty) return;
+    if (mediaUploads.some((upload) => upload.status === "uploading" || upload.status === "error")) {
+      setSubmitError("Finish or remove the Event media uploads before saving.");
+      return;
+    }
+    const hasServiceCurrencyRows = (values.modules?.meals === true && (values.meals?.options ?? [])
+      .some((option) => Boolean(option.name.trim() || option.price?.trim())))
+      || (values.modules?.accommodation === true && (values.accommodation?.options ?? [])
+        .some((option) => Boolean(option.name.trim() || option.price?.trim())));
+    const needsCurrencyOptions = values.pricing_type === "paid" || hasServiceCurrencyRows;
+    if (needsCurrencyOptions && (currenciesQuery.isPending || currenciesQuery.isError || !currenciesQuery.data || currencyOptions.length === 0)) {
+      setSubmitError("Currently available currencies couldn't be checked. Try again before saving.");
+      return;
+    }
+    if (values.pricing_type === "paid" && !values.tax_class.trim()
+      && (!taxClassesQuery.data || taxClassesQuery.isPending || taxClassesQuery.isError)) {
+      setSubmitError("Tax requirements couldn't be checked. Try again before saving this paid Event.");
+      const pricingStep = editorSteps.findIndex((_, index) => sectionFields(index).includes("tax_class"));
+      if (pricingStep >= 0) setActiveStep(pricingStep);
+      setPendingFocusField("tax_class");
+      return;
+    }
+    const first = firstErrorKey(allFieldOrder, normalizedAllErrors) ?? Object.keys(normalizedAllErrors).find((field) => normalizedAllErrors[field]?.length);
+    if (first) {
+      const sectionIndex = editorSteps.findIndex((_, index) => sectionFields(index).includes(first));
+      focusError(first, normalizedAllErrors);
+      if (sectionIndex >= 0) setActiveStep(sectionIndex);
+      const count = errorCount(normalizedAllErrors);
+      setSubmitError(`${count} validation error${count === 1 ? "" : "s"} ${count === 1 ? "needs" : "need"} attention.`);
+      return;
+    }
+    setSubmitError(null);
+    if (mode === "create") eventCreateSubmissionStarted.current = true;
+    saveMutation.mutate();
+  };
+  const mediaProps = { mediaPolicy: mediaPolicyQuery.data, policyError: mediaPolicyQuery.isError ? "Media settings couldn't be loaded. Please try again." : undefined, uploads: mediaUploads, onMediaLinkChange, onMediaAddLink, onMediaRemove, onMediaUpload, onMediaRetry, onMediaUploadRemove };
+  const sharedProps = { values, update, errors: displayErrors, currencyOptions, currencyOptionsLoading: currenciesQuery.isPending, currencyOptionsError: currenciesQuery.isError, onRetryCurrencyOptions: () => void currenciesQuery.refetch(), eventTypes: availableEventTypes, eventTypesLoading: eventTypesQuery.isLoading, eventTypesError: eventTypesQuery.isError, createMode: mode === "create", ...mediaProps, customMediaPreviews, onCustomMediaPreviewChange: addCustomMediaPreview, ...(currencyState ? { currencyState } : {}), ...(mode === "create" ? { sessionGenerationRules, onSessionGenerationRulesChange: updateSessionGenerationRules } : {}) };
   const backHref = initialEvent ? `/admin/events/${initialEvent.id}` : "/admin/events";
   const title = mode === "edit" ? "Edit Event" : "Create Event";
 
@@ -703,7 +752,7 @@ function HistoricalFormStatus({ children, error = false, onRetry }: { children: 
 /** Displays non-sensitive active-form resolution metadata during this read-only integration phase. */
 function ActiveEventFormVerification({ query }: { query: ReturnType<typeof useActiveEventFormConfiguration> }) {
   if (query.isLoading) return <aside role="status" className="mb-6 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-4 text-sm text-[#52736a]">Checking the active Event form configuration{"\u2026"}</aside>;
-  if (query.isError) return <aside role="alert" className="mb-6 rounded-xl border border-[#eadbb8] bg-[#fffaf0] p-4 text-sm text-[#735c1e]"><p>{query.error instanceof EventsApiError && (query.error.status === 401 || query.error.status === 403) ? "The active Event form could not be verified for this session. Please sign in again." : query.error instanceof Error ? `Active Event form verification failed: ${query.error.message}` : "Active Event form verification failed."}</p><button type="button" onClick={() => void query.refetch()} className="mt-3 rounded-full border border-current px-4 py-2 text-sm font-bold">Retry</button></aside>;
+  if (query.isError) return <aside role="alert" className="mb-6 rounded-xl border border-[#eadbb8] bg-[#fffaf0] p-4 text-sm text-[#735c1e]"><p>{query.error instanceof EventsApiError && (query.error.status === 401 || query.error.status === 403) ? "The active Event form couldn't be checked for this session. Please sign in again." : "The active Event form couldn't be checked. Please try again."}</p><button type="button" onClick={() => void query.refetch()} className="mt-3 rounded-full border border-current px-4 py-2 text-sm font-bold">Try again</button></aside>;
   if (!query.data) return <aside role="status" className="mb-6 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-4 text-sm text-[#52736a]"><p className="font-semibold text-[#06201c]">No active Event form configuration</p><p className="mt-1">The standard Event form is available.</p></aside>;
   return <aside role="status" className="mb-6 rounded-xl border border-[#cde5db] bg-[#f4faf7] p-4 text-sm text-[#355a51]"><p className="font-bold text-[#06201c]">Active Event Form</p><p className="mt-1 font-semibold text-[#1f6a58]">{query.data.name}</p><dl className="mt-3 grid gap-1 text-xs sm:grid-cols-2"><div><dt className="inline font-semibold">Scope: </dt><dd className="inline">{query.data.scope}</dd></div><div><dt className="inline font-semibold">Version: </dt><dd className="inline">{query.data.version}</dd></div><div><dt className="inline font-semibold">Configuration ID: </dt><dd className="inline break-all">{query.data.configuration_id}</dd></div><div><dt className="inline font-semibold">Version ID: </dt><dd className="inline break-all">{query.data.version_id}</dd></div><div><dt className="inline font-semibold">Sections: </dt><dd className="inline">{query.data.sections.length}</dd></div></dl></aside>;
 }
@@ -723,7 +772,7 @@ function validateConfiguredEventForm(configuration: ActiveEventFormConfiguration
         ?? (key in values ? key as keyof CreateEventFormValues : undefined)
       : undefined;
     const value = coreKey ? values[coreKey] : customValues[key];
-    const isEmpty = value === null || value === undefined || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
+    const isEmpty = value === null || value === undefined || (typeof value === "number" && !Number.isFinite(value)) || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
     if (isEmpty) continue;
     const textValues = typeof value === "string"
       ? [value]

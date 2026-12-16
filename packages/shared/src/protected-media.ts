@@ -152,6 +152,12 @@ export function isAllowedEventMediaUrl(value: string, configuredOrigin: string |
 export const BLOG_MEDIA_PATH_PATTERN = /^\/api\/v1\/cms\/blogs\/files\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
+ * Path pattern for one uploaded Training media asset (video, PDF, lesson attachment).
+ * Matches `/api/v1/trainings/upload/{stored_name}` only; nested paths are refused.
+ */
+export const TRAINING_MEDIA_PATH_PATTERN = /^\/api\/v1\/trainings\/upload\/[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/;
+
+/**
  * Resolves a stored Event media URL to the configured protected media origin.
  *
  * The staging backend serves the legacy Event media paths, so only the exact
@@ -179,6 +185,18 @@ export function resolveAllowedBlogMediaUrl(value: string, configuredOrigin: stri
     internalOrigin: safeOrigin,
     legacyPublicOrigins: safeOrigin === STAGING_PROTECTED_MEDIA_ORIGIN ? [LEGACY_PROTECTED_MEDIA_ORIGIN] : [],
     pathPattern: BLOG_MEDIA_PATH_PATTERN,
+  });
+}
+
+/** Resolves approved Training upload paths to the configured protected media origin. */
+export function resolveAllowedTrainingMediaUrl(value: string, configuredOrigin: string | null, publicOrigin?: string | null): string | null {
+  const safeOrigin = configuredMediaOrigin(configuredOrigin ?? undefined);
+  if (!safeOrigin) return null;
+  return resolveProtectedMediaFetchUrl(value, {
+    publicOrigin: configuredMediaOrigin(publicOrigin ?? undefined) ?? (safeOrigin === STAGING_PROTECTED_MEDIA_ORIGIN ? LEGACY_PROTECTED_MEDIA_ORIGIN : null),
+    internalOrigin: safeOrigin,
+    legacyPublicOrigins: safeOrigin === STAGING_PROTECTED_MEDIA_ORIGIN ? [LEGACY_PROTECTED_MEDIA_ORIGIN] : [],
+    pathPattern: TRAINING_MEDIA_PATH_PATTERN,
   });
 }
 

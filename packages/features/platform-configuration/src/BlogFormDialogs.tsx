@@ -6,8 +6,16 @@ import {
   createAdminBlogFormDraft,
   deactivateAdminBlogForm,
   deleteAdminBlogForm,
+  filterBlogFormSectionsForAudience,
   getAdminBlogForm,
+  isBlogAdminOnlyField,
+  isBlogAdminOnlySection,
   listAdminBlogForms,
+  normalizeBlogFieldType,
+  orderBlogFormSections,
+  parseBlogFieldOptions,
+  resolveBlogFieldHelpText,
+  resolveBlogFieldPlaceholder,
   type BlogForm,
   type BlogFormField,
 } from "@ihp/shared";
@@ -31,10 +39,12 @@ const activeFormConflictMessage = (activeForm: BlogForm): string =>
 const DialogFrame = ({
   title,
   children,
+  footer,
   onClose,
 }: {
   readonly title: string;
   readonly children: ReactNode;
+  readonly footer?: ReactNode;
   readonly onClose: () => void;
 }) => (
   <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06201c]/40 p-4" onClick={onClose}>
@@ -43,15 +53,20 @@ const DialogFrame = ({
       aria-modal="true"
       aria-label={title}
       onClick={(event) => event.stopPropagation()}
-      className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+      className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl overflow-hidden"
     >
-      <div className="flex items-start justify-between gap-4 border-b border-[#edf3f0] pb-4">
-        <h2 className="text-xl font-bold text-[#06201c]">{title}</h2>
-        <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-sm font-semibold text-[#52736a] hover:bg-[#f4faf7]">
-          Close
-        </button>
+      <div className="flex items-center justify-between border-b border-[#dfe9e4] px-6 py-4 shrink-0">
+        <h2 className="text-lg font-bold text-[#06201c]">{title}</h2>
+        <button type="button" onClick={onClose} className="text-[#52736a] hover:text-[#06201c]">✕</button>
       </div>
-      {children}
+      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+        {children}
+      </div>
+      {footer ? (
+        <div className="flex items-center justify-between border-t border-[#dfe9e4] bg-[#fbfdfc] px-6 py-3.5 shrink-0">
+          {footer}
+        </div>
+      ) : null}
     </section>
   </div>
 );
@@ -60,29 +75,30 @@ const DialogFrame = ({
 export function BlogFormDetailsDialog({ form: initialForm, onClose, onEditConfiguration, onDeactivate, onDelete }: BlogFormDialogProps) {
   const [form, setForm] = useState<BlogForm>(initialForm);
   const [loading, setLoading] = useState(!initialForm.sections || initialForm.sections.length === 0);
+  const [error, setError] = useState("");
+
+  const loadDetails = () => {
+    setLoading(true);
+    setError("");
+    void getAdminBlogForm(initialForm.id)
+      .then((full) => {
+        setForm(full);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Unable to load complete form details.");
+        setLoading(false);
+      });
+  };
 
   useEffect(() => {
-    let cancelled = false;
     if (!initialForm.sections || initialForm.sections.length === 0) {
-      setLoading(true);
-      void getAdminBlogForm(initialForm.id)
-        .then((full) => {
-          if (!cancelled) {
-            setForm(full);
-            setLoading(false);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setLoading(false);
-        });
+      loadDetails();
     } else {
       setForm(initialForm);
       setLoading(false);
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [initialForm]);
+  }, [initialForm.id]);
 
   const isDraft = form.status === "draft";
   const assignedCount = form.assigned_count ?? form.tenant_ids?.length ?? 0;
@@ -156,37 +172,49 @@ export function BlogFormDetailsDialog({ form: initialForm, onClose, onEditConfig
         <div className="flex items-center justify-between pb-2 border-b border-[#edf3f0]">
           <h3 className="text-sm font-bold text-[#06201c]">Configured Sections &amp; Fields</h3>
           <span className="text-xs font-semibold text-[#52736a]">
-            {loading ? "Loading..." : `${form.sections.length} sections · ${form.sections.flatMap((s) => s.fields).length} fields`}
+            {loading ? "Loading..." : `${(form.sections || []).length} sections · ${(form.sections || []).flatMap((s) => s.fields || []).length} fields`}
           </span>
         </div>
-        {loading ? (
+        {error ? (
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 flex items-center justify-between">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={loadDetails}
+              className="font-bold underline text-red-800 hover:text-red-950 ml-3"
+            >
+              Retry
+            </button>
+          </div>
+        ) : loading ? (
           <div className="mt-6 flex flex-col items-center justify-center py-8 text-[#52736a]">
             <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#1f6a58] border-t-transparent mb-2" />
             <span className="text-xs">Loading sections &amp; fields...</span>
           </div>
-        ) : form.sections.length === 0 ? (
+        ) : (form.sections || []).length === 0 ? (
           <div className="mt-4 rounded-xl border border-dashed border-[#d7e5df] p-6 text-center text-xs text-[#52736a]">
             No sections or fields configured in this form yet.
           </div>
         ) : (
           <div className="mt-4 space-y-4">
-            {form.sections.map((section, sectionIndex) => (
-            <div key={section.id} className="rounded-xl border border-[#edf3f0] p-3.5 bg-[#fbfdfc]">
-              <div className="flex items-center justify-between">
+            {orderBlogFormSections(form.sections).map((section, sectionIndex) => (
+            <div
+              key={section.id}
+              className={`rounded-xl border p-3.5 ${
+                isBlogAdminOnlySection(section)
+                  ? "border-purple-200 bg-purple-50/40"
+                  : "border-[#d7e5df] bg-[#fbfdfc]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-bold text-[#175245]">
                   {section.title.match(/^\d+\./) ? section.title : `${sectionIndex + 1}. ${section.title}`}
                 </span>
-                <span
-                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
-                    section.visibility_scope === "admin_only" || section.type === "admin_notes"
-                      ? "bg-purple-100 text-purple-800"
-                      : "bg-teal-50 text-teal-800 border border-teal-200"
-                  }`}
-                >
-                  {section.visibility_scope === "admin_only" || section.type === "admin_notes"
-                    ? "Enterprise Admin Only"
-                    : "Published"}
-                </span>
+                {isBlogAdminOnlySection(section) && (
+                  <span className="rounded-md bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
+                    Enterprise Admin Only
+                  </span>
+                )}
               </div>
               {section.description && (
                 <p className="mt-1 text-xs text-[#52736a]">{section.description}</p>
@@ -204,15 +232,11 @@ export function BlogFormDetailsDialog({ form: initialForm, onClose, onEditConfig
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
-                          field.visibility_scope === "admin_only"
-                            ? "bg-purple-50 text-purple-700"
-                            : "bg-slate-100 text-slate-600"
-                        }`}
-                      >
-                        {field.visibility_scope === "admin_only" ? "Admin Only" : "Published"}
-                      </span>
+                      {isBlogAdminOnlyField(section, field) && (
+                        <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800">
+                          Enterprise Admin Only
+                        </span>
+                      )}
                       <span
                         className={`text-[10px] font-semibold ${
                           field.required ? "text-amber-700 font-bold" : "text-slate-600"
@@ -286,28 +310,25 @@ export function BlogFormDetailsDialog({ form: initialForm, onClose, onEditConfig
 }
 
 function getDialogFieldOptions(field: BlogFormField): string[] {
-  const optionsVal = field.validation?.options;
-  if (typeof optionsVal === "string") {
-    return optionsVal.split(",").map((opt) => opt.trim()).filter(Boolean);
-  }
-  return [];
+  return parseBlogFieldOptions(field.validation).map((option) => option.label);
 }
 
 function renderDialogFieldPreview(field: BlogFormField) {
+  const type = normalizeBlogFieldType(field.type);
   const options = getDialogFieldOptions(field);
-  switch (field.type) {
+  const placeholder = resolveBlogFieldPlaceholder(field);
+  switch (type) {
     case "text":
     case "email":
       return (
         <div className="mt-1.5 rounded-lg border border-[#d7e5df] bg-[#fbfdfc] px-3 py-2 text-xs text-slate-500">
-          {field.placeholder || (field.type === "email" ? "name@example.com" : `Enter ${field.label.toLowerCase()}...`)}
+          {placeholder || (type === "email" ? "name@example.com" : `Enter ${field.label.toLowerCase()}...`)}
         </div>
       );
     case "textarea":
-    case "long_text":
       return (
         <div className="mt-1.5 min-h-[64px] rounded-lg border border-[#d7e5df] bg-[#fbfdfc] p-2.5 text-xs text-slate-500 whitespace-pre-wrap">
-          {field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+          {placeholder || `Enter ${field.label.toLowerCase()}...`}
         </div>
       );
     case "rich_text":
@@ -322,16 +343,15 @@ function renderDialogFieldPreview(field: BlogFormField) {
             <span className="rounded border border-[#dfe9e4] bg-white px-1.5 py-0.5">List</span>
           </div>
           <div className="min-h-[72px] p-3 text-xs text-slate-400 bg-[#fbfdfc]">
-            {field.placeholder || "Enter formatted article content (Markdown / Rich Text)..."}
+            {placeholder || "Enter formatted article content (Markdown / Rich Text)..."}
           </div>
         </div>
       );
     case "select":
-    case "dropdown":
       return (
         <div className="mt-1.5 space-y-1.5">
           <div className="flex items-center justify-between rounded-lg border border-[#d7e5df] bg-[#fbfdfc] px-3 py-2 text-xs text-slate-500">
-            <span>{field.placeholder || `Select ${field.label.toLowerCase()}...`}</span>
+            <span>{placeholder || `Select ${field.label.toLowerCase()}...`}</span>
             <span className="text-slate-400 text-[10px]">&#9662;</span>
           </div>
           {options.length > 0 ? (
@@ -353,10 +373,9 @@ function renderDialogFieldPreview(field: BlogFormField) {
         </div>
       );
     case "multi_select":
-    case "multiselect":
       return (
         <div className="mt-1.5 space-y-1.5 rounded-lg border border-[#d7e5df] bg-[#fbfdfc] p-2 text-xs">
-          {(options.length > 0 ? options : [field.placeholder || "Select multiple options..."]).map((option) => (
+          {(options.length > 0 ? options : [placeholder || "Select multiple options..."]).map((option) => (
             <div key={option} className="flex items-center gap-2 text-slate-600">
               <span className="h-3.5 w-3.5 rounded border border-slate-300 bg-white" />
               <span>{option}</span>
@@ -368,21 +387,19 @@ function renderDialogFieldPreview(field: BlogFormField) {
       return (
         <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-[#d7e5df] bg-[#fbfdfc] p-2.5 text-xs text-slate-600">
           <span className="h-3.5 w-3.5 rounded border border-slate-300 bg-white" />
-          <span>{field.placeholder || `Enable ${field.label.toLowerCase()}`}</span>
+          <span>{placeholder || `Enable ${field.label.toLowerCase()}`}</span>
         </div>
       );
     case "file_upload":
-    case "supporting_document":
     case "media_upload":
-    case "additional_images":
       return (
         <div className="mt-1.5 flex items-center justify-between rounded-lg border-2 border-dashed border-[#dfe9e4] bg-[#fbfdfc] p-3 text-xs">
           <div className="flex items-center gap-2">
             <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-teal-800">
-              {field.type.includes("media") || field.type.includes("image") ? "MEDIA" : "DOC"}
+              {type === "media_upload" ? "MEDIA" : "DOC"}
             </span>
             <span className="font-medium text-slate-600">
-              {field.placeholder || (field.type.includes("media") || field.type.includes("image") ? "Click to upload images (PNG, JPG)" : "Attach supporting document (PDF, DOCX)")}
+              {placeholder || (type === "media_upload" ? "Click to upload images (PNG, JPG)" : "Attach supporting document (PDF, DOCX)")}
             </span>
           </div>
           <span className="rounded-md border border-[#cfe0d8] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs">
@@ -393,14 +410,14 @@ function renderDialogFieldPreview(field: BlogFormField) {
     case "date":
       return (
         <div className="mt-1.5 flex items-center justify-between rounded-lg border border-[#d7e5df] bg-[#fbfdfc] px-3 py-2 text-xs text-slate-500">
-          <span>{field.placeholder || "YYYY-MM-DD"}</span>
+          <span>{placeholder || "YYYY-MM-DD"}</span>
           <span className="font-mono text-[10px] text-slate-400 font-semibold uppercase">Calendar</span>
         </div>
       );
     case "time":
       return (
         <div className="mt-1.5 flex items-center justify-between rounded-lg border border-[#d7e5df] bg-[#fbfdfc] px-3 py-2 text-xs text-slate-500">
-          <span>{field.placeholder || "HH:MM (e.g. 09:30 AM)"}</span>
+          <span>{placeholder || "HH:MM (e.g. 09:30 AM)"}</span>
           <span className="font-mono text-[10px] text-slate-400 font-semibold uppercase">Time</span>
         </div>
       );
@@ -408,7 +425,7 @@ function renderDialogFieldPreview(field: BlogFormField) {
       return (
         <div className="mt-1.5 space-y-1.5">
           <div className="rounded-lg border border-[#d7e5df] bg-[#fbfdfc] px-3 py-2 font-mono text-xs text-slate-500">
-            {field.placeholder || "0"}
+            {placeholder || "0"}
           </div>
           {(field.validation?.min !== undefined || field.validation?.max !== undefined) && (
             <p className="text-[10px] text-slate-400">Range: {String(field.validation?.min ?? "any")} to {String(field.validation?.max ?? "any")}</p>
@@ -416,24 +433,23 @@ function renderDialogFieldPreview(field: BlogFormField) {
         </div>
       );
     case "url":
-    case "reference_url":
       return (
         <div className="mt-1.5 flex items-center overflow-hidden rounded-lg border border-[#d7e5df] bg-[#fbfdfc] text-xs text-slate-500">
           <span className="border-r border-[#d7e5df] bg-[#f4faf7] px-2.5 py-2 font-mono text-[11px] text-slate-500">https://</span>
-          <span className="px-2.5 py-2 text-slate-400">{field.placeholder?.replace(/^https?:\/\//, "") || "example.com"}</span>
+          <span className="px-2.5 py-2 text-slate-400">{placeholder?.replace(/^https?:\/\//, "") || "example.com"}</span>
         </div>
       );
     case "tags":
       return (
         <div className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-[#d7e5df] bg-[#fbfdfc] px-3 py-2 text-xs text-slate-500">
           <span className="rounded bg-[#eef6f2] px-2 py-0.5 text-[11px] font-semibold text-[#175245]">#tag</span>
-          <span className="text-slate-400">{field.placeholder || "Add tags separated by commas..."}</span>
+          <span className="text-slate-400">{placeholder || "Add tags separated by commas..."}</span>
         </div>
       );
     default:
       return (
         <div className="mt-1.5 rounded-lg border border-[#d7e5df] bg-[#fbfdfc] px-3 py-2 text-xs text-slate-500">
-          {field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+          {placeholder || `Enter ${field.label.toLowerCase()}...`}
         </div>
       );
   }
@@ -443,54 +459,33 @@ function renderDialogFieldPreview(field: BlogFormField) {
 export function BlogFormPreviewDialog({ form: initialForm, onClose }: BlogFormDialogProps) {
   const [form, setForm] = useState<BlogForm>(initialForm);
   const [loading, setLoading] = useState(!initialForm.sections || initialForm.sections.length === 0);
+  const [error, setError] = useState("");
   const [previewTab, setPreviewTab] = useState<"enterprise" | "customer">("enterprise");
 
+  const loadPreview = () => {
+    setLoading(true);
+    setError("");
+    void getAdminBlogForm(initialForm.id)
+      .then((full) => {
+        setForm(full);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Unable to load form preview.");
+        setLoading(false);
+      });
+  };
+
   useEffect(() => {
-    let cancelled = false;
     if (!initialForm.sections || initialForm.sections.length === 0) {
-      setLoading(true);
-      void getAdminBlogForm(initialForm.id)
-        .then((full) => {
-          if (!cancelled) {
-            setForm(full);
-            setLoading(false);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setLoading(false);
-        });
+      loadPreview();
     } else {
       setForm(initialForm);
       setLoading(false);
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [initialForm]);
+  }, [initialForm.id]);
 
-  const customerSections = (form.sections || [])
-    .filter(
-      (section) =>
-        section.visible !== false &&
-        section.visibility_scope !== "admin_only" &&
-        section.type !== "admin_notes",
-    )
-    .map((section) => ({
-      ...section,
-      fields: (section.fields || []).filter(
-        (field) =>
-          field.visible &&
-          field.visibility_scope !== "admin_only" &&
-          ![
-            "title",
-            "excerpt",
-            "content",
-            "category",
-            "cover_image",
-            "tags",
-          ].includes(field.key),
-      ),
-    }));
+  const customerSections = filterBlogFormSectionsForAudience(form.sections, "customer");
 
   return (
     <DialogFrame title={`Preview Form: ${form.name}`} onClose={onClose}>
@@ -520,7 +515,18 @@ export function BlogFormPreviewDialog({ form: initialForm, onClose }: BlogFormDi
         </button>
       </div>
 
-      {loading ? (
+      {error ? (
+        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 flex items-center justify-between">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={loadPreview}
+            className="font-bold underline text-red-800 hover:text-red-950 ml-3"
+          >
+            Retry
+          </button>
+        </div>
+      ) : loading ? (
         <div className="mt-6 flex flex-col items-center justify-center py-12 text-[#52736a]">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#1f6a58] border-t-transparent mb-3" />
           <span className="text-xs font-medium">Loading form configuration preview...</span>
@@ -532,36 +538,32 @@ export function BlogFormPreviewDialog({ form: initialForm, onClose }: BlogFormDi
             Shows all enabled fields, mandatory indicators (*), Enterprise Admin-only sections, section order, and field layout.
           </div>
           <div className="space-y-4">
-            {form.sections.filter((s) => s.visible !== false).length === 0 ? (
+            {(form.sections || []).filter((s) => s.visible !== false).length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#d7e5df] p-8 text-center text-xs text-[#52736a]">
                 No sections or fields have been configured in this form yet.
               </div>
             ) : (
-              form.sections
+              orderBlogFormSections(form.sections)
                 .filter((section) => section.visible !== false)
                 .map((section, sIndex) => {
-                  const isAdminOnly = section.visibility_scope === "admin_only" || section.type === "admin_notes";
-                  const visibleFields = section.fields.filter((field) => field.visible);
+                  const isAdminOnly = isBlogAdminOnlySection(section);
+                  const visibleFields = (section.fields || []).filter((field) => field.visible);
                   return (
                     <section
                       key={section.id}
                       className={`rounded-xl border p-4 ${
                         isAdminOnly
                           ? "border-purple-200 bg-purple-50/40"
-                          : "border-[#dfe9e4] bg-[#fbfdfc]"
+                          : "border-[#d7e5df] bg-[#fbfdfc]"
                       }`}
                     >
                       <div className="flex items-center justify-between">
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[#06201c]">
                           {section.title.match(/^\d+\./) ? section.title : `${sIndex + 1}. ${section.title}`}
                         </h3>
-                        {isAdminOnly ? (
-                          <span className="rounded bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-900 border border-purple-200">
-                            Enterprise Admin Only Section
-                          </span>
-                        ) : (
-                          <span className="rounded bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-800 border border-teal-200">
-                            Published Section
+                        {isAdminOnly && (
+                          <span className="rounded-md bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
+                            Enterprise Admin Only
                           </span>
                         )}
                       </div>
@@ -594,20 +596,16 @@ export function BlogFormPreviewDialog({ form: initialForm, onClose }: BlogFormDi
                                     </span>
                                   )}
                                 </div>
-                                <span
-                                  className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
-                                    field.visibility_scope === "admin_only"
-                                      ? "bg-purple-50 text-purple-700"
-                                      : "bg-teal-50 text-teal-700"
-                                  }`}
-                                >
-                                  {field.visibility_scope === "admin_only" ? "Admin Only" : "Published"}
-                                </span>
+                                {isBlogAdminOnlyField(section, field) && (
+                                  <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800">
+                                    Enterprise Admin Only
+                                  </span>
+                                )}
                               </div>
                               {renderDialogFieldPreview(field)}
-                              {field.help_text ? (
-                                <p className="mt-1 text-[10px] text-[#7f9d94]">{field.help_text}</p>
-                              ) : null}
+                              {resolveBlogFieldHelpText(field) && (
+                                <p className="mt-1 text-[10px] text-[#7f9d94]">{resolveBlogFieldHelpText(field)}</p>
+                              )}
                             </div>
                           ))
                         )}
@@ -656,7 +654,7 @@ export function BlogFormPreviewDialog({ form: initialForm, onClose }: BlogFormDi
                         {field.label}
                       </span>
                       <span className="text-xs font-semibold text-slate-800">
-                        {field.placeholder || "Approved value"}
+                        {resolveBlogFieldPlaceholder(field) ?? "Approved value"}
                       </span>
                     </div>
                   ))}
@@ -829,10 +827,6 @@ export function BlogFormActivationDialog({ form, onClose, onActivated }: BlogFor
       setError("Please select at least one enterprise for selected assignment.");
       return;
     }
-    if (existingActiveForm) {
-      setError(activeFormConflictMessage(existingActiveForm));
-      return;
-    }
     setBusy(true);
     setError("");
     try {
@@ -853,9 +847,78 @@ export function BlogFormActivationDialog({ form, onClose, onActivated }: BlogFor
     return name.includes(q) || e.id.toLowerCase().includes(q);
   });
 
+  const dialogFooter = (
+    <div className="flex w-full items-center justify-between">
+      {scope === "selected" && reviewingActivation ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setReviewingActivation(false)}
+            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+          >
+            Back to Tenant Selection
+          </button>
+          <button
+            type="button"
+            disabled={busy || selectedTenantIds.length === 0}
+            onClick={() => void handleActivate()}
+            className="px-5 py-2 rounded-xl bg-[#1f6a58] hover:bg-[#175245] text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {busy
+              ? "Activating…"
+              : `Confirm Activation for ${selectedTenantIds.length} Tenant${selectedTenantIds.length === 1 ? "" : "s"}`}
+          </button>
+        </>
+      ) : scope === "selected" ? (
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy || selectedTenantIds.length === 0}
+            onClick={() => {
+              if (selectedTenantIds.length === 0) {
+                setError("Please select at least one enterprise.");
+                return;
+              }
+              setError("");
+              setReviewingActivation(true);
+            }}
+            className="px-5 py-2 rounded-xl bg-[#1f6a58] hover:bg-[#175245] text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Review Activation ({selectedTenantIds.length} Selected)
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleActivate()}
+            className="px-5 py-2 rounded-xl bg-[#1f6a58] hover:bg-[#175245] text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {busy ? "Activating…" : "Activate Form"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+
   return (
-    <DialogFrame title={`Activate ${form.name}`} onClose={onClose}>
-      <div className="mt-4 flex flex-col gap-4">
+    <DialogFrame title={`Activate ${form.name}`} footer={dialogFooter} onClose={onClose}>
+      <div className="flex flex-col gap-4">
         <div className="rounded-xl border border-teal-100 bg-teal-50/60 p-3.5 text-xs text-teal-950">
           <p className="font-bold uppercase tracking-wider text-[10px] text-teal-900">Activation</p>
           <p className="mt-1 text-slate-700">Choose where this published form can be used for Enterprise Admin authoring.</p>
@@ -868,8 +931,8 @@ export function BlogFormActivationDialog({ form, onClose, onActivated }: BlogFor
         )}
 
         {existingActiveForm && !error ? (
-          <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-            {activeFormConflictMessage(existingActiveForm)}
+          <div className="rounded-xl border border-[#b6dfce] bg-[#eff8f3] p-3 text-xs text-[#175245]">
+            <span className="font-semibold">Automatic Deactivation Notice:</span> Activating this configuration will automatically deactivate the currently active {typeLabel(form.type)} form (<strong>{existingActiveForm.name} v{existingActiveForm.version}</strong>) and replace it with this form.
           </div>
         ) : null}
 
@@ -974,36 +1037,11 @@ export function BlogFormActivationDialog({ form, onClose, onActivated }: BlogFor
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 rounded-xl bg-white p-3.5 border border-teal-100 shadow-2xs">
-              <span className="font-bold text-slate-900 text-xs">Tenant Impact Assessment</span>
-              <ul className="space-y-1.5 text-slate-600 text-xs">
-                <li className="flex items-start gap-2">
-                  <span className="text-teal-700 font-bold mt-0.5">&bull;</span>
-                  <span>
-                    <strong>Global Default:</strong> This configuration becomes the platform-wide default template for all <strong>{typeLabel(form.type)}</strong> posts.
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="text-teal-700 font-bold mt-0.5">&bull;</span>
-                  <span>
-                    <strong>Enterprises Without Specific Form:</strong> All registered enterprise tenants ({enterpriseOptions.length > 0 ? `${enterpriseOptions.length} registered tenants` : "platform-wide"}) without a custom assigned form will immediately start authoring using this global form.
-                  </span>
-                </li>
-                {uniqueSpecificTenantCount > 0 && (
-                  <li className="flex items-start gap-2">
-                    <span className="text-amber-600 font-bold mt-0.5">&bull;</span>
-                    <span>
-                      <strong>Enterprises With Specific Custom Overrides:</strong> {uniqueSpecificTenantCount} tenant(s) currently have custom form assignments. Their custom templates will remain active and will not be overwritten.
-                    </span>
-                  </li>
-                )}
-                <li className="flex items-start gap-2">
-                  <span className="text-teal-700 font-bold mt-0.5">&bull;</span>
-                  <span>
-                    <strong>Existing Articles &amp; Drafts:</strong> Existing published articles and pending drafts will retain their historical form version schemas without data disruption.
-                  </span>
-                </li>
-              </ul>
+            <div className="flex flex-col gap-1.5 rounded-xl bg-white p-3.5 border border-[#dfe9e4] shadow-2xs">
+              <span className="font-bold text-slate-900 text-xs">Platform Activation Impact</span>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Activating this configuration will set it as the live default template for all <strong>{typeLabel(form.type)}</strong> posts across the platform. Existing published articles and drafts will retain their historical schemas without disruption.
+              </p>
             </div>
 
             <p className="text-[11px] text-teal-900 font-medium leading-relaxed">
@@ -1278,72 +1316,6 @@ export function BlogFormActivationDialog({ form, onClose, onActivated }: BlogFor
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-3 border-t border-slate-200">
-          {scope === "selected" && reviewingActivation ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setReviewingActivation(false)}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
-              >
-                Back to Tenant Selection
-              </button>
-              <button
-                type="button"
-                disabled={busy || selectedTenantIds.length === 0}
-                onClick={() => void handleActivate()}
-                className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {busy
-                  ? "Activating…"
-                  : `Confirm Activation for ${selectedTenantIds.length} Tenant${selectedTenantIds.length === 1 ? "" : "s"}`}
-              </button>
-            </>
-          ) : scope === "selected" ? (
-            <>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busy || selectedTenantIds.length === 0}
-                onClick={() => {
-                  if (selectedTenantIds.length === 0) {
-                    setError("Please select at least one enterprise.");
-                    return;
-                  }
-                  setError("");
-                  setReviewingActivation(true);
-                }}
-                className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Review Activation ({selectedTenantIds.length} Selected)
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleActivate()}
-                className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {busy ? "Activating…" : "Confirm Global Activation"}
-              </button>
-            </>
-          )}
-        </div>
       </div>
     </DialogFrame>
   );

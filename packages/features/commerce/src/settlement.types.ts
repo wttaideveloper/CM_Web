@@ -1,0 +1,124 @@
+import type { CommerceDateRangeParams, CommercePageParams, CommercePageResponse, CommerceRecord } from "./common.types";
+
+export interface SettlementListParams extends CommercePageParams, CommerceDateRangeParams {
+  status?: string;
+  tenant_id?: string;
+}
+
+export interface SettlementResponse {
+  id: string;
+  reference: string;
+  tenant_id: string;
+  status: string;
+  period_start: string;
+  period_end: string;
+  currency: string;
+  base_currency: string;
+  exchange_rate: string;
+  gross_amount: string;
+  refund_amount: string;
+  commission_amount: string;
+  fee_amount: string;
+  fixed_fee_amount: string;
+  tax_collected: string;
+  net_amount: string;
+  items_count: number;
+  payout_reference?: string | null;
+  paid_at?: string | null;
+  failure_reason?: string | null;
+  created_at: string;
+  actions?: readonly string[];
+}
+
+/** Some deployed collection responses omit page metadata; the client falls back to its requested values. */
+export interface SettlementListResponse {
+  items: readonly SettlementResponse[];
+  total: number;
+  page?: number;
+  page_size?: number;
+}
+
+export interface SettlementItemResponse {
+  id: string;
+  kind: string;
+  payment_id?: string | null;
+  refund_id?: string | null;
+  charge_currency: string;
+  charge_amount: string;
+  gross: string;
+  commission: string;
+  fee: string;
+  fixed_fee: string;
+  net: string;
+  exchange_rate?: string | null;
+  fee_source?: "gateway" | "estimated" | null;
+}
+
+export interface SettlementDetailResponse extends SettlementResponse {
+  items?: readonly SettlementItemResponse[];
+}
+
+export interface SettlementConfigParams {
+  tenant_id?: string;
+}
+
+export interface SettlementConfigResponse {
+  tenant_id: string;
+  schedule: string;
+  weekday: number;
+  month_day: number;
+  currency: string;
+  commission_percent?: string | null;
+  effective_commission_percent?: string | null;
+  fixed_fee: string;
+  min_payout: string;
+  hold: boolean;
+  payout_account?: CommerceRecord | null;
+  last_run_at?: string | null;
+  updated_at?: string | null;
+  effective_payment_gateway?: "stripe" | "razorpay" | "paypal" | "plaid" | "test" | null;
+  payment_gateway?: "stripe" | "razorpay" | "paypal" | "plaid" | "test" | null;
+  payment_gateway_source?: "enterprise" | "platform_default" | null;
+  payment_gateway_configured?: boolean;
+}
+
+/** Supported merchant payout schedules for settlement configuration updates. */
+export type SettlementSchedule = "daily" | "weekly" | "monthly";
+
+/** Masked payout bank account details accepted by the settlement configuration API. */
+export interface SettlementPayoutAccount {
+  bank_name?: string | null;
+  holder?: string | null;
+  account_last4?: string | null;
+  ifsc?: string | null;
+  routing?: string | null;
+  swift?: string | null;
+}
+
+/** Merchant-editable fields for PUT /settlements/config (gateway assignment is permitted only in Open Mode). */
+export interface SettlementConfigUpdatePayload {
+  schedule?: SettlementSchedule;
+  weekday?: number;
+  month_day?: number;
+  currency?: string;
+  min_payout?: string;
+  payment_gateway?: SettlementPaymentGateway | null;
+  payout_account?: SettlementPayoutAccount | null;
+}
+
+/** Supported gateway identifiers for per-enterprise settlement configuration. */
+export type SettlementPaymentGateway = "stripe" | "razorpay" | "paypal" | "plaid" | "test";
+
+/** Super Admin-editable fields for PUT /settlements/config?tenant_id=<uuid> (includes platform-only fee/hold fields). */
+export interface PlatformSettlementConfigUpdatePayload {
+  schedule?: SettlementSchedule;
+  weekday?: number;
+  month_day?: number;
+  currency?: string;
+  min_payout?: string;
+  commission_percent?: string;
+  fixed_fee?: string;
+  hold?: boolean;
+  payment_gateway?: SettlementPaymentGateway | null;
+  payout_account?: SettlementPayoutAccount | null;
+}

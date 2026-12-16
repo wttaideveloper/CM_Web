@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
 import {
   buildProtectedMediaRequestHeaders,
@@ -13,6 +13,8 @@ import {
   resolveProtectedMediaFetchUrl,
   resolveAllowedBlogMediaUrl,
   resolveAllowedEventMediaUrl,
+  resolveAllowedTrainingMediaUrl,
+  TRAINING_MEDIA_PATH_PATTERN,
 } from "./protected-media.ts";
 
 test("forwards the server bearer credential and browser Range headers", () => {
@@ -202,4 +204,39 @@ test("maps only approved legacy Blog media paths to Hostinger", () => {
   assert.equal(resolveAllowedBlogMediaUrl("https://user:secret@chat.wisdomtooth.tech/api/v1/cms/blogs/files/blog-1.jpg", "https://marketplace-api.wisdomtoothstage.tech"), null);
   assert.equal(resolveAllowedBlogMediaUrl("https://chat.wisdomtooth.tech:8443/api/v1/cms/blogs/files/blog-1.jpg", "https://marketplace-api.wisdomtoothstage.tech"), null);
   assert.equal(resolveAllowedBlogMediaUrl("https://chat.wisdomtooth.tech/api/v1/cms/blogs/files/../other/blog-1.jpg", "https://marketplace-api.wisdomtoothstage.tech"), null);
+});
+
+test("TRAINING_MEDIA_PATH_PATTERN accepts exactly one uploaded asset segment", () => {
+  for (const path of [
+    "/api/v1/trainings/upload/a",
+    "/api/v1/trainings/upload/userflow_web_review_and_rating.pdf",
+    "/api/v1/trainings/upload/7d2c1c3e-0b0f-4f3b-9d6e-5f6a0c8c9a11_intro.mp4",
+  ]) {
+    assert.match(path, TRAINING_MEDIA_PATH_PATTERN, path);
+  }
+  for (const path of [
+    "/api/v1/trainings/upload", "/api/v1/trainings/upload/", "/api/v1/trainings/upload/a/b",
+    "/api/v1/trainings/upload/.hidden", "/api/v1/trainings/upload/-a", "/api/v1/trainings/upload/a%20b",
+    "/api/v1/trainings/upload/a/../users/me", "/api/v1/trainings/upload/policy/../users/me",
+    "/api/v1/events/media/a", "/api/v1/cms/blogs/files/a",
+  ]) {
+    assert.doesNotMatch(path, TRAINING_MEDIA_PATH_PATTERN, path);
+  }
+});
+
+test("maps only approved Training upload paths to the configured protected media origin", () => {
+  const legacy = "https://chat.wisdomtooth.tech/api/v1/trainings/upload/lesson-1.mp4?download=1";
+  const native = "https://marketplace-api.wisdomtoothstage.tech/api/v1/trainings/upload/notes.pdf";
+  assert.equal(
+    resolveAllowedTrainingMediaUrl(legacy, "https://marketplace-api.wisdomtoothstage.tech"),
+    "https://marketplace-api.wisdomtoothstage.tech/api/v1/trainings/upload/lesson-1.mp4?download=1",
+  );
+  assert.equal(resolveAllowedTrainingMediaUrl(native, "https://marketplace-api.wisdomtoothstage.tech"), native);
+  assert.equal(resolveAllowedTrainingMediaUrl(legacy, "https://chat.wisdomtooth.tech"), legacy);
+  assert.equal(resolveAllowedTrainingMediaUrl("https://cdn.example.test/api/v1/trainings/upload/a.pdf", "https://marketplace-api.wisdomtoothstage.tech"), null);
+  assert.equal(resolveAllowedTrainingMediaUrl("https://chat.wisdomtooth.tech/api/v1/trainings/upload/a/b", "https://marketplace-api.wisdomtoothstage.tech"), null);
+  assert.equal(resolveAllowedTrainingMediaUrl("https://chat.wisdomtooth.tech/api/v1/events/media/a", "https://marketplace-api.wisdomtoothstage.tech"), null);
+  assert.equal(resolveAllowedTrainingMediaUrl("http://chat.wisdomtooth.tech/api/v1/trainings/upload/a.pdf", "https://marketplace-api.wisdomtoothstage.tech"), null);
+  assert.equal(resolveAllowedTrainingMediaUrl("https://user:pw@chat.wisdomtooth.tech/api/v1/trainings/upload/a.pdf", "https://marketplace-api.wisdomtoothstage.tech"), null);
+  assert.equal(resolveAllowedTrainingMediaUrl("https://chat.wisdomtooth.tech/api/v1/trainings/upload/../users/me", "https://marketplace-api.wisdomtoothstage.tech"), null);
 });

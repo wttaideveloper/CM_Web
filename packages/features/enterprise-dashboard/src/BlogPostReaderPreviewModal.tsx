@@ -1,7 +1,25 @@
 "use client";
 
 import { useState } from "react";
-import type { BlogForm, BlogCategory, BlogCustomFieldValue } from "@ihp/shared";
+import {
+  blogDocumentFileName,
+  blogMediaUrls,
+  formatBlogFieldValue,
+  isBlogAdminOnlyField,
+  isBlogAdminOnlySection,
+  isBlogSystemFieldKey,
+  normalizeBlogFieldType,
+  orderBlogFormSections,
+  parseBlogFieldOptions,
+  safeBlogExternalUrl,
+  type BlogForm,
+  type BlogCategory,
+  type BlogCustomFieldValue,
+  type BlogFormField,
+} from "@ihp/shared";
+import { BlogCoverImage, BlogMediaThumbnail } from "./BlogCoverImage";
+import { resolveBlogCoverImageUrl } from "./blog-authoring-utils";
+import { SafeRichText } from "./SafeRichText";
 
 interface BlogPostReaderPreviewModalProps {
   readonly isOpen: boolean;
@@ -18,88 +36,208 @@ interface BlogPostReaderPreviewModalProps {
   readonly activeForm: BlogForm | null;
   readonly customFields: Record<string, BlogCustomFieldValue>;
   readonly categories: BlogCategory[];
-}
-
-function sanitizeRichText(value: string): string {
-  if (typeof window === "undefined" || !value) return value;
-  const doc = new DOMParser().parseFromString(value, "text/html");
-  doc.querySelectorAll("script, style, iframe, object, embed").forEach((n) => n.remove());
-  doc.querySelectorAll("*").forEach((node) => {
-    Array.from(node.attributes).forEach((a) => {
-      if (a.name.toLowerCase().startsWith("on")) node.removeAttribute(a.name);
-      if (["href", "src"].includes(a.name.toLowerCase()) && a.value.trim().toLowerCase().startsWith("javascript:")) node.removeAttribute(a.name);
-    });
-  });
-  return doc.body.innerHTML;
-}
-
-function previewRichTextHtml(value: string, fallback: string): string {
-  return sanitizeRichText(value || `<p>${fallback}</p>`);
+  readonly coverPreviewUrl?: string | null;
 }
 
 function postTypeLabel(value: "blog" | "news" | "both"): string {
   return value === "both" ? "Blog & News" : value === "blog" ? "Blog" : "News";
 }
 
+function CoverImageHero({ src, alt, type, previewUrl }: { src: string; alt: string; type: "blog" | "news" | "both"; previewUrl?: string | null }) {
+  return (
+    <div className="relative mb-6 h-64 w-full overflow-hidden rounded-2xl bg-[#edf3f0]">
+      <BlogCoverImage imageUrl={src} previewUrl={previewUrl} title={alt} type={type} status="draft" />
+    </div>
+  );
+}
+
 function visibleCustomFields(activeForm: BlogForm | null, customFields: Record<string, BlogCustomFieldValue>) {
-  return (activeForm?.sections ?? [])
-    .filter((s) => s.visible !== false && s.visibility_scope !== "admin_only" && s.type !== "admin_notes")
+  return orderBlogFormSections(activeForm?.sections ?? [])
+    .filter((s) => s.visible !== false && !isBlogAdminOnlySection(s))
     .flatMap((s) =>
       s.fields.filter(
         (f) =>
-          f.visible && f.visibility_scope !== "admin_only" && !["post_type", "title", "post_title_slug", "excerpt", "short_summary", "content", "article_content", "category", "category_id", "cover_image", "cover_image_url", "cover_image_file", "tags", "article_tags"].includes(f.key) &&
-          customFields[f.key] !== undefined && customFields[f.key] !== "" && customFields[f.key] !== null,
+          f.visible !== false &&
+          !isBlogAdminOnlyField(s, f) &&
+          !isBlogSystemFieldKey(f.key) &&
+          customFields[f.key] !== undefined &&
+          customFields[f.key] !== "" &&
+          customFields[f.key] !== null,
       ),
     );
 }
 
-export function BlogPostReaderPreviewModal({ isOpen, onClose, form, activeForm, customFields, categories }: BlogPostReaderPreviewModalProps) {
-  const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
-  if (!isOpen) return null;
+export function BlogPostReaderPreviewContent({
+  form,
+  activeForm,
+  customFields,
+  categories,
+  coverPreviewUrl,
+  previewDevice,
+}: Omit<BlogPostReaderPreviewModalProps, "isOpen" | "onClose"> & { readonly previewDevice: "mobile" | "desktop" }) {
   const categoryName = categories.find((c) => c.id === form.category)?.name ?? form.category ?? "General";
   const fields = visibleCustomFields(activeForm, customFields);
 
-  const renderField = (field: { id: string; label: string; type: string }, val: unknown, desktop: boolean) => {
-    const v = String(val);
-    if (field.type === "textarea" || field.type === "rich_text" || field.type === "richtext") {
-      return (
-        <div key={field.id} className={desktop ? "sm:col-span-2 rounded-xl border border-[#d7e5df] bg-[#f8fafc] p-4" : "p-2.5 rounded-xl border border-[#e1ebe6] bg-[#f8fafc]/50"}>
-          <span className={desktop ? "block text-xs font-bold uppercase tracking-wider text-[#175245]" : "text-[11px] font-bold text-[#06201c] block"}>{field.label}</span>
-          <p className={desktop ? "mt-1 text-sm text-[#52736a] leading-relaxed italic whitespace-pre-wrap" : "mt-1 text-xs text-[#52736a] leading-relaxed italic whitespace-pre-wrap"}>{v}</p>
-        </div>
-      );
-    }
-    if (field.type === "media_upload" || field.type === "additional_images" || field.type === "image" || field.type === "image_list") {
-      const urls = Array.isArray(val) ? val : v.split(",").map((x) => x.trim()).filter(Boolean);
-      return (
-        <div key={field.id} className={desktop ? "rounded-xl border border-[#d7e5df] bg-white p-3 shadow-xs" : "rounded-xl border border-[#e1ebe6] bg-white p-3"}>
-          <span className={desktop ? "block text-xs font-bold uppercase tracking-wider text-[#175245]" : "text-[10px] font-bold uppercase tracking-wider text-[#1f6a58]"}>{field.label}</span>
-          <div className="mt-2 flex flex-wrap gap-2">{urls.map((u) => <img key={String(u)} src={String(u)} alt={field.label} className={desktop ? "h-20 w-20 rounded-lg border border-[#d7e5df] object-cover" : "h-16 w-16 rounded-lg border border-[#e1ebe6] object-cover"} />)}</div>
-        </div>
-      );
-    }
-    if (field.type === "file_upload" || field.type === "supporting_document" || field.type === "document") {
-      return (
-        <div key={field.id} className={desktop ? "rounded-xl border border-[#d7e5df] bg-white p-3 flex items-center justify-between shadow-xs" : "p-2 rounded-lg border border-[#e1ebe6] bg-white flex items-center justify-between"}>
-          <div className="flex items-center gap-2 truncate">
-            <span className="rounded bg-[#e8f6ee] px-1.5 py-0.5 text-[10px] font-bold text-[#1f6a58] uppercase">DOC</span>
-            <span className={desktop ? "text-sm font-semibold text-[#06201c] truncate" : "text-xs font-semibold text-[#06201c] truncate"}>{v}</span>
-          </div>
-          <span className={desktop ? "text-xs font-semibold text-[#1f6a58] shrink-0" : "text-[11px] font-semibold text-[#1f6a58] shrink-0"}>Download</span>
-        </div>
-      );
-    }
+  const renderField = (field: BlogFormField, val: BlogCustomFieldValue | undefined, desktop: boolean) => {
+    const type = normalizeBlogFieldType(field.type);
+    const formatted = formatBlogFieldValue(val, field);
+    const mediaUrls = blogMediaUrls(val);
+    const labelClass = desktop
+      ? "block text-xs font-bold uppercase tracking-wider text-[#175245]"
+      : "text-[10px] font-bold uppercase tracking-wider text-[#1f6a58]";
+    const containerClass = desktop
+      ? "sm:col-span-2 rounded-xl border border-[#d7e5df] bg-[#f8fafc] p-4"
+      : "rounded-xl border border-[#e1ebe6] bg-[#f8fafc]/60 p-2.5";
+
     return (
-      <div key={field.id} className={desktop ? "rounded-xl border border-[#d7e5df] bg-[#f8fafc] p-3 text-xs flex flex-col gap-0.5" : "rounded-lg bg-[#eff8f3] border border-[#b6dfce] p-2 text-xs flex flex-col gap-0.5"}>
-        <span className={desktop ? "font-semibold text-[#175245] block text-[10px] uppercase tracking-wider" : "font-semibold text-[#175245] block text-[10px] uppercase tracking-wider"}>{field.label}</span>
-        <span className={desktop ? "text-[#06201c] text-xs font-medium" : "text-[#06201c] text-xs font-medium"}>{v}</span>
+      <div key={field.id} className={containerClass}>
+        <span className={labelClass}>{field.label}</span>
+
+        {type === "rich_text" && (
+          <SafeRichText
+            html={typeof val === "string" ? val : formatted}
+            className={desktop ? "prose prose-sm mt-2 max-w-none text-sm leading-7 text-[#52736a]" : "prose prose-sm mt-1 max-w-none text-xs leading-relaxed text-[#52736a]"}
+            fallback="—"
+          />
+        )}
+
+        {type === "media_upload" && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {mediaUrls.map((url) => (
+              <BlogMediaThumbnail
+                key={url}
+                url={url}
+                alt={field.label}
+                className={desktop ? "h-20 w-20 rounded-lg border border-[#d7e5df] object-cover" : "h-16 w-16 rounded-lg border border-[#e1ebe6] object-cover"}
+                status="draft"
+              />
+            ))}
+          </div>
+        )}
+
+        {type === "file_upload" && (
+          <div className="mt-2 space-y-2">
+            {mediaUrls.map((url) => {
+              const href = safeBlogExternalUrl(resolveBlogCoverImageUrl(url));
+              const fileName = blogDocumentFileName(url);
+              return href ? (
+                <a
+                  key={url}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download={fileName}
+                  className="flex items-center gap-2 rounded-lg border border-[#d7e5df] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1f6a58] hover:underline"
+                >
+                  <span className="rounded bg-[#e8f6ee] px-1.5 py-0.5 text-[10px] font-bold uppercase">DOC</span>
+                  <span className="truncate">{fileName}</span>
+                </a>
+              ) : (
+                <span key={url} className="block truncate text-xs text-[#52736a]">{fileName}</span>
+              );
+            })}
+          </div>
+        )}
+
+        {type === "url" && (
+          <p className="mt-1 text-xs">
+            {safeBlogExternalUrl(val) ? (
+              <a
+                href={safeBlogExternalUrl(val) ?? "#"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="break-all font-semibold text-[#1f6a58] hover:underline"
+              >
+                {formatted}
+              </a>
+            ) : (
+              <span className="text-amber-700">{formatted} (link unavailable)</span>
+            )}
+          </p>
+        )}
+
+        {(type === "multi_select" || type === "tags") && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {mediaUrls.map((item) => {
+              const option = parseBlogFieldOptions(field.validation).find((entry) => entry.value === item);
+              return (
+                <span
+                  key={item}
+                  className="rounded-full border border-[#b6dfce] bg-[#e8f6ee] px-2 py-0.5 text-[11px] font-semibold text-[#175245]"
+                >
+                  {option?.label ?? item}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {!["rich_text", "media_upload", "file_upload", "multi_select", "tags"].includes(type) && (
+          <p className={desktop ? "mt-2 whitespace-pre-wrap text-sm leading-6 text-[#52736a]" : "mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[#52736a]"}>
+            {formatted}
+          </p>
+        )}
       </div>
     );
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06201c]/45 p-4 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label="Post preview">
-      <section className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl flex flex-col gap-4">
+    <>
+      {previewDevice === "mobile" && (
+        <div className="w-full max-w-[375px] mx-auto max-h-[70vh] rounded-[32px] border-4 border-[#06201c] bg-white shadow-xl p-4 overflow-y-auto flex flex-col gap-3">
+          <div className="flex items-center justify-between px-1 text-[10px] font-semibold text-[#52736a] border-b border-[#edf3f0] pb-1.5">
+            <span>9:41</span><div className="w-12 h-2.5 bg-[#06201c] rounded-full" /><span>5G</span>
+          </div>
+          <div>
+            <span className="rounded-full bg-[#e8f6ee] px-2 py-0.5 text-[10px] font-bold uppercase text-[#1f6a58]">{postTypeLabel(form.type)}</span>
+            <h1 className="mt-1.5 text-base font-bold text-[#06201c] leading-snug">{form.title || "Post title preview"}</h1>
+            <p className="mt-1 text-xs text-[#52736a]">{categoryName}</p>
+          </div>
+          <CoverImageHero src={form.coverImageUrl} alt={form.title || "Post cover preview"} type={form.type} previewUrl={coverPreviewUrl} />
+          {form.summary && <p className="text-xs text-[#52736a] italic border-l-2 border-[#1f6a58] pl-2">{form.summary}</p>}
+          <SafeRichText
+            html={form.content || "<p>Post content preview</p>"}
+            className="prose prose-sm max-w-none text-xs leading-relaxed text-[#52736a] [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+            fallback="Post content preview"
+          />
+          <div className="flex flex-col gap-2">{fields.map((f) => renderField(f, customFields[f.key], false))}</div>
+        </div>
+      )}
+
+      {previewDevice === "desktop" && (
+        <div className="space-y-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#7f9d94]">{postTypeLabel(form.type)}</p>
+            <h2 className="mt-1 text-2xl font-bold text-[#06201c]">{form.title || "Post title preview"}</h2>
+            <p className="mt-2 text-sm text-[#52736a]">{categoryName}</p>
+          </div>
+          <CoverImageHero src={form.coverImageUrl} alt={form.title || "Post cover preview"} type={form.type} previewUrl={coverPreviewUrl} />
+          {form.summary && <p className="whitespace-pre-wrap text-sm leading-6 text-[#52736a] italic border-l-3 border-[#1f6a58] pl-3">{form.summary}</p>}
+          <SafeRichText
+            html={form.content || "<p>Post content preview</p>"}
+            className="prose prose-sm max-w-none text-sm leading-7 text-[#52736a] [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+            fallback="Post content preview"
+          />
+          <div className="flex flex-col gap-3 pt-3 border-t border-[#edf3f0]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#175245]">Additional Information</span>
+              <span className="text-xs text-[#1f6a58] bg-[#e8f6ee] px-2 py-0.5 rounded-full font-medium border border-[#a3d7c3]">Approved Display Layout</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{fields.map((f) => renderField(f, customFields[f.key], true))}</div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function BlogPostReaderPreviewModal({ isOpen, onClose, form, activeForm, customFields, categories, coverPreviewUrl }: BlogPostReaderPreviewModalProps) {
+  const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06201c]/45 p-4 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label="Post preview" onClick={onClose}>
+      <section className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl flex flex-col gap-4" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-start justify-between gap-4 border-b border-[#edf3f0] pb-3">
           <div>
             <h2 className="text-xl font-bold text-[#06201c]">Article Preview</h2>
@@ -119,42 +257,14 @@ export function BlogPostReaderPreviewModal({ isOpen, onClose, form, activeForm, 
           <span className="text-[10px] font-bold uppercase tracking-wider text-[#1f6a58] bg-white px-2 py-0.5 rounded border border-[#b6dfce]">Admin-Only Hidden</span>
         </div>
 
-        {previewDevice === "mobile" && (
-        <div className="w-full max-w-[375px] mx-auto rounded-[32px] border-4 border-[#06201c] bg-white shadow-xl p-4 overflow-hidden flex flex-col gap-3">
-          <div className="flex items-center justify-between px-1 text-[10px] font-semibold text-[#52736a] border-b border-[#edf3f0] pb-1.5">
-            <span>9:41</span><div className="w-12 h-2.5 bg-[#06201c] rounded-full" /><span>5G</span>
-          </div>
-          <div>
-            <span className="rounded-full bg-[#e8f6ee] px-2 py-0.5 text-[10px] font-bold uppercase text-[#1f6a58]">{postTypeLabel(form.type)}</span>
-            <h1 className="mt-1.5 text-base font-bold text-[#06201c] leading-snug">{form.title || "Post title preview"}</h1>
-            <p className="mt-1 text-xs text-[#52736a]">{categoryName}</p>
-          </div>
-          {form.coverImageUrl && <img src={form.coverImageUrl} alt="Post cover preview" className="max-h-48 w-full rounded-xl object-cover" />}
-          {form.summary && <p className="text-xs text-[#52736a] italic border-l-2 border-[#1f6a58] pl-2">{form.summary}</p>}
-          <div className="prose prose-sm max-w-none text-xs leading-relaxed text-[#52736a] [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5" dangerouslySetInnerHTML={{ __html: previewRichTextHtml(form.content, "Post content preview") }} />
-          <div className="flex flex-col gap-2">{fields.map((f) => renderField(f, customFields[f.key], false))}</div>
-        </div>
-        )}
-
-        {previewDevice === "desktop" && (
-        <div className="space-y-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#7f9d94]">{postTypeLabel(form.type)}</p>
-            <h2 className="mt-1 text-2xl font-bold text-[#06201c]">{form.title || "Post title preview"}</h2>
-            <p className="mt-2 text-sm text-[#52736a]">{categoryName}</p>
-          </div>
-          {form.coverImageUrl && <img src={form.coverImageUrl} alt="Post cover preview" className="max-h-72 w-full rounded-xl object-cover" />}
-          {form.summary && <p className="whitespace-pre-wrap text-sm leading-6 text-[#52736a] italic border-l-3 border-[#1f6a58] pl-3">{form.summary}</p>}
-          <div className="prose prose-sm max-w-none text-sm leading-7 text-[#52736a] [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5" dangerouslySetInnerHTML={{ __html: previewRichTextHtml(form.content, "Post content preview") }} />
-          <div className="flex flex-col gap-3 pt-3 border-t border-[#edf3f0]">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#175245]">Additional Information</span>
-              <span className="text-xs text-[#1f6a58] bg-[#e8f6ee] px-2 py-0.5 rounded-full font-medium border border-[#a3d7c3]">Approved Display Layout</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{fields.map((f) => renderField(f, customFields[f.key], true))}</div>
-          </div>
-        </div>
-        )}
+        <BlogPostReaderPreviewContent
+          form={form}
+          activeForm={activeForm}
+          customFields={customFields}
+          categories={categories}
+          coverPreviewUrl={coverPreviewUrl}
+          previewDevice={previewDevice}
+        />
       </section>
     </div>
   );

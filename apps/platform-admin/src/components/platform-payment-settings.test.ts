@@ -21,9 +21,11 @@ test("payment settings exposes only API-safe gateway previews", async () => {
   const { getPaymentGatewayPreview, paymentGatewayPreviews } = await import(new URL("./platform-payment-settings.ts", import.meta.url).href);
   const previews = paymentGatewayPreviews as readonly PaymentGatewayPreview[];
 
-  assert.deepEqual(previews.map((gateway) => gateway.id), ["razorpay", "stripe", "paypal"]);
+  assert.deepEqual(previews.map((gateway) => gateway.id), ["test", "razorpay", "stripe", "paypal", "plaid"]);
+  assert.equal(getPaymentGatewayPreview("test")?.availability, "preview-only");
   assert.equal(getPaymentGatewayPreview("razorpay")?.availability, "preview-only");
   assert.equal(getPaymentGatewayPreview("stripe")?.availability, "preview-only");
-  assert.equal(getPaymentGatewayPreview("paypal")?.availability, "unsupported");
+  assert.equal(getPaymentGatewayPreview("paypal")?.availability, "preview-only");
+  assert.equal(getPaymentGatewayPreview("plaid")?.availability, "preview-only");
   assert.equal(getPaymentGatewayPreview("razorpay")?.environment, "Unknown");
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
 import {
@@ -13,7 +14,6 @@ import {
   BlogManageDetail,
   getMyBlogPost,
   getMyBlogForm,
-  getAdminBlogFormVersion,
   listMyBlogPosts,
   listBlogCategories,
   createMyBlogPost,
@@ -23,9 +23,16 @@ import {
   submitMyBlogPost,
   uploadBlogAsset,
   isBlogModuleEnabled,
+  isBlogSystemFieldKey,
+  normalizeBlogFieldType,
+  parseBlogFieldOptions,
+  safeBlogExternalUrl,
+  validateBlogCustomFieldValues,
   type BlogModuleKey,
   type BlogLinkedEntity,
 } from "@ihp/shared";
+import { BLOG_COVER_IMAGE_MAX_BYTES, BLOG_MODULE_ENTITY_TYPES, isUuid, readImageAsDataUrl, resolveLinkedAuthoringContext, resolveLinkedCategoryId } from "./blog-authoring-utils";
+import { blogKeys } from "./useBlogQueries";
 
 export type PostType = "blog" | "news" | "both";
 export type PostStatus = "draft" | "pending_review" | "changes_requested" | "rejected" | "published" | "unpublished";
@@ -46,12 +53,19 @@ export type Post = PostFields & {
   module?: BlogModuleKey | null;
   linkedEntity?: BlogLinkedEntity | null;
 };
-type AuthoringContext = { module: "events" | "trainings" | "products" | "services"; entityId: string; entityTitle: string };
+export type AuthoringContext = { module: "events" | "trainings" | "products" | "services"; entityId: string; entityTitle: string; entityCategory?: string | null };
 
 const EMPTY_FORM: PostFields = {
   type: "blog", title: "", summary: "", content: "", category: "", coverImageUrl: "", tags: "",
 };
-const SYSTEM_FIELD_KEYS = new Set(["post_type", "title", "post_title_slug", "excerpt", "short_summary", "content", "article_content", "category", "category_id", "cover_image", "cover_image_url", "cover_image_file", "tags", "article_tags"]);
+// These keys are submitted as root payload fields. The backend rejects them inside `custom_fields`.
+// `post_type` is deliberately excluded: the builder declares it as a genuine custom field.
+const BLOG_ROOT_FIELD_KEYS = new Set([
+  "title", "excerpt", "summary", "content", "article_content", "post_title_slug",
+  "category", "category_id", "cover_image", "cover_image_url", "cover_image_file",
+  "tags", "article_tags", "additional_images", "additional_image", "image_list",
+  "reference_url", "reference_urls", "supporting_document", "supporting_documents",
+]);
 const MAX_BLOG_TAG_LENGTH = 30;
 const STATUS_LABEL: Record<PostStatus, string> = { draft: "Draft", pending_review: "Pending approval", changes_requested: "Changes requested", rejected: "Rejected", published: "Published", unpublished: "Unpublished" };
 
@@ -66,8 +80,11 @@ export function useBlogManagement() {
   const contextualModule = searchParams.get("context_module") as AuthoringContext["module"] | null;
   const contextualEntityId = searchParams.get("context_entity_id");
   const contextualEntityTitle = searchParams.get("context_entity_title");
+  const contextualEntityCategory = searchParams.get("context_entity_category");
   const autoOpenedEditId = useRef<string | null>(null);
   const autoOpenedContext = useRef<string | null>(null);
+  const coverUploadToken = useRef(0);
+  const queryClient = useQueryClient();
   const { enterpriseId, isLoadingEnterprise, enterpriseError } = useCurrentEnterprise();
 
   const [posts, setPosts] = useState<Post[]>([]);
@@ -84,6 +101,8 @@ export function useBlogManagement() {
   const [notice, setNotice] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [uploadingKeys, setUploadingKeys] = useState<Set<string>>(new Set());
+  const [isCoverUploading, setIsCoverUploading] = useState(false);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState("");
   const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean; title: string; message: string; confirmLabel: string; destructive?: boolean; isPending?: boolean; onConfirm: () => Promise<void> } | null>(null);
   const [categories, setCategories] = useState<BlogCategory[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -143,9 +162,21 @@ export function useBlogManagement() {
     return c;
   }, [posts]);
 
-  const loadActiveForm = async (kind: PostType) => {
+  const loadActiveForm = async (kind: PostType, pruneCustomFields = false) => {
     setActiveFormLoading(true); setActiveFormError("");
-    try { const resolved = await getMyBlogForm(kind, enterpriseId ?? undefined); setActiveForm(resolved); setActiveFormError(""); }
+    try {
+      const resolved = await queryClient.fetchQuery({
+        queryKey: blogKeys.form(kind, enterpriseId ?? undefined),
+        queryFn: () => getMyBlogForm(kind, enterpriseId ?? undefined),
+        staleTime: 5 * 60 * 1000,
+      });
+      setActiveForm(resolved);
+      setActiveFormError("");
+      if (pruneCustomFields) {
+        const newKeys = new Set((resolved?.sections ?? []).flatMap((section) => section.fields.map((field) => field.key)));
+        setCustomFields((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => newKeys.has(key))));
+      }
+    }
     catch (reason: unknown) {
       setActiveForm(null);
       let msg = reason instanceof Error ? reason.message : "";
@@ -157,39 +188,60 @@ export function useBlogManagement() {
     } finally { setActiveFormLoading(false); }
   };
 
-  useEffect(() => { if (!isDrawerOpen) return; if (editing) return; void loadActiveForm(form.type); }, [form.type, isDrawerOpen, enterpriseId, editing]);
+  useEffect(() => { if (!isDrawerOpen) return; if (editing) return; void loadActiveForm(form.type, true); }, [form.type, isDrawerOpen, enterpriseId, editing]);
+
+  const cancelPendingCoverUpload = () => {
+    coverUploadToken.current += 1;
+    setIsCoverUploading(false);
+  };
 
   const openCreate = (context: AuthoringContext | null = null) => {
     if (isLoadingEnterprise || !enterpriseId) { setError(enterpriseError ?? "Your enterprise could not be identified yet."); return; }
+    cancelPendingCoverUpload();
     const nextForm = { ...EMPTY_FORM };
-    setEditing(null); setForm(nextForm); setInitialForm(nextForm); setCustomFields({}); setInitialCustomFields({}); setAuthoringContext(context); setError(""); setNotice(""); setIsDrawerOpen(true);
+    if (context?.entityCategory) nextForm.category = resolveLinkedCategoryId(context.entityCategory, categories);
+    setEditing(null); setForm(nextForm); setInitialForm(nextForm); setCustomFields({}); setInitialCustomFields({}); setAuthoringContext(context); setCoverPreviewUrl(""); setError(""); setNotice(""); setIsDrawerOpen(true);
   };
 
   const openEdit = async (post: Post) => {
     if (post.status === "pending_review") { setError("This post is pending approval and cannot be edited."); return; }
-    let editable = post; let loadedCustomFields: Record<string, BlogCustomFieldValue> = {}; let loadedContext: AuthoringContext | null = null; let postFormId: string | null = null; let postFormVersion: number | null = null;
+    cancelPendingCoverUpload();
+    let editable = post;
+    let loadedCustomFields: Record<string, BlogCustomFieldValue> = {};
+    let loadedContext: AuthoringContext | null = null;
+    let embeddedForm: BlogForm | null = null;
     try {
-      const detail = await getMyBlogPost(post.id, enterpriseId ?? undefined);
+      const detail = await queryClient.fetchQuery({
+        queryKey: blogKeys.post(post.id, enterpriseId ?? undefined),
+        queryFn: () => getMyBlogPost(post.id, enterpriseId ?? undefined),
+        staleTime: 30_000,
+      });
       editable = { ...post, content: detail.content, summary: detail.excerpt ?? post.summary, category: detail.category_id ?? post.category, coverImageUrl: detail.cover_image_url ?? post.coverImageUrl, version: detail.version ?? post.version };
       if (detail.custom_fields) loadedCustomFields = detail.custom_fields;
-      if (detail.supporting_documents?.length && loadedCustomFields.supporting_documents === undefined) loadedCustomFields.supporting_documents = detail.supporting_documents.map((d) => (typeof d === "string" ? d : d.url));
-      if (detail.linked_entity && isAuthoringModule(detail.module) && typeof detail.linked_entity.id === "string") loadedContext = { module: detail.module, entityId: detail.linked_entity.id, entityTitle: "Linked item" };
-      postFormId = detail.form_id ?? null; postFormVersion = detail.form_version ?? null;
+      if (detail.supporting_documents?.length && loadedCustomFields.supporting_documents === undefined) loadedCustomFields.supporting_documents = detail.supporting_documents.map((document) => (typeof document === "string" ? document : document.url));
+      // Linked metadata can live in custom fields when the backend drops the root `linked_entity`.
+      const linkedContext = resolveLinkedAuthoringContext(detail)
+        ?? resolveLinkedAuthoringContext({ module: post.module, linked_entity: post.linkedEntity });
+      if (linkedContext) loadedContext = { module: linkedContext.module, entityId: linkedContext.entityId, entityTitle: linkedContext.entityTitle ?? "Linked item" };
+      embeddedForm = detail.form ?? null;
     } catch { /* keep list data */ }
     const nextForm = { type: editable.type, title: editable.title, summary: editable.summary, content: editable.content, category: editable.category, coverImageUrl: editable.coverImageUrl, tags: editable.tags };
-    setEditing(editable); setForm(nextForm); setInitialForm(nextForm); setCustomFields(loadedCustomFields); setInitialCustomFields(loadedCustomFields); setAuthoringContext(loadedContext);
-    if (postFormId && postFormVersion) {
-      setActiveFormLoading(true); setActiveFormError("");
-      try { const originalForm = await getAdminBlogFormVersion(postFormId, postFormVersion); setActiveForm(originalForm); setActiveFormError(""); }
-      catch { await loadActiveForm(editable.type); } finally { setActiveFormLoading(false); }
-    } else { await loadActiveForm(editable.type); }
+    setEditing(editable); setForm(nextForm); setInitialForm(nextForm); setCustomFields(loadedCustomFields); setInitialCustomFields(loadedCustomFields); setAuthoringContext(loadedContext); setCoverPreviewUrl("");
+    if (embeddedForm) {
+      setActiveForm(embeddedForm);
+      setActiveFormError("");
+      setActiveFormLoading(false);
+    } else {
+      await loadActiveForm(editable.type);
+    }
     setError(""); setNotice(""); setIsDrawerOpen(true);
   };
 
   const closeDrawer = () => {
     const hasChanges = JSON.stringify(form) !== JSON.stringify(initialForm) || JSON.stringify(customFields) !== JSON.stringify(initialCustomFields);
     if (hasChanges && !window.confirm("Discard your unsaved changes?")) return;
-    setEditing(null); setIsDrawerOpen(false); setForm(EMPTY_FORM); setInitialForm(EMPTY_FORM); setCustomFields({}); setInitialCustomFields({}); setAuthoringContext(null); setError("");
+    cancelPendingCoverUpload();
+    setEditing(null); setIsDrawerOpen(false); setForm(EMPTY_FORM); setInitialForm(EMPTY_FORM); setCustomFields({}); setInitialCustomFields({}); setAuthoringContext(null); setCoverPreviewUrl(""); setError("");
   };
 
   const unpublish = (post: Post) => {
@@ -206,26 +258,69 @@ export function useBlogManagement() {
     } });
   };
 
+  const uploadCoverImage = async (file: File) => {
+    if (file.size > BLOG_COVER_IMAGE_MAX_BYTES) {
+      setError("Cover images must be 5MB or smaller.");
+      return;
+    }
+    const token = ++coverUploadToken.current;
+    setIsCoverUploading(true);
+    setError("");
+    try {
+      // Keep a guaranteed local preview while the hosted asset is uploaded; protected drafts
+      // resolve a signed URL only when the saved post is rendered.
+      const dataUrl = await readImageAsDataUrl(file);
+      if (coverUploadToken.current !== token) return;
+      setCoverPreviewUrl(dataUrl);
+      setForm((current) => ({ ...current, coverImageUrl: dataUrl }));
+      try {
+        const uploaded = await uploadBlogAsset(file, "cover_image");
+        if (coverUploadToken.current !== token) return;
+        const hostedUrl = uploaded.url;
+        if (hostedUrl && !hostedUrl.startsWith("blob:")) {
+          setForm((current) => current.coverImageUrl === dataUrl ? { ...current, coverImageUrl: hostedUrl } : current);
+        }
+      } catch {
+        // Cloud upload failed or is unreachable here: keep the data URL so the draft still saves.
+      }
+    } catch (reason: unknown) {
+      if (coverUploadToken.current === token) setError(reason instanceof Error ? reason.message : "Unable to load the selected image.");
+    } finally {
+      if (coverUploadToken.current === token) setIsCoverUploading(false);
+    }
+  };
+
   const save = async (submit: boolean) => {
     if (editing?.status === "pending_review") { setError("This post is pending approval and cannot be edited."); return; }
     if (!editing && !activeForm) { setError(activeFormError || `Creation unavailable. No active ${postTypeLabel(form.type)} form configuration has been assigned to your enterprise. Please contact your platform administrator.`); return; }
     if (submit && !activeForm) { setError(activeFormError || `Creation unavailable. No active ${postTypeLabel(form.type)} form configuration is assigned to this enterprise.`); return; }
-    if (!editing && !isBlogModuleEnabled("general")) { setError("General Blog and News post creation is currently paused by Super Admin governance."); return; }
+    const creationModule = authoringContext?.module ?? "general";
+    if (!editing && !isBlogModuleEnabled(creationModule)) {
+      const moduleLabel = creationModule === "general" ? "General" : creationModule.charAt(0).toLocaleUpperCase() + creationModule.slice(1);
+      setError(`${moduleLabel} Blog and News post creation is currently paused by Super Admin governance.`);
+      return;
+    }
     if (!form.title.trim()) { setError("Enter a post title."); return; }
-    if (submit && (!form.summary.trim() || !plainTextFromRichText(form.content).trim() || !form.category.trim() || !form.coverImageUrl.trim())) { setError("Add a summary, post content, category, and cover image before submitting."); return; }
+    const validCategoryId = form.category && isUuid(form.category) ? form.category : null;
+    if (submit && !validCategoryId) { setError("Please select a valid category from the list before submitting."); return; }
+    if (submit && (!form.summary.trim() || !plainTextFromRichText(form.content).trim() || !form.coverImageUrl.trim())) { setError("Add a summary, post content, and cover image before submitting."); return; }
     if (submit && activeForm?.sections) {
-      for (const section of activeForm.sections) {
-        if (section.visible === false) continue;
-        for (const field of section.fields) {
-          if (!field.visible || !field.required) continue;
-          if (SYSTEM_FIELD_KEYS.has(field.key)) continue;
-          const val = customFields[field.key];
-          if (val === undefined || val === null || String(val).trim() === "") {
-            const isFieldAdmin = section.visibility_scope === "admin_only" || section.type === "admin_notes" || field.visibility_scope === "admin_only";
-            setError(isFieldAdmin ? `Please complete required internal field “${field.label}” before submitting for approval.` : `Please complete required field “${field.label}” before submitting for approval.`);
-            return;
-          }
-        }
+      const customFieldErrors = validateBlogCustomFieldValues(activeForm.sections, customFields);
+      const [firstInvalidKey, firstMessage] = Object.entries(customFieldErrors)[0] ?? [];
+      if (firstMessage) {
+        const isFieldAdmin = activeForm.sections.some(
+          (section) =>
+            section.visible !== false &&
+            section.fields.some(
+              (field) =>
+                field.key === firstInvalidKey &&
+                (section.visibility_scope === "admin_only" ||
+                  section.type === "admin_notes" ||
+                  field.visibility_scope === "admin_only"),
+            ),
+        );
+        setError(isFieldAdmin ? `Internal field: ${firstMessage}` : firstMessage);
+        return;
       }
     }
     if (submit && !window.confirm(editing?.status === "changes_requested" || editing?.status === "rejected" ? "Resubmit this post for Super Admin approval?" : "Submit this post for Super Admin approval?")) return;
@@ -241,31 +336,73 @@ export function useBlogManagement() {
           if (field.key === "supporting_documents") continue;
           const rawValue = customFields[field.key];
           if (rawValue === undefined) continue;
-          if (field.type === "number") {
+          const type = normalizeBlogFieldType(field.type);
+          const allowedValues = parseBlogFieldOptions(field.validation).map((option) => option.value);
+
+          if (type === "number") {
             if (rawValue === "" || rawValue === null) { normalizedCustomFields[field.key] = null; continue; }
             const numericValue = typeof rawValue === "number" ? rawValue : Number(rawValue);
             if (!Number.isFinite(numericValue)) { setError(`${field.label} must be a number.`); setIsSaving(false); return; }
             normalizedCustomFields[field.key] = numericValue;
-          } else if (field.type === "multi_select" || field.type === "multiselect") {
+          } else if (type === "multi_select" || type === "tags") {
             const selectedValues = listValue(field.key);
-            const allowedValues = typeof field.validation?.options === "string" ? field.validation.options.split(",").map((item) => item.trim()).filter(Boolean) : Array.isArray(field.validation?.options) ? field.validation.options.map(String) : [];
             const invalidValue = allowedValues.length > 0 && selectedValues.find((value) => !allowedValues.includes(value));
             if (invalidValue) { setError(`${field.label}: pick from ${allowedValues.join(", ")}.`); setIsSaving(false); return; }
             normalizedCustomFields[field.key] = selectedValues;
-          } else if (field.type === "checkbox") {
+          } else if (type === "checkbox") {
             normalizedCustomFields[field.key] = rawValue === true || rawValue === "true";
-          } else if (field.type === "media_upload" || field.type === "image" || field.type === "image_list") {
+          } else if (type === "media_upload") {
             const imageValues = listValue(field.key);
             normalizedCustomFields[field.key] = imageValues.length > 1 ? imageValues : imageValues[0] ?? "";
+          } else if (type === "file_upload") {
+            const documentUrls = listValue(field.key);
+            normalizedCustomFields[field.key] = documentUrls.length > 1 ? documentUrls : documentUrls[0] ?? "";
           } else {
-            if (field.type === "select" || field.type === "radio") {
-              const allowedValues = typeof field.validation?.options === "string" ? field.validation.options.split(",").map((item) => item.trim()).filter(Boolean) : Array.isArray(field.validation?.options) ? field.validation.options.map(String) : [];
-              if (allowedValues.length > 0 && typeof rawValue === "string" && rawValue && !allowedValues.includes(rawValue)) { setError(`${field.label}: pick from ${allowedValues.join(", ")}.`); setIsSaving(false); return; }
+            if (type === "select" || type === "radio") {
+              if (allowedValues.length > 0 && typeof rawValue === "string" && rawValue && !allowedValues.includes(rawValue)) {
+                setError(`${field.label}: pick from ${allowedValues.join(", ")}.`);
+                setIsSaving(false);
+                return;
+              }
+            }
+            if (type === "url" && typeof rawValue === "string" && rawValue.trim() && !safeBlogExternalUrl(rawValue)) {
+              setError(`${field.label} must be a valid http(s) link.`);
+              setIsSaving(false);
+              return;
             }
             normalizedCustomFields[field.key] = rawValue;
           }
         }
       }
+      // Persist the linked entity inside custom fields as well: the backend keeps these in
+      // JSONB even when it drops the optional root `linked_entity` object.
+      const linkedEntityType = authoringContext
+        ? BLOG_MODULE_ENTITY_TYPES[authoringContext.module]
+        : editing?.linkedEntity?.type ?? null;
+      const linkedEntityId = authoringContext?.entityId ?? editing?.linkedEntity?.id ?? null;
+      const linkedEntityTitle = authoringContext?.entityTitle
+        ?? (typeof customFields.linked_entity_title === "string" ? customFields.linked_entity_title : null);
+      const linkedEntityFields = linkedEntityId ? {
+        ...(configuredField("linked_entity_id") ? { linked_entity_id: linkedEntityId } : {}),
+        ...(linkedEntityType && configuredField("linked_entity_type") ? { linked_entity_type: linkedEntityType } : {}),
+        ...(linkedEntityTitle && configuredField("linked_entity_title") ? { linked_entity_title: linkedEntityTitle } : {}),
+      } : {};
+
+      // The shared form schema has no `kind` discriminator, so derive the backend's
+      // `kind: custom` set from visible declared fields minus root-field aliases.
+      // Undeclared keys cause HTTP 422 UNKNOWN_FIELD validation failures.
+      const declaredCustomKeys = new Set(
+        (activeForm?.sections ?? [])
+          .filter((section) => section.visible !== false)
+          .flatMap((section) => section.fields)
+          .filter((field) => field.visible !== false && !BLOG_ROOT_FIELD_KEYS.has(field.key.toLowerCase()))
+          .map((field) => field.key),
+      );
+      const sanitizedCustomFields = Object.fromEntries(
+        Object.entries({ ...normalizedCustomFields, post_type: form.type, ...linkedEntityFields })
+          .filter(([key]) => declaredCustomKeys.has(key)),
+      );
+
       const authorTags = form.tags.split(",").map((tag) => tag.trim()).filter(Boolean);
       const invalidTag = (configuredField("tags", "article_tags") ? authorTags.find((tag) => tag.length > MAX_BLOG_TAG_LENGTH) : undefined);
       if (invalidTag) { setError(`The tag “${invalidTag}” is too long. Tags must be 30 characters or fewer.`); setIsSaving(false); return; }
@@ -274,24 +411,24 @@ export function useBlogManagement() {
         title: form.title.trim(),
         excerpt: form.summary.trim() || null,
         content: form.content,
-        category_id: form.category || null,
+        category_id: validCategoryId,
         cover_image_url: form.coverImageUrl.trim() || null,
         ...(configuredField("tags", "article_tags") ? { tags: authorTags } : {}),
         ...(configuredField("additional_images", "image_list", "additional_image") ? { additional_images: listValue("additional_images") } : {}),
         ...(configuredField("reference_url", "reference_urls") ? { reference_urls: listValue("reference_url") } : {}),
         ...(configuredField("supporting_document", "supporting_documents") ? { supporting_documents: documentValues } : {}),
-        custom_fields: { ...normalizedCustomFields, post_type: form.type },
-        form_id: activeForm?.id ?? null,
+        custom_fields: sanitizedCustomFields,
+        form_id: activeForm?.id || null,
         form_version: activeForm?.version ?? null,
-        module: authoringContext?.module ?? ("general" as const),
-        ...(authoringContext ? { linked_entity: { type: ({ events: "event", trainings: "training", products: "product", services: "service" } as const)[authoringContext.module], id: authoringContext.entityId } } : {}),
+        module: authoringContext?.module ?? editing?.module ?? ("general" as const),
+        ...(linkedEntityType && linkedEntityId ? { linked_entity: { type: linkedEntityType, id: linkedEntityId } } : {}),
         ...(editing?.version ? { base_version: editing.version } : {}),
       };
       const saved = editing ? await updateMyBlogPost(editing.id, payload) : await createMyBlogPost(payload);
       const submitted = submit ? await submitMyBlogPost(saved.id) : saved;
       setPosts((current) => [mapPost(submitted), ...current.filter((post) => post.id !== submitted.id)]);
       setNotice(submit ? "Post submitted for Super Admin review." : "Draft saved.");
-      setEditing(null); setForm(EMPTY_FORM); setInitialForm(EMPTY_FORM); setCustomFields({}); setInitialCustomFields({}); setAuthoringContext(null); setError(""); setIsDrawerOpen(false);
+      setEditing(null); setForm(EMPTY_FORM); setInitialForm(EMPTY_FORM); setCustomFields({}); setInitialCustomFields({}); setAuthoringContext(null); setCoverPreviewUrl(""); setError(""); setIsDrawerOpen(false);
       if (submit) router.push(`${detailsBasePath}/${encodeURIComponent(saved.id)}`);
       setIsSaving(false);
     } catch (reason: unknown) {
@@ -302,7 +439,7 @@ export function useBlogManagement() {
 
   useEffect(() => { if (!isDrawerOpen) return; const handleKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") closeDrawer(); }; window.addEventListener("keydown", handleKeyDown); return () => window.removeEventListener("keydown", handleKeyDown); }, [isDrawerOpen, form, initialForm, customFields, initialCustomFields]);
   useEffect(() => { if (!requestedEditId || isLoading || autoOpenedEditId.current === requestedEditId) return; const post = posts.find((item) => item.id === requestedEditId); if (!post) return; autoOpenedEditId.current = requestedEditId; if (post.status === "pending_review") { setError("This post is pending approval and cannot be edited."); router.replace(detailsBasePath); return; } void openEdit(post).then(() => router.replace(detailsBasePath)); }, [isLoading, posts, requestedEditId, router]);
-  useEffect(() => { if (isLoadingEnterprise || !enterpriseId || isLoading || requestedEditId || !contextualModule || !contextualEntityId || !contextualEntityTitle) return; if (!Object.hasOwn({ events: true, trainings: true, products: true, services: true }, contextualModule)) return; const contextKey = `${contextualModule}:${contextualEntityId}`; if (autoOpenedContext.current === contextKey) return; autoOpenedContext.current = contextKey; openCreate({ module: contextualModule, entityId: contextualEntityId, entityTitle: contextualEntityTitle }); router.replace(detailsBasePath); }, [contextualEntityId, contextualEntityTitle, contextualModule, enterpriseId, isLoading, isLoadingEnterprise, requestedEditId, router]);
+  useEffect(() => { if (isLoadingEnterprise || !enterpriseId || isLoading || requestedEditId || !contextualModule || !contextualEntityId || !contextualEntityTitle) return; if (!Object.hasOwn({ events: true, trainings: true, products: true, services: true }, contextualModule)) return; const contextKey = `${contextualModule}:${contextualEntityId}`; if (autoOpenedContext.current === contextKey) return; autoOpenedContext.current = contextKey; openCreate({ module: contextualModule, entityId: contextualEntityId, entityTitle: contextualEntityTitle, entityCategory: contextualEntityCategory }); router.replace(detailsBasePath); }, [contextualEntityCategory, contextualEntityId, contextualEntityTitle, contextualModule, detailsBasePath, enterpriseId, isLoading, isLoadingEnterprise, requestedEditId, router]);
 
   const handleUploadMedia = async (field: BlogFormField, files: FileList | null) => {
     const fileArray = Array.from(files ?? []);
@@ -333,6 +470,6 @@ export function useBlogManagement() {
   return {
     posts, categories, isLoading, isLoadingEnterprise, enterpriseId, enterpriseUnavailable, enterpriseErrorMessage, error, setError, notice, setNotice,
     counts, search, setSearch, activeFilter, setActiveFilter, typeFilter, setTypeFilter, selectedCategory, setSelectedCategory,
-    detailsBasePath, openCreate, openEdit, unpublish, removeDraft, isDrawerOpen, closeDrawer, editing, form, setForm, activeForm, activeFormLoading, authoringContext, customFields, setCustomFields, handleUploadMedia, handleRemoveMedia, uploadingKeys, save, isSaving, isPreviewOpen, setIsPreviewOpen, confirmDialog, setConfirmDialog, visiblePosts,
+    detailsBasePath, openCreate, openEdit, unpublish, removeDraft, isDrawerOpen, closeDrawer, editing, form, setForm, coverPreviewUrl, setCoverPreviewUrl, activeForm, activeFormLoading, activeFormError, authoringContext, customFields, setCustomFields, handleUploadMedia, handleRemoveMedia, uploadingKeys, uploadCoverImage, isCoverUploading, save, isSaving, isPreviewOpen, setIsPreviewOpen, confirmDialog, setConfirmDialog, visiblePosts,
   };
 }

@@ -16,8 +16,8 @@ export interface TaxRuleDraft {
 export type TaxRuleDraftErrorCode = "requiredName" | "invalidTaxType" | "requiredCountry" | "invalidRate" | "invalidAppliesTo" | "requiredCondition" | "requiredRoundingMode" | "invalidValidFrom";
 export type TaxRuleDraftErrors = Partial<Record<keyof TaxRuleDraft, TaxRuleDraftErrorCode>>;
 
-export const TAX_RULE_TAX_TYPES = ["GST", "VAT", "sales_tax", "service_tax"] as const;
-export const TAX_RULE_APPLIES_TO = ["all", "product", "standard", "reduced", "zero_rate"] as const;
+export const TAX_RULE_TAX_TYPES = ["gst", "vat", "sales_tax", "service_tax"] as const;
+export const TAX_RULE_APPLIES_TO = ["all", "product", "service", "event", "training"] as const;
 
 /** Creates an empty draft or copies a backend rule into a new-version edit draft. */
 export function createTaxRuleDraft(rule?: TaxRuleResponse): TaxRuleDraft {
@@ -52,8 +52,7 @@ export function validateTaxRuleDraft(draft: TaxRuleDraft, allowedAppliesTo: read
 }
 
 /** Returns unique applicability values while retaining a backend-defined current class. */
-export function taxRuleAppliesToOptions(currentValue?: string): string[] {
-  return currentValue && !TAX_RULE_APPLIES_TO.includes(currentValue as typeof TAX_RULE_APPLIES_TO[number])
-    ? [...TAX_RULE_APPLIES_TO, currentValue]
-    : [...TAX_RULE_APPLIES_TO];
+export function taxRuleAppliesToOptions(currentValue?: string, taxClassCodes: readonly string[] = []): string[] {
+  const options = [...new Set([...TAX_RULE_APPLIES_TO, ...taxClassCodes])];
+  return currentValue && !options.includes(currentValue) ? [...options, currentValue] : options;
 }

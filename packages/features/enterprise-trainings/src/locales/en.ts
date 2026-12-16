@@ -15,6 +15,14 @@ export const enterpriseTrainingsEnglish = {
     selectTimeZone: "Select a time zone",
     selectCurrency: "Select a currency",
   },
+  currencyOptionsLoading: "Loading available currencies...",
+  currencyOptionsLoadFailed: "Available currencies couldn't be loaded.",
+  currencyOptionsEmpty: "No currencies are currently available.",
+  currencyNoLongerAvailable: "Choose a currently available currency before saving.",
+  orders: {
+    refundManagementHelp: "View Training orders here; review and approve refund requests in Finance > Refund Management.",
+    openRefundManagement: "Open Refund Management",
+  },
   instructor: {
     loading: "Loading providers...",
     loadFailed: "Unable to load instructors",

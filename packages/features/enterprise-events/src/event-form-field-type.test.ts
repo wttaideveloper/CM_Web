@@ -4,6 +4,7 @@ import {
   getEventMediaAccept,
   getEventMediaKind,
   isEventMediaRenderer,
+  isNumericEventFieldType,
 } from "./event-form-field-type";
 import type { ActiveEventFormField } from "./events.service";
 
@@ -66,6 +67,20 @@ describe("getEventFormFieldType", () => {
     expect(getEventFormFieldType(createField({ label: "time", renderer: "text" }))).toBe("time");
     expect(getEventFormFieldType(createField({ label: "Time Zone", core_key: "time_zone", renderer: "select" }))).toBe("select");
     expect(getEventFormFieldType(createField({ label: "Time Zone", core_key: "time_zone", renderer: "text" }))).toBe("text");
+  });
+
+  it("prioritizes explicit rich_text renderer over stale numeric value_type and numeric renderer over key heuristics", () => {
+    const richWithNumberValueType = createField({ label: "Number of Exhibition Stalls", renderer: "rich_text_editor", value_type: "number" });
+    expect(getEventFormFieldType(richWithNumberValueType)).toBe("rich_text");
+    expect(isNumericEventFieldType(richWithNumberValueType)).toBe(false);
+
+    const explicitNumberWithRichKey = createField({ label: "Richness Score", stable_key: "rich_score", renderer: "number", value_type: "integer" });
+    expect(getEventFormFieldType(explicitNumberWithRichKey)).toBe("number");
+    expect(isNumericEventFieldType(explicitNumberWithRichKey)).toBe(true);
+
+    const genericTextWithNumberValueType = createField({ label: "Capacity", renderer: "text", value_type: "number" });
+    expect(getEventFormFieldType(genericTextWithNumberValueType)).toBe("number");
+    expect(isNumericEventFieldType(genericTextWithNumberValueType)).toBe(true);
   });
 });
 

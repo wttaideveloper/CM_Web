@@ -1,8 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useAuth } from "@ihp/auth";
-import { useCurrentEnterprise, useTenant } from "@ihp/enterprise-runtime";
+import { useOptionalAuth } from "@ihp/auth";
+import { useOptionalCurrentEnterprise, useOptionalTenant } from "@ihp/enterprise-runtime";
 import { getTrainingFormConfigActive, getTrainingHistoricalFormConfiguration } from "./training-form-config.service";
 
 /** Stable query keys for Training form-configuration resolution. */
@@ -13,9 +13,11 @@ export const trainingFormConfigurationQueryKeys = {
 
 /** Resolves the active Training form configuration — refetches on window focus so super admin global edits appear immediately. */
 export function useActiveTrainingFormConfiguration(enabled = true) {
-  const { authReady } = useAuth();
-  const { tenantId } = useTenant();
-  const { enterpriseId } = useCurrentEnterprise();
+  // Platform Super Admin renders Training form details without tenant/enterprise providers;
+  // the optional readers keep this query usable there without changing Enterprise behavior.
+  const authReady = useOptionalAuth()?.authReady ?? true;
+  const tenantId = useOptionalTenant()?.tenantId ?? null;
+  const enterpriseId = useOptionalCurrentEnterprise()?.enterpriseId ?? null;
   return useQuery({
     queryKey: trainingFormConfigurationQueryKeys.active(tenantId, enterpriseId),
     queryFn: () => getTrainingFormConfigActive(enterpriseId),

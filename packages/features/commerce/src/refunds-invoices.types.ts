@@ -11,6 +11,9 @@ export interface RefundResponse {
   id: string;
   payment_id: string;
   tenant_id?: string | null;
+  customer_name?: string | null;
+  customer_email?: string | null;
+  customer_user_id?: string | null;
   status: string;
   status_label: string;
   refund_type: string;
@@ -64,6 +67,8 @@ export interface InvoiceTaxRow {
 
 export interface InvoiceResponse {
   id: string;
+  customer_name?: string | null;
+  customer_email?: string | null;
   doc_type: string;
   number: string;
   status: string;
@@ -81,6 +86,10 @@ export interface InvoiceResponse {
   subtotal: string;
   tax_total: string;
   total: string;
+  tax_snapshot?: CommerceRecord | null;
+  tax_reversal_id?: string | null;
+  calculation_id?: string | null;
+  tax_source?: string | null;
   lines?: readonly InvoiceLine[];
   tax_breakdown?: readonly InvoiceTaxRow[];
   billing?: CommerceRecord | null;
@@ -98,6 +107,7 @@ export type InvoiceListResponse = CommercePageResponse<InvoiceResponse>;
 export interface InvoiceTemplateResponse {
   tenant_id?: string | null;
   is_default?: boolean;
+  logo_status?: string | null;
   display_name?: string | null;
   logo_url?: string | null;
   address?: string | null;
@@ -111,4 +121,10 @@ export interface InvoiceTemplateResponse {
 
 export interface InvoiceTemplateParams {
   tenant_id?: string;
+}
+
+export interface DebitNoteCreatePayload {
+  subtotal: string;
+  tax_amount: string;
+  reason: string;
 }

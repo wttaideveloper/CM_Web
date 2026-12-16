@@ -118,7 +118,7 @@ export function MessageCard({ message, onReplyClick, isHighlighted = false, show
   const auth = useOptionalAuth();
   const currentUser = auth?.user;
   const replyCount = "reply_count" in message ? (message.reply_count ?? 0) : 0;
-  const isPending = message.moderation_status === "pending_review";
+  const isPending = message.moderation_status === "pending_review" || message.moderation_status === "pending_moderation";
   const roleInfo = getRoleDetails(message);
 
   const currentUserId = currentUser?.userId ?? currentUser?.id;
@@ -191,7 +191,7 @@ export function MessageCard({ message, onReplyClick, isHighlighted = false, show
             role="status"
             className="inline-flex items-center gap-1 rounded-full bg-[#fff4d6] border border-[#fde293] px-2.5 py-0.5 text-xs font-semibold text-[#805900]"
           >
-            ⏳ Pending Admin Review
+            ⏳ {message.moderation_status === "pending_moderation" ? "Pending Moderation" : "Pending Admin Review"}
           </span>
         )}
       </div>

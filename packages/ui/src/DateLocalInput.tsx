@@ -63,7 +63,7 @@ export default function DateLocalInput({ value, onChange, min, max, className, i
 
   const dateValue = isValidDateParts(year, month, day) ? `${year}-${month}-${day}` : "";
   const inputClassName = className ?? "mt-1 h-10 w-full min-w-0 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3 text-sm font-normal text-[#06201c] outline-none focus:border-[#1f6a58]";
-  const segmentClassName = "h-full min-w-0 bg-transparent px-0.5 text-center text-sm font-normal text-[#06201c] outline-none placeholder:text-[#7f9d94]";
+  const segmentClassName = "h-full min-w-0 bg-transparent px-0.5 text-center text-sm font-normal text-[#06201c] outline-none placeholder:text-[#52736a]";
 
   return (
     <div className={`${inputClassName} relative flex min-w-0 items-center gap-1 !px-3`} role="group" aria-label={`${fieldLabel} date`}>

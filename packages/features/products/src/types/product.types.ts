@@ -16,7 +16,7 @@ export type ProductDto = {
   dimensions?: string;
   sale_price?: number;
   cost_price?: number;
-  tax_class?: string;
+  tax_class?: string | null;
   stock_quantity?: number;
   low_stock_alert_threshold?: number;
   stock_management?: string;
@@ -54,7 +54,7 @@ export type CreateProductPayload = {
   dimensions?: string;
   sale_price?: number;
   cost_price?: number;
-  tax_class?: string;
+  tax_class?: string | null;
   stock_quantity?: number;
   low_stock_alert_threshold?: number;
   stock_management?: string;
@@ -63,28 +63,28 @@ export type CreateProductPayload = {
 };
 
 export type UpdateProductPayload = Partial<{
-  enterprise_id: string;
-  location_id: string;
-  provider_user_id: string;
-  provider_name: string;
+  enterprise_id: string | null;
+  location_id: string | null;
+  provider_user_id: string | null;
+  provider_name: string | null;
   product_name: string;
   product_description: string;
   product_category: string;
   product_price: number;
   product_images: string;
   product_status: boolean;
-  sku: string;
-  barcode_upc: string;
-  weight: number;
-  dimensions: string;
-  sale_price: number;
-  cost_price: number;
-  tax_class: string;
-  stock_quantity: number;
-  low_stock_alert_threshold: number;
-  stock_management: string;
-  currency: string;
-  publish_status: string;
+  sku: string | null;
+  barcode_upc: string | null;
+  weight: number | null;
+  dimensions: string | null;
+  sale_price: number | null;
+  cost_price: number | null;
+  tax_class: string | null;
+  stock_quantity: number | null;
+  low_stock_alert_threshold: number | null;
+  stock_management: string | null;
+  currency: string | null;
+  publish_status: string | null;
 }>;
 
 export type ProductListItem = {
@@ -98,7 +98,7 @@ export type ProductListItem = {
   status: "Active" | "Inactive" | "Deactivated";
   enterprise: string;
   stock: string;
-  sales: string;
+  sku?: string;
   rating?: number | null;
   reviewsCount?: number;
 };

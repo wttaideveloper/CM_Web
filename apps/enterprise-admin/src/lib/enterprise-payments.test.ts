@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { assertEnterprisePaymentListTenant, assertEnterprisePaymentTenant, buildEnterprisePaymentParams, enterprisePaymentPageCount, enterprisePaymentQueryKeys, enterprisePaymentStatusLabel, formatEnterprisePaymentAmount, hasEnterprisePaymentScope, normalizeEnterprisePaymentList, redactGatewayHistory } from "./enterprise-payments.ts";
+import { assertEnterprisePaymentListTenant, assertEnterprisePaymentTenant, buildEnterprisePaymentParams, enterprisePaymentPageCount, enterprisePaymentQueryKeys, enterprisePaymentStatusLabel, formatEnterprisePaymentAmount, formatEnterprisePaymentEligibilityDate, formatEnterprisePaymentDate, hasEnterprisePaymentScope, hasInvalidEnterprisePaymentDateRange, normalizeEnterprisePaymentList, redactGatewayHistory } from "./enterprise-payments.ts";
 import { buildCommerceUrl } from "../../../../packages/features/commerce/src/commerce-url.ts";
 
 test("builds page-based list filters without a client-controlled tenant", () => {
@@ -9,6 +9,12 @@ test("builds page-based list filters without a client-controlled tenant", () => 
     page: 3, page_size: 25, status: "processing", currency: "INR", purchase_type: "product", date_from: "2026-10-01", date_to: "2026-10-31",
   });
   assert.equal("tenant_id" in buildEnterprisePaymentParams({ status: "", currency: "", purchaseType: "", dateFrom: "", dateTo: "" }, 1), false);
+});
+
+test("rejects reversed payment date filters while allowing open-ended ranges", () => {
+  assert.equal(hasInvalidEnterprisePaymentDateRange({ dateFrom: "2026-12-14", dateTo: "2026-12-13" }), true);
+  assert.equal(hasInvalidEnterprisePaymentDateRange({ dateFrom: "2026-12-13", dateTo: "2026-12-13" }), false);
+  assert.equal(hasInvalidEnterprisePaymentDateRange({ dateFrom: "2026-12-13", dateTo: "" }), false);
 });
 
 test("payment query keys are isolated by account, tenant and enterprise", () => {
@@ -38,6 +44,17 @@ test("preserves unknown statuses and exact decimal strings", () => {
   assert.equal(enterprisePaymentStatusLabel("future_state"), "Future State");
   assert.equal(enterprisePaymentStatusLabel("processing"), "Processing");
   assert.equal(formatEnterprisePaymentAmount("9007199254740993.01", "INR"), "9007199254740993.01 INR");
+});
+
+test("formats naive backend eligibility timestamps as UTC", () => {
+  assert.equal(
+    formatEnterprisePaymentEligibilityDate("2026-04-15T10:00:00"),
+    formatEnterprisePaymentDate("2026-04-15T10:00:00Z"),
+  );
+  assert.equal(
+    formatEnterprisePaymentEligibilityDate("2026-04-15T10:00:00+05:30"),
+    formatEnterprisePaymentDate("2026-04-15T10:00:00+05:30"),
+  );
 });
 
 test("calculates display pagination without NaN and retains a page for empty results", () => {

@@ -166,6 +166,19 @@ describe("Blog Form Field Configuration Validator (DEFECT-MEDIUM-008)", () => {
     );
   });
 
+  it("accepts the three first-class Post Type options", () => {
+    const field: SchemaFieldItem = {
+      id: "f-post-type-00",
+      key: "post_type",
+      label: "Post Type",
+      type: "select",
+      isRequired: true,
+      isActive: true,
+      validation: {},
+    };
+    expect(validateFieldConfiguration(field)).toBeNull();
+  });
+
   it("accepts completely valid configurations", () => {
     const field: SchemaFieldItem = {
       id: "f12",

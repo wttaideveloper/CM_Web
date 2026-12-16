@@ -46,7 +46,9 @@ export async function proxyEbookApproval(request: NextRequest, path: string[]): 
 
   const hasValidIds = path.length >= 3 && path.slice(0, 3).every((segment) => ID_SEGMENT.test(segment));
   const isReviewRead = path.length === 3 && request.method === "GET";
-  const isReviewDecision = path.length === 4 && path[3] === "review" && request.method === "POST";
+  // Accept both the documented three-segment decision path and the legacy
+  // explicit `/review` suffix so older bookmarks and clients keep working.
+  const isReviewDecision = request.method === "POST" && (path.length === 3 || (path.length === 4 && path[3] === "review"));
   const isPublish = path.length === 4 && path[3] === "publish" && request.method === "POST";
   if (!hasValidIds || !(isReviewRead || isReviewDecision || isPublish)) return invalidResponse();
 

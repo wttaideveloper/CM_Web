@@ -1,16 +1,31 @@
 import type { ActiveEventFormField } from "./events.service";
 
+const NUMERIC_EVENT_FIELD_TYPES = new Set([
+  "number",
+  "numeric",
+  "integer",
+  "decimal",
+  "float",
+  "number_input",
+  "numeric_input",
+]);
+
 export function getEventFormFieldType(field: ActiveEventFormField): string {
   const rawRenderer = (field.renderer ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const rawValueType = (field.value_type ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   const rawKey = (field.core_key ?? field.stable_key ?? field.id ?? "").toLowerCase();
   const rawLabel = (field.label ?? "").toLowerCase();
 
   if (["media_upload", "image_uploader", "additional_images", "image"].includes(rawRenderer)) return "media_upload";
   if (["file_upload", "document_uploader", "supporting_document", "file", "document"].includes(rawRenderer)) return "file_upload";
   if (["video", "video_input", "video_uploader"].includes(rawRenderer)) return "video";
-  if (["rich_text", "rich_text_editor"].includes(rawRenderer)) return "rich_text";
+  if (["rich_text", "rich_text_editor", "richtext", "formatted_text", "html", "rich_text_field", "wysiwyg"].includes(rawRenderer)) return "rich_text";
   if (["tags", "tag", "tag_input"].includes(rawRenderer)) return "tags";
   if (rawRenderer === "radio" || rawRenderer === "radio_group") return "radio";
+  if (NUMERIC_EVENT_FIELD_TYPES.has(rawRenderer)) return "number";
+  if (NUMERIC_EVENT_FIELD_TYPES.has(rawValueType) && ["", "text", "short_text", "text_input", "string"].includes(rawRenderer)) {
+    return "number";
+  }
 
   // Infer media types and special field types from key/label if they were saved with text renderer
   if (/rich(_text)?/i.test(rawKey) || /rich(_text)?/i.test(rawLabel)) return "rich_text";
@@ -24,6 +39,10 @@ export function getEventFormFieldType(field: ActiveEventFormField): string {
   if (/videos?/i.test(rawKey) || /videos?/i.test(rawLabel)) return "video";
 
   return rawRenderer;
+}
+
+export function isNumericEventFieldType(field: ActiveEventFormField): boolean {
+  return getEventFormFieldType(field) === "number";
 }
 
 export function isEventMediaRenderer(rendererOrType: string): boolean {

@@ -15,16 +15,17 @@ import { DateLocalInput, DateTimeLocalInput } from "@ihp/ui";
 import { resolveNewEventCurrency, type EventCurrencySource, type EventCurrencyUiState } from "./event-currency";
 import { isProtectedMeetingLink } from "./event-meeting-link";
 import { RepeatableEventMediaField } from "./EventMediaField";
-import { getEventFormFieldType, isEventMediaRenderer, getEventMediaKind, getEventMediaAccept } from "./event-form-field-type";
+import { getEventFormFieldType, isEventMediaRenderer, getEventMediaKind, getEventMediaAccept, isNumericEventFieldType } from "./event-form-field-type";
 import { formatTimeZoneLabel } from "./event-detail-formatters";
+import EventTaxClassField from "./EventTaxClassField";
 
 type UpdateForm = <Key extends keyof CreateEventFormValues>(key: Key, value: CreateEventFormValues[Key]) => void;
 export type CustomMediaPreview = { name: string; url: string; kind: "image" | "video" | "document" };
-type Props = { section: ActiveEventFormSection; values: CreateEventFormValues; update: UpdateForm; errors: Record<string, string[]>; customValues: Record<string, string | string[] | boolean | number | null>; setCustomValues: (next: Record<string, string | string[] | boolean | number | null>) => void; categories: readonly EventCategory[]; categoriesLoading: boolean; categoriesError: boolean; eventTypes?: readonly EventTypeDefinition[]; eventTypesLoading?: boolean; eventTypesError?: boolean; currencyOptions?: readonly ActiveEventFormFieldOption[]; currencyState?: EventCurrencyUiState; createMode?: boolean; allowPastTemporalValues?: boolean; modules?: CreateEventFormValues["modules"]; selectedEventType?: EventTypeDefinition; mediaPolicy?: EventMediaPolicy; policyError?: string; uploads?: readonly EventMediaUploadState[]; onMediaLinkChange?: (field: EventMediaField, index: number, value: string) => void; onMediaAddLink?: (field: EventMediaField) => void; onMediaRemove?: (field: EventMediaField, index: number) => void; onMediaUpload?: (field: EventMediaField, file: File, replaceIndex?: number) => void; onMediaRetry?: (uploadId: string) => void; onMediaUploadRemove?: (uploadId: string) => void; customMediaPreviews?: Readonly<Record<string, readonly CustomMediaPreview[]>>; onCustomMediaPreviewChange?: (fieldKey: string, preview: CustomMediaPreview) => void; sessionGenerationRules?: readonly SessionGenerationRule[]; onSessionGenerationRulesChange?: (rules: SessionGenerationRule[]) => void; };
+type Props = { section: ActiveEventFormSection; values: CreateEventFormValues; update: UpdateForm; errors: Record<string, string[]>; customValues: Record<string, string | string[] | boolean | number | null>; setCustomValues: (next: Record<string, string | string[] | boolean | number | null>) => void; categories: readonly EventCategory[]; categoriesLoading: boolean; categoriesError: boolean; eventTypes?: readonly EventTypeDefinition[]; eventTypesLoading?: boolean; eventTypesError?: boolean; currencyOptions?: readonly ActiveEventFormFieldOption[]; currencyOptionsLoading?: boolean; currencyOptionsError?: boolean; onRetryCurrencyOptions?: () => void; currencyState?: EventCurrencyUiState; createMode?: boolean; allowPastTemporalValues?: boolean; modules?: CreateEventFormValues["modules"]; selectedEventType?: EventTypeDefinition; mediaPolicy?: EventMediaPolicy; policyError?: string; uploads?: readonly EventMediaUploadState[]; onMediaLinkChange?: (field: EventMediaField, index: number, value: string) => void; onMediaAddLink?: (field: EventMediaField) => void; onMediaRemove?: (field: EventMediaField, index: number) => void; onMediaUpload?: (field: EventMediaField, file: File, replaceIndex?: number) => void; onMediaRetry?: (uploadId: string) => void; onMediaUploadRemove?: (uploadId: string) => void; customMediaPreviews?: Readonly<Record<string, readonly CustomMediaPreview[]>>; onCustomMediaPreviewChange?: (fieldKey: string, preview: CustomMediaPreview) => void; sessionGenerationRules?: readonly SessionGenerationRule[]; onSessionGenerationRulesChange?: (rules: SessionGenerationRule[]) => void; };
 
 const inputClass = "mt-1.5 h-10 w-full min-w-0 max-w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3 text-sm font-normal text-[#06201c] outline-none focus:border-[#1f6a58]";
 const NUMERIC_FIELD_TYPES = new Set(["number", "numeric", "integer", "decimal", "float", "number_input", "numeric_input"]);
-const CORE_FIELDS: Record<string, keyof CreateEventFormValues> = { title: "title", description: "description", category: "category", subcategory: "subcategory", tags: "tags", organiser_name: "organiser_name", organiser_contact: "organiser_contact", start_date: "start_date", start_datetime: "start_date", end_date: "end_date", end_datetime: "end_date", duration_type: "duration_type", registration_cutoff: "registration_cutoff", registration_open_at: "registration_open_at", registration_close_at: "registration_close_at", timezone: "time_zone", time_zone: "time_zone", event_type: "event_type", delivery_mode: "delivery_mode", pricing_type: "pricing_type", meeting_provider: "meeting_provider", meeting_link: "meeting_link", price: "price", currency: "currency", capacity: "capacity", min_participants: "min_participants", max_participants: "max_participants", primary_image: "primary_image", gallery_images: "gallery_images", videos: "videos", documents: "documents" };
+const CORE_FIELDS: Record<string, keyof CreateEventFormValues> = { title: "title", description: "description", category: "category", subcategory: "subcategory", tags: "tags", organiser_name: "organiser_name", organiser_contact: "organiser_contact", start_date: "start_date", start_datetime: "start_date", end_date: "end_date", end_datetime: "end_date", duration_type: "duration_type", registration_cutoff: "registration_cutoff", registration_open_at: "registration_open_at", registration_close_at: "registration_close_at", timezone: "time_zone", time_zone: "time_zone", event_type: "event_type", delivery_mode: "delivery_mode", pricing_type: "pricing_type", meeting_provider: "meeting_provider", meeting_link: "meeting_link", price: "price", currency: "currency", tax_class: "tax_class", capacity: "capacity", min_participants: "min_participants", max_participants: "max_participants", primary_image: "primary_image", gallery_images: "gallery_images", videos: "videos", documents: "documents" };
 const COMPOSITES = new Set(["venue", "ticket_types", "sessions", "registration_questions", "registration_fields", "custom_fields", "media", "primary_image", "gallery_images", "videos", "documents"]);
 
 function keyFor(field: ActiveEventFormField): string { return field.source === "core" ? field.core_key ?? field.stable_key ?? field.id : field.stable_key ?? field.id; }
@@ -34,7 +35,7 @@ function isRemovedCreateEventField(key: string | null | undefined, label: string
   return normalizedKey === "create_event" || normalizedLabel === "create event";
 }
 function disabledModuleFor(key: string, values: CreateEventFormValues): string | null {
-  if (values.modules?.tickets === false && ["pricing_type", "price", "currency", "ticket_types"].includes(key)) return "Tickets are disabled for this Event Type.";
+  if (values.modules?.tickets === false && ["pricing_type", "price", "currency", "tax_class", "ticket_types"].includes(key)) return "Tickets are disabled for this Event Type.";
   if (values.modules?.sessions === false && key === "sessions") return "Sessions are disabled for this Event Type.";
   if (values.modules?.online_meeting === false && ["meeting_provider", "meeting_link"].includes(key)) return "Go to Schedule and check Online Meeting under Event Capabilities to use these fields.";
   if (values.modules?.custom_questions === false && ["custom_fields", "registration_questions", "registration_fields"].includes(key)) return "Custom Questions are disabled for this Event Type.";
@@ -42,9 +43,19 @@ function disabledModuleFor(key: string, values: CreateEventFormValues): string |
 }
 function isCompositeSubfieldEnabled(field: ActiveEventFormField, key: string): boolean { const enabled = field.composite_config?.enabled_fields ?? []; return enabled.length === 0 || enabled.includes(key); }
 function isCompositeSubfieldRequired(field: ActiveEventFormField, key: string): boolean { return (field.composite_config?.required_fields ?? []).includes(key); }
-function scalar(value: unknown): string { return typeof value === "string" || typeof value === "number" ? String(value) : ""; }
+function scalar(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+  return "";
+}
+function parseCustomNumber(raw: string): number | string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : raw;
+}
 function isNumericField(field: ActiveEventFormField): boolean {
-  return [field.renderer, field.value_type].some((value) => NUMERIC_FIELD_TYPES.has(value.trim().toLowerCase().replace(/[\s-]+/g, "_")));
+  return isNumericEventFieldType(field);
 }
 function numberRangeError(value: unknown, label: string, min?: number | null, max?: number | null): string | undefined {
   if (value === null || value === undefined || value === "") return undefined;
@@ -138,7 +149,7 @@ function isEmptyRichText(value: string): boolean {
   return !value.replace(/<br\s*\/?>(\s*)/gi, "").replace(/&nbsp;/gi, " ").replace(/<[^>]*>/g, "").trim();
 }
 
-function UiOnlyEventRichTextField({ label, value, required, onChange }: { label: string; value: string; required: string; onChange: (value: string) => void }) {
+function UiOnlyEventRichTextField({ label, value, required, error, onChange }: { label: string; value: string; required: string; error?: string; onChange: (value: string) => void }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<RichTextState>(EMPTY_RICH_TEXT_STATE);
 
@@ -175,7 +186,7 @@ function UiOnlyEventRichTextField({ label, value, required, onChange }: { label:
 
   return <div className="block text-sm font-semibold text-[#06201c]"><label>{label}{required}</label><div className="mt-1.5 flex flex-wrap gap-1 rounded-t-xl border border-b-0 border-[#d7e5df] bg-[#f4faf7] p-2" role="toolbar" aria-label={`${label} formatting`}>
     {(["bold", "italic", "underline"] as const).map((command) => <button key={command} type="button" aria-label={command} aria-pressed={active[command]} onMouseDown={(event) => event.preventDefault()} onClick={() => applyFormat(command)} className={`rounded-lg px-3 py-1.5 text-sm font-bold text-[#1f6a58] ${active[command] ? "bg-[#d6eee1]" : "bg-white"}`}>{command === "bold" ? "B" : command === "italic" ? "I" : "U"}</button>)}
-  </div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" onInput={commit} onKeyUp={syncActive} onMouseUp={syncActive} className="min-h-28 rounded-b-xl border border-[#d7e5df] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#1f6a58]" /></div>;
+  </div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-invalid={Boolean(error) || undefined} onInput={commit} onKeyUp={syncActive} onMouseUp={syncActive} className="min-h-28 rounded-b-xl border border-[#d7e5df] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#1f6a58]" />{error ? <p role="alert" className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</div>;
 }
 function temporalBounds(key: string, type: string, values: CreateEventFormValues, allowPastTemporalValues: boolean): { min?: string; max?: string } {
   if (type !== "datetime-local") return {};
@@ -190,7 +201,7 @@ function temporalBounds(key: string, type: string, values: CreateEventFormValues
 }
 
 /** Renders one server-authoritative Event form section in configured field order. */
-export default function ConfiguredCreateEventSection({ section, values, update, errors, customValues, setCustomValues, categories, categoriesLoading, categoriesError, eventTypes, eventTypesLoading = false, eventTypesError = false, currencyOptions, currencyState, createMode = false, allowPastTemporalValues = false, mediaPolicy, policyError, uploads = [], onMediaLinkChange, onMediaAddLink, onMediaRemove, onMediaUpload, onMediaRetry, onMediaUploadRemove, customMediaPreviews, onCustomMediaPreviewChange, sessionGenerationRules, onSessionGenerationRulesChange }: Props) {
+export default function ConfiguredCreateEventSection({ section, values, update, errors, customValues, setCustomValues, categories, categoriesLoading, categoriesError, eventTypes, eventTypesLoading = false, eventTypesError = false, currencyOptions = [], currencyOptionsLoading = false, currencyOptionsError = false, onRetryCurrencyOptions, currencyState, createMode = false, allowPastTemporalValues = false, mediaPolicy, policyError, uploads = [], onMediaLinkChange, onMediaAddLink, onMediaRemove, onMediaUpload, onMediaRetry, onMediaUploadRemove, customMediaPreviews, onCustomMediaPreviewChange, sessionGenerationRules, onSessionGenerationRulesChange }: Props) {
   const fields = section.fields.filter((field) => field.is_enabled !== false && !isRemovedCreateEventField(field.core_key ?? field.stable_key, field.label)).sort((left, right) => left.position - right.position);
   const eventTypesQuery = useEventTypes(fields.some((field) => keyFor(field) === "event_type"));
   eventTypes = eventTypesQuery.data ?? eventTypes;
@@ -199,19 +210,99 @@ export default function ConfiguredCreateEventSection({ section, values, update, 
   const selectedEventType = eventTypes?.find((item) => item.key === values.event_type);
   const dependent = fields.some((field) => ["venue", "location", "location_id", "meeting_provider", "meeting_link"].includes(keyFor(field)));
   const guidance = !values.delivery_mode ? "These fields depend on Delivery Mode. Online events use meeting details, In-Person events use venue details, and Hybrid events can use both. Their visibility may change after you choose a Delivery Mode." : values.delivery_mode === "online" ? values.modules?.online_meeting === false ? "This event is Online. Go to Schedule and check Online Meeting under Event Capabilities to use the online fields." : "This event is Online. Venue and physical-location fields are not applicable." : values.delivery_mode === "hybrid" ? values.modules?.online_meeting === false ? "This event is Hybrid. Go to Schedule and check Online Meeting under Event Capabilities to use the online fields." : "This event is Hybrid. Both physical venue and online meeting details can be provided." : "This event is In Person. Online meeting fields are not applicable.";
-  return <><section className="min-w-0 space-y-4"><div className="min-w-0 break-words"><h2 className="break-words text-xl font-bold text-[#06201c]">{section.label}</h2>{section.description ? <p className="mt-1 break-words text-sm text-[#52736a]">{section.description}</p> : null}</div>{dependent ? <p className="rounded-xl bg-[#f4faf7] px-3 py-2 text-xs text-[#52736a]">{guidance}</p> : null}<div className="grid min-w-0 gap-4 md:grid-cols-[repeat(2,minmax(0,1fr))]">{fields.map((field) => { const key = keyFor(field); if (values.pricing_type === "free" && ["price", "currency", "ticket_types"].includes(key)) return null; if (!isDeliveryFieldApplicable(key, values.delivery_mode)) return null; const hasError = Boolean(errors[key]?.length); const adminOnly = field.composite_config?.frontend_settings?.content_visibility === "admin_only"; return <div key={field.id} data-event-field={key} data-event-invalid={hasError ? "true" : undefined} className={`min-w-0 break-words ${isComplexField(field) ? "md:col-span-2" : ""} ${hasError ? "rounded-xl ring-2 ring-inset ring-[#f3d0cb]" : ""}`}><div className="mb-2 flex flex-wrap items-center gap-2 text-xs"><span className={`rounded-full px-2 py-1 font-semibold ${adminOnly ? "bg-[#f4eafd] text-[#6f4296]" : "bg-[#eef6f2] text-[#1f6a58]"}`}>{adminOnly ? "Enterprise Admin Only" : "Published content"}</span><span className="text-[#718d84]">{adminOnly ? "Enterprise Admin can enter the value • Not included in published content." : "Included in published content."}</span></div><ConfiguredField field={field} values={values} update={update} errors={errors} customValues={customValues} setCustomValues={setCustomValues} categories={categories} categoriesLoading={categoriesLoading} categoriesError={categoriesError} eventTypes={eventTypes} eventTypesLoading={eventTypesLoading} eventTypesError={eventTypesError} currencyOptions={currencyOptions} currencyState={currencyState} allowPastTemporalValues={allowPastTemporalValues} selectedEventType={selectedEventType} mediaPolicy={mediaPolicy} policyError={policyError} uploads={uploads} onMediaLinkChange={onMediaLinkChange} onMediaAddLink={onMediaAddLink} onMediaRemove={onMediaRemove} onMediaUpload={onMediaUpload} onMediaRetry={onMediaRetry} onMediaUploadRemove={onMediaUploadRemove} customMediaPreviews={customMediaPreviews} onCustomMediaPreviewChange={onCustomMediaPreviewChange} sessionGenerationRules={sessionGenerationRules} onSessionGenerationRulesChange={onSessionGenerationRulesChange} /></div>; })}</div></section>{fields.some((field) => keyFor(field) === "event_type") ? <EventServicesEditor values={values} update={update} createMode={createMode} defaultCurrency={createMode ? undefined : values.currency} currencyOptions={currencyOptions} currencyState={currencyState} errors={errors} /> : null}</>;
-  return <><section className="min-w-0 space-y-4"><div className="min-w-0 break-words"><h2 className="break-words text-xl font-bold text-[#06201c]">{section.label}</h2>{section.description ? <p className="mt-1 break-words text-sm text-[#52736a]">{section.description}</p> : null}</div>{dependent ? <p className="rounded-xl bg-[#f4faf7] px-3 py-2 text-xs text-[#52736a]">{guidance}</p> : null}<div className="grid min-w-0 gap-4 md:grid-cols-[repeat(2,minmax(0,1fr))]">{fields.map((field) => { const key = keyFor(field); if (values.pricing_type === "free" && ["price", "currency", "ticket_types"].includes(key)) return null; if (!isDeliveryFieldApplicable(key, values.delivery_mode)) return null; const hasError = Boolean(errors[key]?.length); const adminOnly = field.composite_config?.frontend_settings?.content_visibility === "admin_only"; return <div key={field.id} data-event-field={key} data-event-invalid={hasError ? "true" : undefined} className={`min-w-0 break-words ${isComplexField(field) ? "md:col-span-2" : ""} ${hasError ? "rounded-xl ring-2 ring-inset ring-[#f3d0cb]" : ""}`}>{adminOnly ? <div className="mb-2 flex flex-wrap items-center gap-2 text-xs"><span className="rounded-full bg-[#f4eafd] px-2 py-1 font-semibold text-[#6f4296]">Enterprise Admin Only</span><span className="text-[#718d84]">Enterprise Admin can enter the value • Not included in published content.</span></div> : null}<ConfiguredField field={field} values={values} update={update} errors={errors} customValues={customValues} setCustomValues={setCustomValues} categories={categories} categoriesLoading={categoriesLoading} categoriesError={categoriesError} eventTypes={eventTypes} eventTypesLoading={eventTypesLoading} eventTypesError={eventTypesError} currencyOptions={currencyOptions} currencyState={currencyState} allowPastTemporalValues={allowPastTemporalValues} selectedEventType={selectedEventType} mediaPolicy={mediaPolicy} policyError={policyError} uploads={uploads} onMediaLinkChange={onMediaLinkChange} onMediaAddLink={onMediaAddLink} onMediaRemove={onMediaRemove} onMediaUpload={onMediaUpload} onMediaRetry={onMediaRetry} onMediaUploadRemove={onMediaUploadRemove} sessionGenerationRules={sessionGenerationRules} onSessionGenerationRulesChange={onSessionGenerationRulesChange} /></div>; })}</div></section>{fields.some((field) => keyFor(field) === "event_type") ? <EventServicesEditor values={values} update={update} createMode={createMode} defaultCurrency={createMode ? undefined : values.currency} currencyOptions={currencyOptions} currencyState={currencyState} errors={errors} /> : null}</>;
+  const isPricingSection = fields.some((field) => ["pricing_type", "price", "currency", "ticket_types"].includes(keyFor(field)));
+  const hasTaxClassField = fields.some((field) => keyFor(field) === "tax_class");
+  return (
+    <>
+      <section className="min-w-0 space-y-4">
+        <div className="min-w-0 break-words">
+          <h2 className="break-words text-xl font-bold text-[#06201c]">{section.label}</h2>
+          {section.description ? <p className="mt-1 break-words text-sm text-[#52736a]">{section.description}</p> : null}
+        </div>
+        {dependent ? <p className="rounded-xl bg-[#f4faf7] px-3 py-2 text-xs text-[#52736a]">{guidance}</p> : null}
+        {isPricingSection && currencyOptionsLoading ? <p role="status" className="rounded-xl bg-[#f4faf7] px-3 py-2 text-sm text-[#52736a]">Loading available currencies...</p> : null}
+        {isPricingSection && currencyOptionsError ? <p role="alert" className="rounded-xl bg-[#fff7f6] px-3 py-2 text-sm text-[#b42318]">Available currencies couldn't be loaded. <button type="button" onClick={onRetryCurrencyOptions} className="underline">Try again</button></p> : null}
+        {isPricingSection && !currencyOptionsLoading && !currencyOptionsError && currencyOptions.length === 0 ? <p role="alert" className="rounded-xl bg-[#fff7f6] px-3 py-2 text-sm text-[#b42318]">No currencies are currently available.</p> : null}
+        <div className="grid min-w-0 gap-4 md:grid-cols-[repeat(2,minmax(0,1fr))]">
+          {fields.map((field) => {
+            const key = keyFor(field);
+            if (values.pricing_type === "free" && ["price", "currency", "ticket_types", "tax_class"].includes(key)) return null;
+            if (!isDeliveryFieldApplicable(key, values.delivery_mode)) return null;
+            const hasError = Boolean(errors[key]?.length);
+            const adminOnly = field.composite_config?.frontend_settings?.content_visibility === "admin_only";
+            return (
+              <div key={field.id} data-event-field={key} data-event-invalid={hasError ? "true" : undefined} className={`min-w-0 break-words ${isComplexField(field) ? "md:col-span-2" : ""} ${hasError ? "rounded-xl ring-2 ring-inset ring-[#f3d0cb]" : ""}`}>
+                <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span className={`rounded-full px-2 py-1 font-semibold ${adminOnly ? "bg-[#f4eafd] text-[#6f4296]" : "bg-[#eef6f2] text-[#1f6a58]"}`}>{adminOnly ? "Enterprise Admin Only" : "Published content"}</span>
+                  <span className="text-[#718d84]">{adminOnly ? "Enterprise Admin can enter the value • Not included in published content." : "Included in published content."}</span>
+                </div>
+                <ConfiguredField
+                  field={field}
+                  values={values}
+                  update={update}
+                  errors={errors}
+                  customValues={customValues}
+                  setCustomValues={setCustomValues}
+                  categories={categories}
+                  categoriesLoading={categoriesLoading}
+                  categoriesError={categoriesError}
+                  eventTypes={eventTypes}
+                  eventTypesLoading={eventTypesLoading}
+                  eventTypesError={eventTypesError}
+                  currencyOptions={currencyOptions}
+                  currencyOptionsLoading={currencyOptionsLoading}
+                  currencyOptionsError={currencyOptionsError}
+                  onRetryCurrencyOptions={onRetryCurrencyOptions}
+                  currencyState={currencyState}
+                  allowPastTemporalValues={allowPastTemporalValues}
+                  selectedEventType={selectedEventType}
+                  mediaPolicy={mediaPolicy}
+                  policyError={policyError}
+                  uploads={uploads}
+                  onMediaLinkChange={onMediaLinkChange}
+                  onMediaAddLink={onMediaAddLink}
+                  onMediaRemove={onMediaRemove}
+                  onMediaUpload={onMediaUpload}
+                  onMediaRetry={onMediaRetry}
+                  onMediaUploadRemove={onMediaUploadRemove}
+                  customMediaPreviews={customMediaPreviews}
+                  onCustomMediaPreviewChange={onCustomMediaPreviewChange}
+                  sessionGenerationRules={sessionGenerationRules}
+                  onSessionGenerationRulesChange={onSessionGenerationRulesChange}
+                />
+              </div>
+            );
+          })}
+        </div>
+        {isPricingSection && values.pricing_type === "paid" && !hasTaxClassField ? <EventTaxClassField value={values.tax_class} onChange={(next) => update("tax_class", next)} disabled={values.modules?.tickets === false} error={errors.tax_class?.[0]} /> : null}
+      </section>
+      {fields.some((field) => keyFor(field) === "event_type") ? (
+        <EventServicesEditor
+          values={values}
+          update={update}
+          createMode={createMode}
+          defaultCurrency={createMode ? undefined : values.currency}
+          currencyOptions={currencyOptions}
+          currencyOptionsLoading={currencyOptionsLoading}
+          currencyOptionsError={currencyOptionsError}
+          currencyState={currencyState}
+          errors={errors}
+        />
+      ) : null}
+    </>
+  );
 }
 
 function ConfiguredField(props: Omit<Props, "section"> & { field: ActiveEventFormField; selectedEventType?: EventTypeDefinition }) {
   const [rangeAdjustment, setRangeAdjustment] = useState<"minimum" | "maximum" | null>(null);
   const { t } = useTranslation("enterpriseEvents");
-  const { field, values, update, errors, customValues, setCustomValues, categories, categoriesLoading, categoriesError, eventTypes = [], eventTypesLoading = false, eventTypesError = false, currencyOptions, currencyState, allowPastTemporalValues = false, selectedEventType, mediaPolicy, policyError, uploads = [], onMediaLinkChange, onMediaAddLink, onMediaRemove, onMediaUpload, onMediaRetry, onMediaUploadRemove, onCustomMediaPreviewChange } = props;
+  const { field, values, update, errors, customValues, setCustomValues, categories, categoriesLoading, categoriesError, eventTypes = [], eventTypesLoading = false, eventTypesError = false, currencyOptions = [], currencyOptionsLoading = false, currencyOptionsError = false, onRetryCurrencyOptions, currencyState, allowPastTemporalValues = false, selectedEventType, mediaPolicy, policyError, uploads = [], onMediaLinkChange, onMediaAddLink, onMediaRemove, onMediaUpload, onMediaRetry, onMediaUploadRemove, onCustomMediaPreviewChange } = props;
   const key = keyFor(field); const required = field.required ? " *" : ""; const error = errors[key]?.[0]; const moduleDisabledMessage = disabledModuleFor(key, values); const moduleDisabled = Boolean(moduleDisabledMessage);
   if (field.source === "core" && ["location", "location_id"].includes(key.replace(/^(core_|custom_)/, "").trim().toLowerCase())) return null;
   if (field.source === "core" && (key === "category" || key === "subcategory")) return <CategoryTaxonomySelect field={field} keyName={key} values={values} update={update} error={error} categories={categories} loading={categoriesLoading} hasError={categoriesError} />;
   if (field.source === "core" && (COMPOSITES.has(key) || ["ticket_types", "sessions", "registration_fields"].includes(field.renderer))) return <><CompositeField field={field} values={values} update={update} error={error} currencyOptions={currencyOptions} currencyState={currencyState} selectedEventType={selectedEventType} disabled={moduleDisabled} mediaPolicy={mediaPolicy} policyError={policyError} uploads={uploads} onMediaLinkChange={onMediaLinkChange} onMediaAddLink={onMediaAddLink} onMediaRemove={onMediaRemove} onMediaUpload={onMediaUpload} onMediaRetry={onMediaRetry} onMediaUploadRemove={onMediaUploadRemove} sessionGenerationRules={props.sessionGenerationRules} onSessionGenerationRulesChange={props.onSessionGenerationRulesChange} />{key === "venue" && error ? <p role="alert" className="mt-2 text-xs text-[#b42318]">{error}</p> : null}{moduleDisabledMessage ? <p className="mt-2 rounded-xl bg-[#fff8f7] px-3 py-2 text-xs font-semibold text-[#b42318]">{moduleDisabledMessage}</p> : null}</>;
   if (field.source === "core" && key === "tags") return <TagsEditor field={field} values={values} update={update} error={error} />;
+  if (field.source === "core" && key === "tax_class") return <EventTaxClassField label={field.label} required={field.required} paid={values.pricing_type === "paid"} value={values.tax_class} onChange={(next) => update("tax_class", next)} disabled={moduleDisabled} error={error} />;
   if (field.source === "core" && key === "pricing_type") { const options = field.options.length ? field.options : [{ value: "free", label: "Free", position: 1 }, { value: "paid", label: "Paid", position: 2 }]; return <label className="block text-sm font-semibold text-[#06201c]">{field.label}{required}<select value={values.pricing_type} required={field.required} onChange={(event) => update("pricing_type", event.target.value as CreateEventFormValues["pricing_type"])} className={inputClass}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</label>; }
   if (field.source === "core" && key === "duration_type") return <label className="block text-sm font-semibold text-[#06201c]">{field.label}{required}<select value={values.duration_type} required={field.required} onChange={(event) => update("duration_type", event.target.value)} className={inputClass}><option value="">Select a duration</option>{field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</label>;
   if (field.source === "core" && key === "event_type") { const current = values.event_type; const activeOptions = eventTypes.filter((item) => item.active); const known = eventTypes.find((item) => item.key === current || item.id === current); return <div><label className="block text-sm font-semibold text-[#06201c]">{field.label}{required}<select value={current} required={field.required} disabled={eventTypesLoading || eventTypesError} onChange={(event) => update("event_type", event.target.value)} className={inputClass}><option value="">{eventTypesLoading ? "Loading Event Types..." : eventTypesError ? "Unable to load Event Types" : "Select an Event Type"}</option>{current && !known ? <option value={current}>{current} (legacy or inactive)</option> : null}{activeOptions.map((item) => <option key={item.id} value={item.key}>{item.name}</option>)}</select>{error || eventTypesError ? <p className="mt-1 text-xs text-[#b42318]">{error ?? "Unable to load Event Types. Retry and try again."}</p> : null}</label>{current && values.modules ? <EventModulesControls modules={values.modules} eventType={known} deliveryMode={values.delivery_mode} hasConfiguredTickets={values.ticket_types.length > 0} onChange={(next) => update("modules", next)} /> : null}</div>; }
@@ -220,14 +311,16 @@ function ConfiguredField(props: Omit<Props, "section"> & { field: ActiveEventFor
   const value = coreField ? (coreField === "tags" ? values.tags.join(", ") : Array.isArray(values[coreField]) ? (values[coreField] as string[]).join(", ") : scalar(values[coreField])) : scalar(customValues[key]);
   const isBoolean = [field.value_type, field.renderer].some((typeValue) => typeValue.trim().toLowerCase() === "boolean" || typeValue.trim().toLowerCase() === "checkbox");
   const isNumber = isNumericField(field);
-  const setValue = (next: string) => { if (coreField) { if (coreField === "tags") update("tags", next.split(",").map((item) => item.trim()).filter(Boolean)); else if (["gallery_images", "videos", "documents"].includes(coreField)) update(coreField, next.split(",").map((item) => item.trim()).filter(Boolean) as CreateEventFormValues[typeof coreField]); else update(coreField, next as CreateEventFormValues[typeof coreField]); } else setCustomValues({ ...customValues, [key]: isBoolean ? next === "true" : isNumber ? (next.trim() ? Number(next) : null) : next }); };
+  const setValue = (next: string) => { if (coreField) { if (coreField === "tags") update("tags", next.split(",").map((item) => item.trim()).filter(Boolean)); else if (["gallery_images", "videos", "documents"].includes(coreField)) update(coreField, next.split(",").map((item) => item.trim()).filter(Boolean) as CreateEventFormValues[typeof coreField]); else update(coreField, next as CreateEventFormValues[typeof coreField]); } else setCustomValues({ ...customValues, [key]: isBoolean ? next === "true" : isNumber ? parseCustomNumber(next) : next }); };
   const setNumberValue = (next: string) => {
     const adjusted = clampNumberToRange(next, field.validation.min, field.validation.max);
     setRangeAdjustment(adjusted.bound);
     setValue(adjusted.value);
   };
-  const configuredOptions = [...field.options];
   const isCoreCurrency = field.source === "core" && key === "currency";
+  const configuredOptions = isCoreCurrency
+    ? currencyOptions.map((option, position) => ({ ...option, position }))
+    : [...field.options];
   const isTimeZone = ["time_zone", "timezone"].includes(key) || ["time_zone", "timezone"].includes((field.core_key ?? field.stable_key ?? "").toLowerCase());
   if (isTimeZone) {
     if (configuredOptions.length <= 1) {
@@ -257,7 +350,7 @@ function ConfiguredField(props: Omit<Props, "section"> & { field: ActiveEventFor
     : configuredOptions.sort((left, right) => left.position - right.position);
   const effectiveType = getEventFormFieldType(field);
   if (effectiveType === "tags") return <label className="block text-sm font-semibold text-[#06201c] md:col-span-2">{field.label}{required}<input value={value} placeholder={field.placeholder ?? "Separate tags with commas"} onChange={(event) => setValue(event.target.value)} className={inputClass} />{field.help_text ? <span className="mt-1 block text-xs font-normal text-[#7f9d94]">{field.help_text}</span> : null}{error ? <p className="mt-1 text-xs text-[#b42318]">{error}</p> : null}</label>;
-  if (["rich_text", "rich_text_editor"].includes(effectiveType)) return <UiOnlyEventRichTextField label={field.label} required={required} value={value} onChange={setValue} />;
+  if (!isNumber && ["rich_text", "rich_text_editor"].includes(effectiveType)) return <UiOnlyEventRichTextField label={field.label} required={required} value={value} error={error} onChange={setValue} />;
   if (effectiveType === "radio") {
     const radioOptions = options.length > 0
       ? options
@@ -350,9 +443,10 @@ function ConfiguredField(props: Omit<Props, "section"> & { field: ActiveEventFor
         {field.label}{required}{field.help_text ? <span className="ml-1 font-normal text-[#52736a]">{field.help_text}</span> : null}
       </label>
       {!isTemporal && (options.length || field.value_type === "enum" || isCoreCurrency || isTimeZone) ? (
-          <select id={id} disabled={moduleDisabled || currencyLocked} value={value} required={field.required} onChange={(event) => setValue(event.target.value)} className={inputClass}>
-            <option value="">{isTimeZone ? "Select a time zone" : "Select an option"}</option>
-            {options.length ? options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>) : <option value={value}>{isTimeZone ? formatTimeZoneLabel(value) : value}</option>}
+          <select id={id} disabled={moduleDisabled || currencyLocked || (isCoreCurrency && (currencyOptionsLoading || currencyOptionsError || options.length === 0))} value={value} required={field.required} onChange={(event) => setValue(event.target.value)} className={inputClass}>
+            <option value="">{isCoreCurrency ? "Select a currently available currency" : isTimeZone ? "Select a time zone" : "Select an option"}</option>
+            {isCoreCurrency && value && !options.some((option) => option.value === value) ? <option value={value} disabled>{value} — currently unavailable</option> : null}
+            {options.length ? options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>) : !isCoreCurrency ? <option value={value}>{isTimeZone ? formatTimeZoneLabel(value) : value}</option> : null}
           </select>
       ) : type === "textarea" ? (
           <textarea id={id} disabled={moduleDisabled} value={value} required={field.required} placeholder={field.placeholder ?? undefined} minLength={constraints.min_length ?? undefined} maxLength={textLimit} onChange={(event) => setValue(event.target.value)} className={`${inputClass} h-24 resize-y py-2`} />
@@ -383,6 +477,8 @@ function ConfiguredField(props: Omit<Props, "section"> & { field: ActiveEventFor
           />
       )}
       {numberHint ? <p className="mt-1 text-xs font-normal text-[#7f9d94]">{numberHint}</p> : null}
+      {isCoreCurrency && currencyOptionsLoading ? <p role="status" className="mt-1 text-xs font-normal text-[#52736a]">Loading available currencies...</p> : null}
+      {isCoreCurrency && currencyOptionsError ? <p role="alert" className="mt-1 text-xs font-normal text-[#b42318]">Available currencies couldn't be loaded. <button type="button" onClick={onRetryCurrencyOptions} className="underline">Try again</button></p> : null}
       {textLimit != null ? <p className="mt-1 text-xs text-[#7f9d94]">{value.length}/{textLimit} characters</p> : null}
       {displayedError ? <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-[#b42318]">{displayedError}</p> : null}
       {rangeAdjustment ? <p role="status" className="mt-1 text-xs text-[#52736a]">{t(`numberRange.adjustedTo${rangeAdjustment === "minimum" ? "Minimum" : "Maximum"}`, { value: rangeAdjustment === "minimum" ? constraints.min : constraints.max })}</p> : null}

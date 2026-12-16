@@ -64,6 +64,8 @@ export type TrainingApprovalReview = {
   form_configuration_version_id?: string | null;
   custom_values?: Record<string, unknown> | Array<Record<string, unknown>> | null;
   status: string;
+  last_admin_notes?: string | null;
+  admin_notes?: string | null;
   is_deleted?: boolean | null;
   created_at?: string | null;
   updated_at?: string | null;
@@ -100,6 +102,8 @@ export function isTrainingApprovalReview(value: unknown): value is TrainingAppro
     typeof value.title === "string" &&
     typeof value.category === "string" &&
     typeof value.status === "string" &&
+    isOptionalString(value.last_admin_notes) &&
+    isOptionalString(value.admin_notes) &&
     isOptionalString(value.tenant_id) &&
     isOptionalString(value.location_id) &&
     isOptionalString(value.enterprise_name) &&

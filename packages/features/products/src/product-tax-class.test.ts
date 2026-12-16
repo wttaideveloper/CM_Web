@@ -1,32 +1,31 @@
-import assert from "node:assert/strict";
-import test from "node:test";
+import { describe, it, expect } from "vitest";
 
-import { productTaxClassEnglish } from "./product-tax-class.en.ts";
 import { buildProductTaxClassPayload, getProductTaxClassOptions, normalizeProductTaxClass } from "./product-tax-class.ts";
 
-test("tax-class labels do not claim a percentage and keep compatible identifiers", () => {
-  const options = getProductTaxClassOptions(productTaxClassEnglish);
+describe("Product tax class", () => {
+  it("uses only tax classes returned by the backend", () => {
+    const options = getProductTaxClassOptions([
+      { code: "standard_product", name: "Standard product" },
+      { code: "reduced_product", name: "Reduced product" },
+    ]);
+    expect(options).toEqual([
+      { value: "standard_product", label: "Standard product" },
+      { value: "reduced_product", label: "Reduced product" },
+    ]);
+  });
 
-  assert.deepEqual(options, [
-    { value: "standard", label: "standard" },
-    { value: "reduced", label: "reduced" },
-    { value: "zero_rate", label: "zero_rate" },
-  ]);
-  assert.ok(options.every(({ label }) => !label.includes("%")));
-  assert.match(productTaxClassEnglish.explanation, /backend Tax Rules during checkout/);
-});
+  it("preserves an existing class when it is no longer in the backend catalog without exposing its identifier", () => {
+    const currentValue = normalizeProductTaxClass(" enterprise_special ");
+    const options = getProductTaxClassOptions([], currentValue, "Previously selected class unavailable");
 
-test("an unknown existing tax class remains visible and selectable", () => {
-  const currentValue = normalizeProductTaxClass(" enterprise_special ");
-  const options = getProductTaxClassOptions(productTaxClassEnglish, currentValue);
+    expect(currentValue).toBe("enterprise_special");
+    expect(options.at(-1)).toEqual({ value: "enterprise_special", label: "Previously selected class unavailable" });
+    expect(options.filter(({ value }) => value === "enterprise_special").length).toBe(1);
+  });
 
-  assert.equal(currentValue, "enterprise_special");
-  assert.deepEqual(options.at(-1), { value: "enterprise_special", label: "enterprise_special" });
-  assert.equal(options.filter(({ value }) => value === "enterprise_special").length, 1);
-});
-
-test("tax-class payload preserves the selected backend value and omits blank values", () => {
-  assert.deepEqual(buildProductTaxClassPayload(" enterprise_special "), { tax_class: "enterprise_special" });
-  assert.deepEqual(buildProductTaxClassPayload(""), {});
-  assert.deepEqual(buildProductTaxClassPayload(null), {});
+  it("tax-class payload preserves the selected backend value and omits blank values", () => {
+    expect(buildProductTaxClassPayload(" enterprise_special ")).toEqual({ tax_class: "enterprise_special" });
+    expect(buildProductTaxClassPayload("")).toEqual({});
+    expect(buildProductTaxClassPayload(null)).toEqual({});
+  });
 });

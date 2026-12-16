@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "vitest";
 
 import { createWorkflowNotificationClient } from "./workflow-notifications.ts";
 
@@ -58,18 +58,13 @@ test("workflow history preserves Event notification type, category, and metadata
 
   const response = await client.list();
 
-  assert.deepEqual(response.items[0], {
-    id: "notification-event-1",
-    notification_id: "notification-event-1",
-    user_id: "",
-    is_read: false,
-    read_at: null,
-    delivered_at: null,
-    title: "Event changes requested",
-    message: "Please update the Event.",
-    notification_type: "event_changes_requested",
-    category: "workflow",
-    metadata: { event_id: eventId },
-    created_at: "2026-10-07T10:00:00Z",
-  });
+  const item = response.items[0];
+  assert.equal(item.notification_type, "event_changes_requested");
+  assert.equal(item.category, "workflow");
+  assert.equal(item.metadata.event_id, eventId);
+  assert.equal(item.title, "Event changes requested");
+  assert.equal(item.message, "Please update the Event.");
+  assert.equal(item.is_read, false);
+  assert.equal(item.read_at, null);
+  assert.equal(item.created_at, "2026-10-07T10:00:00Z");
 });

@@ -1,11 +1,13 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getPlatformEnterpriseTenants, getPlatformEnterprises } from "@ihp/platform-enterprises";
 import type { AssignmentTenantOption } from "./components/AssignmentEditor";
 import type { CreateTrainingFormConfigurationRequest, UpdateTrainingFormConfigurationAssignmentsRequest, UpdateTrainingFormConfigurationRequest } from "./model/training-form-configuration-api.types";
 import type { CoreFieldRegistryItem, FormConfigurationListItem } from "./model/form-configuration.types";
 import { activateTrainingFormConfiguration, createTrainingFormConfiguration, deactivateTrainingFormConfiguration, deleteTrainingFormConfiguration, getTrainingFormConfiguration, getTrainingFormConfigurationAssignments, getTrainingFormConfigurationAudit, getTrainingFormConfigurationVersion, getTrainingFormFieldRegistry, listTrainingFormConfigurationVersions, listTrainingFormConfigurations, publishTrainingFormConfiguration, retireTrainingFormConfiguration, updateTrainingFormConfiguration, updateTrainingFormConfigurationAssignments } from "./services/training-form-configurations.service";
+import { TRAINING_ACTIVE_FORM_CONFIGURATION_QUERY_KEY } from "./model/training-form-configuration-cache-keys";
+import { normalizeTrainingRenderer } from "./model/training-form-renderer-registry";
 
 /** Stable query-key factory for the Training Form Configuration domain. */
 export const trainingFormConfigurationKeys = {
@@ -25,8 +27,13 @@ export const trainingFormConfigurationListQueryKey = trainingFormConfigurationKe
 /** Backward-compatible key for the existing field-registry screen. */
 export const trainingFormFieldRegistryQueryKey = trainingFormConfigurationKeys.fieldRegistry();
 
+/** Refreshes the active configuration cached by Enterprise Trainings via the shared key prefix. */
+async function invalidateEnterpriseActiveConfiguration(queryClient: QueryClient): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: TRAINING_ACTIVE_FORM_CONFIGURATION_QUERY_KEY });
+}
+
 function toBuilderRegistryRenderer(renderer: string): string {
-  return ({ select: "dropdown", radio_group: "radio", rich_text_editor: "rich_text", time_picker: "time", image_uploader: "media_upload", media: "media_upload", document_uploader: "file_upload", video_input: "video", tag_input: "tags" }[renderer] ?? renderer);
+  return normalizeTrainingRenderer(renderer);
 }
 function toBuilderRegistryItem(field: Awaited<ReturnType<typeof getTrainingFormFieldRegistry>>[number]): CoreFieldRegistryItem {
   return { key: field.key, displayName: field.display_name, valueType: field.value_type, allowedRenderers: field.allowed_renderers.map(toBuilderRegistryRenderer), defaultRenderer: toBuilderRegistryRenderer(field.default_renderer), requiredByDomain: field.required_by_domain, removable: field.removable, hideable: field.hideable, options: field.options ?? [], valueSource: field.value_source, sourceEndpoint: field.source_endpoint, dependsOn: field.depends_on, configurable: { label: field.configurable.label, section: field.configurable.section, position: field.configurable.position, required: field.configurable.required, renderer: field.configurable.renderer, placeholder: field.configurable.placeholder, helpText: field.configurable.help_text, validation: field.configurable.validation } };
@@ -86,12 +93,12 @@ export function useUpdateTrainingFormConfiguration() { const queryClient = useQu
 /** Deletes a configuration and removes stale detail data. */
 export function useDeleteTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: deleteTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { queryClient.removeQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) }); await queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }); } }); }
 /** Publishes a configuration and refreshes the changed lifecycle and version state. */
-export function usePublishTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: publishTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.versions(configurationId) })]); } }); }
+export function usePublishTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: publishTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.versions(configurationId) }), invalidateEnterpriseActiveConfiguration(queryClient)]); } }); }
 /** Activates a configuration and refreshes its lifecycle state. */
-export function useActivateTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: activateTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) })]); } }); }
+export function useActivateTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: activateTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) }), invalidateEnterpriseActiveConfiguration(queryClient)]); } }); }
 /** Deactivates a configuration and refreshes its lifecycle state. */
-export function useDeactivateTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: deactivateTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) })]); } }); }
+export function useDeactivateTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: deactivateTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) }), invalidateEnterpriseActiveConfiguration(queryClient)]); } }); }
 /** Retires a configuration and refreshes its lifecycle projections. */
-export function useRetireTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: retireTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.versions(configurationId) })]); } }); }
+export function useRetireTrainingFormConfiguration() { const queryClient = useQueryClient(); return useMutation({ mutationFn: retireTrainingFormConfiguration, onSuccess: async (_data, configurationId) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.list() }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(configurationId) }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.versions(configurationId) }), invalidateEnterpriseActiveConfiguration(queryClient)]); } }); }
 /** Replaces assignments and refreshes their detail projection. */
 export function useUpdateTrainingFormConfigurationAssignments() { const queryClient = useQueryClient(); return useMutation({ mutationFn: ({ configurationId, payload }: { configurationId: string; payload: UpdateTrainingFormConfigurationAssignmentsRequest }) => updateTrainingFormConfigurationAssignments(configurationId, payload), onSuccess: async (_data, variables) => { await Promise.all([queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.assignments(variables.configurationId) }), queryClient.invalidateQueries({ queryKey: trainingFormConfigurationKeys.detail(variables.configurationId) })]); } }); }

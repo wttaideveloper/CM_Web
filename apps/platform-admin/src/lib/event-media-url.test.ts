@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
-import { resolvePlatformEventMediaFetchUrl } from "./event-media-url.ts";
+import { resolvePlatformEventMediaFetchUrl, resolvePlatformTrainingMediaFetchUrl } from "./event-media-url.ts";
 import { TRUSTED_UPSTREAM_ORIGINS_ENV } from "./marketplace-url.ts";
 
 const PUBLIC_ORIGIN = "https://api.staging.example.test";
@@ -80,4 +80,50 @@ test("without a public media origin only URLs already on the internal origin res
   // An empty string (not undefined, which would select the helper's default) means "no public origin configured".
   assert.equal(resolve(`${PUBLIC_ORIGIN}/api/v1/events/media/a.png`, ""), null);
   assert.equal(resolve(`${INTERNAL}/api/v1/events/media/a.png`, ""), `${INTERNAL}/api/v1/events/media/a.png`);
+});
+
+const resolveTraining = (url: string | null | undefined, publicOrigin: string | undefined = PUBLIC_ORIGIN, e: Record<string, string | undefined> = env) =>
+  resolvePlatformTrainingMediaFetchUrl(url, publicOrigin, e);
+
+test("maps a public Training upload URL to the trusted internal origin and keeps the query", () => {
+  assert.equal(
+    resolveTraining(`${PUBLIC_ORIGIN}/api/v1/trainings/upload/userflow_web_review_and_rating.pdf?download=1`),
+    `${INTERNAL}/api/v1/trainings/upload/userflow_web_review_and_rating.pdf?download=1`,
+  );
+});
+
+test("resolves Training media already on the trusted internal origin", () => {
+  const url = `${INTERNAL}/api/v1/trainings/upload/lesson-2.mp4`;
+  assert.equal(resolveTraining(url), url);
+});
+
+test("rejects every path that is not exactly one Training upload asset", () => {
+  for (const path of [
+    "/api/v1/trainings/upload", "/api/v1/trainings/upload/", "/api/v1/trainings/upload/a/b",
+    "/api/v1/trainings/upload/.env", "/api/v1/trainings/upload/../users/me", "/api/v1/events/media/a.png",
+    "/api/v1/cms/blogs/files/a.jpg", "/api/v1/users/me",
+  ]) {
+    assert.equal(resolveTraining(`${PUBLIC_ORIGIN}${path}`), null, path);
+  }
+});
+
+test("rejects unsafe Training upload URLs and untrusted origins", () => {
+  for (const url of [
+    `${PUBLIC_ORIGIN}/api/v1/trainings/upload/a%2Fb`,
+    `${PUBLIC_ORIGIN}/api/v1/trainings/upload/a%252e%252e`,
+    `${PUBLIC_ORIGIN}/api/v1/trainings/upload/a%`,
+    "https://evil.example.test/api/v1/trainings/upload/a.pdf",
+    "https://api.staging.example.test.evil.test/api/v1/trainings/upload/a.pdf",
+    "https://user:pw@api.staging.example.test/api/v1/trainings/upload/a.pdf",
+    "http://api.staging.example.test/api/v1/trainings/upload/a.pdf",
+    "file:///etc/passwd",
+  ]) {
+    assert.equal(resolveTraining(url), null, url);
+  }
+});
+
+test("never builds a Training fetch URL when the Marketplace origin is not trusted", () => {
+  const url = `${PUBLIC_ORIGIN}/api/v1/trainings/upload/a.pdf`;
+  assert.equal(resolveTraining(url, PUBLIC_ORIGIN, {}), null);
+  assert.equal(resolveTraining(url, PUBLIC_ORIGIN, { CHAT_API_BASE_URL: `${INTERNAL}/api/v1` }), null);
 });

@@ -12,6 +12,77 @@ function resolveTaxonomyValue(value: string, optional: boolean): string | null {
   return !trimmed && optional ? null : trimmed;
 }
 
+/** Returns the first usable string from stored aliases, including composite records. */
+function firstStoredString(candidates: readonly unknown[]): string | null {
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      const record = candidate as Record<string, unknown>;
+      const nested = record.meeting_link ?? record.meetingLink ?? record.url
+        ?? record.link ?? record.join_url ?? record.value;
+      if (typeof nested === "string" && nested.trim()) return nested.trim();
+    }
+  }
+  return null;
+}
+
+/** Extracts a link only from a delivery-shaped record, never from an unrelated custom field. */
+function meetingLinkFromComposite(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  return firstStoredString([
+    record.meeting_link, record.meetingLink, record.meeting_url,
+    record.join_url, record.online_meeting_link, record.url,
+  ]);
+}
+
+/** Resolves the meeting link a trainer entered, including legacy payload aliases. */
+function resolveMeetingLinkValue(values: CreateTrainingFormValues): string | null {
+  const record = values as unknown as Record<string, unknown>;
+  return firstStoredString([
+    values.meeting_link,
+    record.meeting_url,
+    record.join_url,
+    record.online_meeting_link,
+  ]);
+}
+
+/** Hydrates the meeting link from either the Training entity or its stored custom values. */
+function resolveStoredMeetingLink(record: Record<string, unknown>): string {
+  const storedCustomValues = record.custom_values ?? record.customValues;
+  const customValues: Record<string, unknown> = Array.isArray(storedCustomValues)
+    ? storedCustomValues.reduce<Record<string, unknown>>((accumulator, entry) => {
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+          const item = entry as Record<string, unknown>;
+          const key = item.field_id ?? item.id ?? item.key ?? item.label;
+          if (typeof key === "string") accumulator[key] = item.value;
+          if (typeof item.label === "string") accumulator[item.label] = item.value;
+        }
+        return accumulator;
+      }, {})
+    : storedCustomValues && typeof storedCustomValues === "object" && !Array.isArray(storedCustomValues)
+      ? storedCustomValues as Record<string, unknown>
+      : {};
+  const deliveryDetails = record.delivery_details && typeof record.delivery_details === "object" && !Array.isArray(record.delivery_details)
+    ? record.delivery_details as Record<string, unknown>
+    : {};
+  return firstStoredString([
+    record.meeting_link,
+    record.meetingLink,
+    record.join_url,
+    record.meeting_url,
+    record.online_meeting_link,
+    deliveryDetails.meeting_link,
+    deliveryDetails.url,
+    customValues.meeting_link,
+    customValues.meetingLink,
+    customValues.meeting_url,
+    customValues.join_url,
+    customValues.online_meeting_link,
+    ...Object.values(customValues).map(meetingLinkFromComposite),
+  ]) ?? "";
+}
+
 /** All local values maintained by the Training editor workspace. */
 export interface CreateTrainingFormValues {
   title: string;
@@ -46,6 +117,7 @@ export interface CreateTrainingFormValues {
   pricing_type: "free" | "paid";
   price: string;
   currency: string;
+  tax_class: string;
   promo_price: string;
   coupon_code: string;
   requires_approval: boolean;
@@ -122,7 +194,8 @@ export function createEmptyTrainingForm(): CreateTrainingFormValues {
     capacity: "",
     pricing_type: "free",
     price: "",
-    currency: "INR",
+    currency: "",
+    tax_class: "",
     promo_price: "",
     coupon_code: "",
     requires_approval: false,
@@ -208,7 +281,8 @@ export function trainingToFormValues(training: Training): CreateTrainingFormValu
     capacity: training.capacity ?? "",
     pricing_type: stringValue("pricing_type", training.price ? "paid" : "free") === "paid" ? "paid" : "free",
     price: training.price ?? "",
-    currency: stringValue("currency", "INR"),
+    currency: stringValue("currency"),
+    tax_class: stringValue("tax_class"),
     promo_price: stringValue("promo_price"),
     coupon_code: stringValue("coupon_code"),
     requires_approval: record.requires_approval === true,
@@ -224,7 +298,7 @@ export function trainingToFormValues(training: Training): CreateTrainingFormValu
     end_time: timeInputValue("end_time", "end_date"),
     venue: stringValue("venue"),
     address: stringValue("address"),
-    meeting_link: stringValue("meeting_link"),
+    meeting_link: resolveStoredMeetingLink(record),
     delivery_instructions: stringValue("delivery_instructions"),
     level: stringValue("level", "beginner"),
     language: normalizeLanguage(record.language),
@@ -295,7 +369,7 @@ export function buildCreateTrainingPayload(values: CreateTrainingFormValues, ten
     end_time: values.end_time || null,
     venue: isVenue ? values.venue.trim() || null : null,
     address: isVenue ? values.address.trim() || null : null,
-    meeting_link: isLive ? values.meeting_link.trim() || null : null,
+    meeting_link: isLive ? resolveMeetingLinkValue(values) : null,
     delivery_instructions: isLive ? values.delivery_instructions.trim() || null : null,
     enrolment_start: values.enrolment_start || null,
     enrolment_end: values.enrolment_end || null,
@@ -303,8 +377,8 @@ export function buildCreateTrainingPayload(values: CreateTrainingFormValues, ten
     capacity: values.capacity.trim() || null,
     price: isPaid ? values.price.trim() || null : null,
     currency: isPaid ? values.currency.trim() || null : null,
+    tax_class: isPaid ? values.tax_class.trim() || null : null,
     promo_price: isPaid ? values.promo_price.trim() || null : null,
-    coupon_code: isPaid ? values.coupon_code.trim() || null : null,
     requires_approval: values.requires_approval,
     access_duration_days: values.access_duration_days.trim() || null,
     access_expiry_type: values.access_expiry_type || null,
@@ -377,7 +451,7 @@ export function buildUpdateTrainingPayload(values: CreateTrainingFormValues): Up
     end_time: values.end_time || null,
     venue: isVenue ? values.venue.trim() || null : null,
     address: isVenue ? values.address.trim() || null : null,
-    meeting_link: isLive ? values.meeting_link.trim() || null : null,
+    meeting_link: isLive ? resolveMeetingLinkValue(values) : null,
     delivery_instructions: isLive ? values.delivery_instructions.trim() || null : null,
     enrolment_start: values.enrolment_start || null,
     enrolment_end: values.enrolment_end || null,
@@ -385,8 +459,8 @@ export function buildUpdateTrainingPayload(values: CreateTrainingFormValues): Up
     capacity: values.capacity.trim() || null,
     price: isPaid ? values.price.trim() || null : null,
     currency: isPaid ? values.currency.trim() || null : null,
+    tax_class: isPaid ? values.tax_class.trim() || null : null,
     promo_price: isPaid ? values.promo_price.trim() || null : null,
-    coupon_code: isPaid ? values.coupon_code.trim() || null : null,
     requires_approval: values.requires_approval,
     access_duration_days: values.access_duration_days.trim() || null,
     access_expiry_type: values.access_expiry_type || null,
@@ -418,7 +492,7 @@ recurring: values.recurring.trim() || null,
 }
 
 /** Validates the current form values, returning per-field messages. */
-export function validateTrainingForm(values: CreateTrainingFormValues, configuredRequiredKeys?: ReadonlySet<string>): Record<string, string[]> {
+export function validateTrainingForm(values: CreateTrainingFormValues, configuredRequiredKeys?: ReadonlySet<string>, requireTaxClass = false): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
   const required = (key: string, value: string, message: string) => {
     if ((configuredRequiredKeys === undefined || configuredRequiredKeys.has(key)) && !value.trim()) errors[key] = [message];
@@ -466,5 +540,8 @@ export function validateTrainingForm(values: CreateTrainingFormValues, configure
   if (values.pricing_type === "paid" && !values.price.trim()) errors.price = ["Price is required for Paid training."];
   if (price !== null && (!Number.isFinite(price) || price < 0)) errors.price = ["Price must be zero or greater."];
   if (values.pricing_type === "paid" && !values.currency.trim()) errors.currency = ["Currency is required for Paid training."];
+  if (values.pricing_type === "paid" && requireTaxClass && !values.tax_class.trim()) {
+    errors.tax_class = ["Choose a tax class for this paid Training."];
+  }
   return errors;
 }

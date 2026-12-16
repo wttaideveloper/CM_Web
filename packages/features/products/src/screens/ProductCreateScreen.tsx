@@ -1,16 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
+import { getTaxClassCatalog, listCurrencies } from "@ihp/commerce";
 
 import { createDynamicAttribute } from "@ihp/attributes";
 import { getEnterpriseLocations, getEnterprises } from "@ihp/enterprises";
 import { formatCurrency } from "@ihp/shared";
 
-import { createProduct } from "../services/product.service";
+import { createProduct, uploadProductMedia } from "../services/product.service";
+import type { DynamicAttributeMedia } from "@ihp/attributes";
 import { PRODUCT_CATEGORY_OPTIONS } from "../constants/product-category-options";
 import { buildProductTaxClassPayload, getProductTaxClassOptions } from "../product-tax-class";
+import { parseProductImages, serializeProductImages, extractImageName, extractMediaName, MAX_PRODUCT_IMAGES, MAX_PRODUCT_IMAGE_BYTES, MAX_PRODUCT_VIDEO_BYTES, isVideoMedia, type ProductImageItem } from "../utils/product-image.utils";
 import type { ProductCreateScreenProps, ProductProviderOption } from "../types/product-screen-config.types";
 import { clearProductCreateDraft, getProductCreateDraft, productCreateDraftKey, saveProductCreateDraft } from "../product-create-draft-memory";
 
@@ -34,6 +38,7 @@ type CustomAttributeRow = {
   attribute_name: string;
   attribute_value: string;
   attribute_type: string;
+  media?: import("@ihp/attributes").DynamicAttributeMedia[];
 };
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
@@ -46,6 +51,157 @@ function controlClass() {
 
 function inputClass() {
   return `mt-1.5 ${controlClass()}`;
+}
+
+const ATTRIBUTE_TYPE_OPTIONS = [
+  { value: "text", label: "Text" },
+  { value: "number", label: "Number" },
+  { value: "boolean", label: "Yes / No" },
+  { value: "date", label: "Date" },
+  { value: "image", label: "Image" },
+] as const;
+
+/** Renders the attribute value control that matches the selected attribute type. */
+function AttributeValueField({
+  attributeType,
+  value,
+  onChange,
+  disabled,
+}: {
+  attributeType: string;
+  value: string;
+  onChange: (next: string, media?: DynamicAttributeMedia[]) => void;
+  disabled?: boolean;
+}) {
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const shared = { value, disabled, className: inputClass() };
+
+  if (attributeType === "boolean") {
+    return (
+      <select {...shared} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Select…</option>
+        <option value="true">Yes</option>
+        <option value="false">No</option>
+      </select>
+    );
+  }
+
+  if (attributeType === "date") {
+    return <input {...shared} type="date" onChange={(event) => onChange(event.target.value)} />;
+  }
+
+  if (attributeType === "number") {
+    return (
+      <input {...shared} type="number" min="0" step="any" onChange={(event) => onChange(event.target.value)} />
+    );
+  }
+
+  if (attributeType === "image") {
+    const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+
+      if (!file.type.startsWith("image/")) {
+        setUploadError("Only image files are supported.");
+        return;
+      }
+      if (file.size > MAX_PRODUCT_IMAGE_BYTES) {
+        setUploadError(`Image exceeds ${Math.round(MAX_PRODUCT_IMAGE_BYTES / (1024 * 1024))}MB limit.`);
+        return;
+      }
+
+      setIsUploading(true);
+      setUploadError(null);
+      try {
+        const uploaded = await uploadProductMedia(file);
+        onChange(uploaded.url, [
+          {
+            url: uploaded.url,
+            type: "image",
+            name: uploaded.name,
+            size: uploaded.size,
+            mime: uploaded.type,
+          },
+        ]);
+      } catch (e) {
+        setUploadError("The image couldn't be uploaded. Please try again.");
+      } finally {
+        setIsUploading(false);
+      }
+    };
+
+    return (
+      <div className="space-y-2">
+        {value ? (
+          <div className="relative overflow-hidden rounded-xl border border-[#e1ebe6] bg-[#f8fafc]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={value}
+              alt="Attribute preview"
+              className="h-24 w-full object-cover"
+              onError={(e) => { (e.currentTarget as HTMLElement).style.display = "none"; }}
+            />
+          </div>
+        ) : null}
+        <div className="flex gap-2">
+          <input
+            {...shared}
+            type="url"
+            placeholder="https://... or upload below"
+            onChange={(event) => {
+              const nextUrl = event.target.value;
+              onChange(
+                nextUrl,
+                nextUrl
+                  ? [
+                      {
+                        url: nextUrl,
+                        type: "image",
+                        name: extractImageName(nextUrl, 0),
+                        size: 0,
+                        mime: "image/*",
+                      },
+                    ]
+                  : [],
+              );
+            }}
+            className={inputClass()}
+          />
+          <button
+            type="button"
+            disabled={disabled || isUploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex h-[46px] shrink-0 items-center justify-center rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:opacity-50"
+          >
+            {isUploading ? "Uploading…" : "Upload"}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleFileChange}
+          />
+        </div>
+        {uploadError ? (
+          <p className="text-xs font-medium text-[#b42318]">{uploadError}</p>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <input
+      {...shared}
+      type="text"
+      placeholder="Forest Green"
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
 }
 
 function optionalText(value: string) {
@@ -67,12 +223,6 @@ const stockManagementOptions = [
   { value: "track_inventory", label: "Track inventory" },
   { value: "no_tracking", label: "No tracking (unlimited)" },
   { value: "preorder", label: "Preorder" },
-];
-
-const currencyOptions = [
-  { value: "USD", label: "USD ($)" },
-  { value: "INR", label: "INR (₹)" },
-  { value: "EUR", label: "EUR (€)" },
 ];
 
 const publishStatusOptions = [
@@ -101,6 +251,7 @@ function createAttributeRow(): CustomAttributeRow {
     attribute_name: "",
     attribute_value: "",
     attribute_type: "text",
+    media: [],
   };
 }
 
@@ -117,6 +268,8 @@ export default function ProductCreateScreen({
   const { t: taxClassT } = useTranslation("productTaxClass");
   const router = useRouter();
   const isEnterpriseAdmin = mode === "enterprise-admin";
+  const currenciesQuery = useQuery({ queryKey: ["product-currencies"], queryFn: () => listCurrencies(), retry: false, staleTime: 30_000 });
+  const currencyOptions = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => ({ value: currency.code, label: currency.code })) ?? [];
   const draftKey = productCreateDraftKey(mode, ownerTenantId, ownerEnterpriseId);
   const [restoredDraft] = useState(() => draftKey ? getProductCreateDraft(draftKey) : null);
   const hydratedDraftKey = useRef(restoredDraft && draftKey ? draftKey : null);
@@ -130,6 +283,16 @@ export default function ProductCreateScreen({
   const [productCategory, setProductCategory] = useState(restoredDraft?.productCategory ?? "Equipment");
   const [productPrice, setProductPrice] = useState(restoredDraft?.productPrice ?? "");
   const [productImages, setProductImages] = useState(restoredDraft?.productImages ?? "");
+  const [imageItems, setImageItems] = useState<ProductImageItem[]>(() =>
+    parseProductImages(restoredDraft?.productImages ?? "").map((url, i) => ({ url, name: extractImageName(url, i) })),
+  );
+  const [imageUrlDraft, setImageUrlDraft] = useState("");
+  const [draggingImages, setDraggingImages] = useState(false);
+
+  useEffect(() => {
+    setProductImages(serializeProductImages(imageItems.map((img) => img.url)));
+  }, [imageItems]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [locationId, setLocationId] = useState(restoredDraft?.locationId ?? "");
   const [providerUserId, setProviderUserId] = useState(restoredDraft?.providerUserId ?? "");
   const [providerName, setProviderName] = useState(restoredDraft?.providerName ?? "");
@@ -140,11 +303,9 @@ export default function ProductCreateScreen({
   const [salePrice, setSalePrice] = useState(restoredDraft?.salePrice ?? "");
   const [costPrice, setCostPrice] = useState(restoredDraft?.costPrice ?? "");
   const [taxClass, setTaxClass] = useState(restoredDraft?.taxClass ?? "");
-  const taxClassOptions = getProductTaxClassOptions({
-    standard: taxClassT("standard"),
-    reduced: taxClassT("reduced"),
-    zeroRate: taxClassT("zeroRate"),
-  }, taxClass);
+  const taxClassesQuery = useQuery({ queryKey: ["commerce-tax-class-catalog"], queryFn: () => getTaxClassCatalog(), retry: false, staleTime: 30_000 });
+  const taxClassOptions = getProductTaxClassOptions(taxClassesQuery.data?.items ?? [], taxClass, taxClassT("unavailableCurrent"));
+  const taxClassRequired = taxClassesQuery.data?.require_tax_class === true && Number(productPrice) > 0;
   const [stockQuantity, setStockQuantity] = useState(restoredDraft?.stockQuantity ?? "");
   const [lowStockAlertThreshold, setLowStockAlertThreshold] = useState(restoredDraft?.lowStockAlertThreshold ?? "");
   const [stockManagement, setStockManagement] = useState(restoredDraft?.stockManagement ?? "");
@@ -162,6 +323,84 @@ export default function ProductCreateScreen({
   const [error, setError] = useState<string | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
   const previousEnterpriseId = useRef(enterpriseId);
+
+  const addImageFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+
+    const accepted: File[] = [];
+    const oversized: string[] = [];
+    const rejected: Array<{ name: string; reason: string }> = [];
+
+    for (const file of files) {
+      const isImage = file.type.startsWith("image/");
+      const isVideo = ["video/mp4", "video/webm", "video/quicktime"].includes(file.type);
+      if (!isImage && !isVideo) {
+        rejected.push({ name: file.name, reason: `Unsupported format (${file.type || "unknown"}).` });
+        continue;
+      }
+      const limit = isImage ? MAX_PRODUCT_IMAGE_BYTES : MAX_PRODUCT_VIDEO_BYTES;
+      if (file.size > limit) {
+        oversized.push(file.name);
+        rejected.push({ name: file.name, reason: `Exceeds ${Math.round(limit / (1024 * 1024))}MB size limit.` });
+        continue;
+      }
+      accepted.push(file);
+    }
+
+    if (oversized.length > 0) {
+      setError(`These files exceed the size limit and were skipped: ${oversized.join(", ")}`);
+    }
+    if (rejected.length > 0 && rejected.some((item) => !oversized.includes(item.name))) {
+      setError(`Unsupported file types were skipped: ${rejected.filter((item) => !oversized.includes(item.name)).map((item) => item.name).join(", ")}`);
+    }
+    if (accepted.length === 0) return;
+
+    try {
+      const results = await Promise.allSettled(accepted.map((file) => uploadProductMedia(file)));
+      const uploaded: ProductImageItem[] = [];
+      const uploadRejected: string[] = [];
+
+      results.forEach((result, index) => {
+        if (result.status === "fulfilled") {
+          uploaded.push({
+            url: result.value.url,
+            name: result.value.name || accepted[index].name,
+          });
+        } else {
+          uploadRejected.push(accepted[index].name);
+        }
+      });
+
+      if (uploadRejected.length > 0) {
+        setError(`These files could not be uploaded: ${uploadRejected.join(", ")}`);
+      }
+      if (uploaded.length === 0) return;
+
+      const merged = [...imageItems, ...uploaded];
+      if (merged.length > MAX_PRODUCT_IMAGES) {
+        setError(`Only ${MAX_PRODUCT_IMAGES} media items can be attached. Extra items were skipped.`);
+      }
+      setImageItems(merged.slice(0, MAX_PRODUCT_IMAGES));
+    } catch (e) {
+      setError("The selected media couldn't be uploaded. Please try again.");
+    }
+  };
+
+  const addImageUrl = () => {
+    const url = imageUrlDraft.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      setError("Enter a valid image URL starting with http:// or https://.");
+      return;
+    }
+    if (imageItems.length >= MAX_PRODUCT_IMAGES) {
+      setError(`You can add up to ${MAX_PRODUCT_IMAGES} images.`);
+      return;
+    }
+    setError(null);
+    setImageItems((prev) => [...prev, { url, name: extractImageName(url, prev.length) }]);
+    setImageUrlDraft("");
+  };
+
   useEffect(() => {
     if (!draftKey || !isEnterpriseAdmin || hydratedDraftKey.current === draftKey) return;
     const draft = getProductCreateDraft(draftKey);
@@ -175,6 +414,7 @@ export default function ProductCreateScreen({
     setProductCategory(draft.productCategory);
     setProductPrice(draft.productPrice);
     setProductImages(draft.productImages);
+    setImageItems(parseProductImages(draft.productImages).map((url, i) => ({ url, name: extractImageName(url, i) })));
     setLocationId(draft.locationId);
     setProviderUserId(draft.providerUserId);
     setProviderName(draft.providerName);
@@ -271,7 +511,7 @@ export default function ProductCreateScreen({
       setEnterpriseOptions(data);
       setEnterpriseId((current) => current || data[0]?.id || "");
     } catch (fetchError) {
-      setError(fetchError instanceof Error ? fetchError.message : "Unable to load enterprises.");
+      setError("Enterprise information couldn't be loaded. Please try again.");
       setEnterpriseOptions([]);
     } finally {
       setIsLoadingEnterprises(false);
@@ -295,9 +535,7 @@ export default function ProductCreateScreen({
       setLocationOptions(data);
     } catch (fetchError) {
       setLocationOptions([]);
-      setLocationError(
-        fetchError instanceof Error ? fetchError.message : "Unable to load locations.",
-      );
+      setLocationError("Location information couldn't be loaded. Please try again.");
     } finally {
       setIsLoadingLocations(false);
     }
@@ -315,9 +553,7 @@ export default function ProductCreateScreen({
       setProviderOptions(await providerOptionsLoader());
     } catch (fetchError) {
       setProviderOptions([]);
-      setProviderError(
-        fetchError instanceof Error ? fetchError.message : "Unable to load providers.",
-      );
+      setProviderError("Provider information couldn't be loaded. Please try again.");
     } finally {
       setIsLoadingProviders(false);
     }
@@ -371,6 +607,30 @@ export default function ProductCreateScreen({
       return;
     }
 
+    const isDraft = saveAsDraft || trimmedPublishStatus?.toLowerCase() === "draft";
+    if (!isDraft && parsedProductPrice > 0) {
+      if ((!taxClassesQuery.data || taxClassesQuery.isError || taxClassesQuery.isPending) && !taxClass.trim()) {
+        setError("Tax requirements couldn't be checked. Try again before publishing this paid product.");
+        setActiveTab("Pricing");
+        return;
+      }
+      if (taxClassesQuery.data?.require_tax_class && !taxClass.trim()) {
+        setError("Choose a tax class before publishing this paid product.");
+        setActiveTab("Pricing");
+        return;
+      }
+    }
+
+    if (currenciesQuery.isPending || currenciesQuery.isError || !currenciesQuery.data || currencyOptions.length === 0) {
+      setError("Available currencies couldn't be checked. Please try again before saving.");
+      return;
+    }
+
+    if (trimmedCurrency && !currencyOptions.some((option) => option.value === trimmedCurrency)) {
+      setError("Choose a currently available currency before saving.");
+      return;
+    }
+
     if (isSubmitting) {
       return;
     }
@@ -417,7 +677,8 @@ export default function ProductCreateScreen({
             entity_id: createdProduct.id,
             attribute_name: attribute.attribute_name.trim(),
             attribute_value: attribute.attribute_value.trim(),
-            attribute_type: attribute.attribute_type,
+            attribute_type: attribute.attribute_type === "image" ? "text" : attribute.attribute_type,
+            ...(attribute.media && attribute.media.length > 0 ? { media: attribute.media } : {}),
           }),
         );
 
@@ -433,7 +694,7 @@ export default function ProductCreateScreen({
       if (draftKey) clearProductCreateDraft(draftKey);
       router.push(redirectTo || (isEnterpriseAdmin ? "/admin/products" : "/products"));
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Unable to create product.");
+      setError("The product couldn't be created. Please check the details and try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -444,7 +705,9 @@ export default function ProductCreateScreen({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <button
+            type="button"
             aria-label="Back"
+            onClick={() => router.push(redirectTo || (isEnterpriseAdmin ? "/admin/products" : "/products"))}
             className="mt-1 flex h-10 w-10 items-center justify-center rounded-full border border-[#d7e5df] text-[#52736a]"
           >
             &larr;
@@ -703,10 +966,11 @@ export default function ProductCreateScreen({
               </label>
               <div>
                 <label className="block">
-                  <FieldLabel>{taxClassT("fieldLabel")}</FieldLabel>
+                  <FieldLabel>{taxClassT("fieldLabel")}{taxClassRequired ? " *" : ""}</FieldLabel>
                   <select
                     className={inputClass()}
                     value={taxClass}
+                    disabled={taxClassesQuery.isPending || taxClassesQuery.isError}
                     aria-describedby="create-product-tax-class-help"
                     onChange={(event) => setTaxClass(event.target.value)}
                   >
@@ -718,6 +982,8 @@ export default function ProductCreateScreen({
                     ))}
                   </select>
                 </label>
+                {taxClassesQuery.isPending ? <p role="status" className="mt-1 text-xs text-[#52736a]">{taxClassT("loading")}</p> : null}
+                {taxClassesQuery.isError ? <p role="alert" className="mt-1 text-xs text-[#b42318]">{taxClassT("loadFailed")} <button type="button" onClick={() => void taxClassesQuery.refetch()} className="underline">{taxClassT("retry")}</button></p> : null}
                 <span id="create-product-tax-class-help" className="mt-1 block text-xs text-[#52736a]">{taxClassT("explanation")}</span>
               </div>
               <label className="block">
@@ -764,15 +1030,22 @@ export default function ProductCreateScreen({
                 <select
                   className={inputClass()}
                   value={currency}
+                  disabled={currenciesQuery.isPending || currenciesQuery.isError}
                   onChange={(event) => setCurrency(resolveOptionValue(event.target.value, currencyOptions))}
                 >
                   <option value="">Select currency</option>
+                  {currency && !currencyOptions.some((option) => option.value === currency) ? (
+                    <option value={currency} disabled>{currency} — currently unavailable</option>
+                  ) : null}
                   {currencyOptions.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>
                   ))}
                 </select>
+                {currenciesQuery.isPending ? <span role="status" className="mt-1 block text-xs text-[#52736a]">Loading available currencies...</span> : null}
+                {currenciesQuery.isError ? <span role="alert" className="mt-1 block text-xs text-[#b42318]">Available currencies couldn't be loaded. <button type="button" onClick={() => void currenciesQuery.refetch()} className="underline">Try again</button></span> : null}
+                {!currenciesQuery.isPending && !currenciesQuery.isError && currenciesQuery.data && currencyOptions.length === 0 ? <span role="alert" className="mt-1 block text-xs text-[#b42318]">No currencies are currently available. Contact your administrator.</span> : null}
               </label>
             </div>
           </>
@@ -781,13 +1054,27 @@ export default function ProductCreateScreen({
         {activeTab === "Images" ? (
           <>
             <div className="mb-4">
-              <h3 className="text-lg font-bold text-[#06201c]">Product Images</h3>
+              <h3 className="text-lg font-bold text-[#06201c]">Product Media (Photos & Videos)</h3>
               <p className="mt-1 text-sm text-[#52736a]">
-                Upload marketplace-ready product images.
+                Upload marketplace-ready product photos and videos.
               </p>
             </div>
 
-            <div className="rounded-2xl border border-dashed border-[#b8d1c7] bg-[#f9fcfa] p-6 text-center">
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDraggingImages(true);
+              }}
+              onDragLeave={() => setDraggingImages(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDraggingImages(false);
+                void addImageFiles(Array.from(event.dataTransfer.files));
+              }}
+              className={`rounded-2xl border border-dashed p-6 text-center transition-colors ${
+                draggingImages ? "border-[#1f6a58] bg-[#eff8f3]" : "border-[#b8d1c7] bg-[#f9fcfa]"
+              }`}
+            >
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e8f6ee] text-[#1f6a58]">
                 <svg
                   aria-hidden="true"
@@ -813,42 +1100,104 @@ export default function ProductCreateScreen({
                 </svg>
               </div>
               <p className="mt-3 text-sm font-bold text-[#06201c]">
-                Drag &amp; drop product images here
+                Drag &amp; drop product media here
               </p>
               <p className="mt-1 text-sm text-[#52736a]">
-                PNG, JPG up to 5MB each &middot; Up to 10 images &middot; First
+                Images (PNG, JPG, WEBP) up to 5MB &middot; Videos (MP4, WEBM, MOV) up to 25MB &middot; Up to 10 items &middot; First
                 image becomes primary
               </p>
-              <button className="mt-4 h-[46px] rounded-full border border-[#d7e5df] px-5 text-sm font-semibold text-[#1f6a58]">
+              <button type="button" onClick={() => fileInputRef.current?.click()} className="mt-4 h-[46px] rounded-full border border-[#d7e5df] px-5 text-sm font-semibold text-[#1f6a58]">
                 Browse Files
               </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  void addImageFiles(files);
+                }}
+              />
             </div>
 
-            <label className="mt-4 block">
-              <FieldLabel>Product Images URL</FieldLabel>
-              <input
-                type="text"
-                placeholder="https://example.com/product-image.jpg"
-                value={productImages}
-                onChange={(event) => setProductImages(event.target.value)}
-                className={inputClass()}
-              />
-            </label>
-
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              {["Primary image", "Gallery image"].map((image, index) => (
-                <div
-                  key={image}
-                  className="relative h-28 rounded-2xl border border-[#e1ebe6] bg-gradient-to-br from-[#e8f6ee] to-[#c8d8d3]"
+            <div className="mt-4">
+              <FieldLabel>Add image by URL</FieldLabel>
+              <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="url"
+                  value={imageUrlDraft}
+                  onChange={(event) => setImageUrlDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addImageUrl();
+                    }
+                  }}
+                  placeholder="https://example.com/product.jpg or .mp4"
+                  aria-label="Image URL"
+                  className={inputClass()}
+                />
+                <button
+                  type="button"
+                  onClick={addImageUrl}
+                  className="inline-flex h-[46px] shrink-0 items-center justify-center rounded-full border border-[#d7e5df] px-5 text-sm font-semibold text-[#1f6a58] hover:bg-[#f4faf7]"
                 >
-                  {index === 0 ? (
-                    <span className="absolute right-3 top-3 rounded-full bg-[#1f6a58] px-3 py-1 text-xs font-bold text-white">
-                      Primary
-                    </span>
-                  ) : null}
-                  <span className="absolute bottom-3 left-3 text-sm font-bold text-[#1f6a58]">
-                    {image}
-                  </span>
+                  Add URL
+                </button>
+              </div>
+              {imageItems.length > 0 ? (
+                <p className="mt-2 text-xs text-[#52736a]">
+                  {imageItems.length} of {MAX_PRODUCT_IMAGES} images selected. The first image is the primary image.
+                </p>
+              ) : null}
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-3 md:grid-cols-4">
+              {imageItems.map((item, index) => (
+                <div
+                  key={`${item.url.slice(0, 32)}-${index}`}
+                  className="group relative overflow-hidden rounded-xl border border-[#e1ebe6] bg-[#f8fafc] shadow-xs"
+                >
+                  <div className="relative h-24 w-full">
+                    {isVideoMedia(item.url) ? (
+                      <video src={item.url} muted preload="metadata" className="h-full w-full object-cover" />
+                    ) : (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={item.url}
+                        alt={item.name}
+                        className="h-full w-full object-cover"
+                        onError={(e) => { (e.currentTarget as HTMLElement).style.display = "none"; }}
+                      />
+                    )}
+                    {isVideoMedia(item.url) && (
+                      <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                        Video
+                      </span>
+                    )}
+                    {index === 0 && (
+                      <span className="absolute bottom-1 left-1 rounded bg-[#1f6a58] px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
+                        Primary
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setImageItems((prev) => prev.filter((_, i) => i !== index))}
+                      className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-xs font-bold text-[#b42318] shadow-sm transition-colors hover:bg-[#fff1f0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b42318]"
+                      aria-label={`Remove ${item.name}`}
+                      title="Remove image"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="p-1.5">
+                    <p className="truncate text-center text-xs font-medium text-[#52736a]" title={item.name}>
+                      {item.name}
+                    </p>
+                  </div>
                 </div>
               ))}
             </div>
@@ -873,7 +1222,7 @@ export default function ProductCreateScreen({
                     ["Enterprise", reviewEnterpriseName],
                     ["Location", reviewLocationName || "Not selected"],
                     ["Price", reviewProductPrice],
-                    ["Stock", "Not wired yet"],
+                    ["Stock", stockQuantity ? String(stockQuantity) : "0"],
                     ["Status", isReviewComplete ? "Ready to publish" : "Incomplete"],
                   ].map(([label, value]) => (
                     <div key={label}>
@@ -903,9 +1252,42 @@ export default function ProductCreateScreen({
                           <p className="mt-1 text-sm text-[#52736a]">
                             {attribute.attribute_value.trim()}
                           </p>
-                          <p className="mt-2 text-xs font-bold uppercase tracking-[0.08em] text-[#7f9d94]">
-                            {attribute.attribute_type}
-                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-5 rounded-2xl border border-[#e1ebe6] bg-white p-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">
+                      Product Media ({parseProductImages(productImages).length})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("Images")}
+                      className="text-xs font-semibold text-[#1f6a58] hover:underline"
+                    >
+                      Edit Images →
+                    </button>
+                  </div>
+
+                  {parseProductImages(productImages).length === 0 ? (
+                    <p className="mt-2 text-sm text-[#52736a]">No images uploaded</p>
+                  ) : (
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      {parseProductImages(productImages).map((url, index) => (
+                        <div
+                          key={`${url.slice(0, 32)}-${index}`}
+                          className="relative h-20 w-20 overflow-hidden rounded-xl border border-[#e1ebe6] bg-[#f8fafc] shadow-xs"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={url} alt={`Review preview ${index + 1}`} className="h-full w-full object-cover" />
+                          {index === 0 && (
+                            <span className="absolute bottom-1 left-1 rounded bg-[#1f6a58] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                              Primary
+                            </span>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -1019,20 +1401,18 @@ export default function ProductCreateScreen({
                   </label>
                   <label className="block">
                     <FieldLabel>Attribute Value</FieldLabel>
-                    <input
-                      type="text"
-                      placeholder="Forest Green"
+                    <AttributeValueField
+                      attributeType={attribute.attribute_type}
                       value={attribute.attribute_value}
-                      onChange={(event) =>
+                      onChange={(next, media) =>
                         setCustomAttributes((current) =>
                           current.map((item) =>
                             item.id === attribute.id
-                              ? { ...item, attribute_value: event.target.value }
+                              ? { ...item, attribute_value: next, media: media ?? item.media }
                               : item,
                           ),
                         )
                       }
-                      className={inputClass()}
                     />
                   </label>
                   <label className="block">
@@ -1044,15 +1424,15 @@ export default function ProductCreateScreen({
                         setCustomAttributes((current) =>
                           current.map((item) =>
                             item.id === attribute.id
-                              ? { ...item, attribute_type: event.target.value }
+                              ? { ...item, attribute_type: event.target.value, attribute_value: "", media: [] }
                               : item,
                           ),
                         )
                       }
                     >
-                      {["text", "number", "boolean", "date"].map((option) => (
-                        <option key={option} value={option}>
-                          {option}
+                      {ATTRIBUTE_TYPE_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
                         </option>
                       ))}
                     </select>

@@ -19,7 +19,19 @@ export default function EnterpriseServiceDetailsPage() {
             listHref="/admin/services"
             editHrefBase="/admin/services"
             readOnly={isInternalUserRole(roles?.tenantRole)}
-            blogsTab={(service) => <ContextualModuleBlogsTab module="services" entityId={service.id} entityTitle={service.service_name || "Service"} />}
+            blogsTab={(service) => {
+              const srvRecord = service as Record<string, unknown>;
+              const category = typeof service.service_category === "string" ? service.service_category : typeof srvRecord.category_name === "string" ? srvRecord.category_name : typeof srvRecord.category_id === "string" ? srvRecord.category_id : null;
+              return (
+                <ContextualModuleBlogsTab
+                  module="services"
+                  entityId={service.id}
+                  entityTitle={service.service_name || "Service"}
+                  entityCategory={category}
+                  readOnly={isInternalUserRole(roles?.tenantRole)}
+                />
+              );
+            }}
           />
         </EnterpriseCatalogManagement>
       )}

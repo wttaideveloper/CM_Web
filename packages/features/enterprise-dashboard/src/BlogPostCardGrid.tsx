@@ -4,6 +4,15 @@ import { useState, useEffect, type MouseEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BlogCategory, BlogPostFields, BlogLinkedEntity, BlogModuleKey } from "@ihp/shared";
+import { BlogCoverImage } from "./BlogCoverImage";
+import { blogAuthoringModuleFor } from "./blog-authoring-utils";
+
+const LINKED_MODULE_LABELS = {
+  events: "Event",
+  trainings: "Training",
+  products: "Product",
+  services: "Service",
+} as const;
 
 type PostType = "blog" | "news" | "both";
 type PostStatus = "draft" | "pending_review" | "changes_requested" | "rejected" | "published" | "unpublished";
@@ -34,15 +43,41 @@ const STATUS_LABEL: Record<PostStatus, string> = {
   unpublished: "Unpublished",
 };
 
-function formatBlogListDate(value: string): string {
+/** Appends the UTC designator when the API omits an explicit timezone. */
+function normalizeUtcIsoString(value: string | null | undefined): string {
+  if (!value?.trim()) return "";
+  const trimmed = value.trim();
+  return /^\d{4}-\d{2}-\d{2}T/.test(trimmed) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+    ? `${trimmed}Z`
+    : trimmed;
+}
+
+function formatBlogListDate(value: string | null | undefined): string {
   if (!value) return "—";
-  const date = new Date(value);
+  const normalized = normalizeUtcIsoString(value);
+  if (!normalized) return "—";
+  const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-function getRenderableBlogAssetUrl(value: string): string {
-  return value;
+interface PostCardCoverImageProps {
+  readonly imageUrl: string | null | undefined;
+  readonly title: string;
+  readonly type: "blog" | "news" | "both";
+  readonly status: PostStatus;
+}
+
+function PostCardCoverImage({ imageUrl, title, type, status }: PostCardCoverImageProps) {
+  return (
+    <BlogCoverImage
+      imageUrl={imageUrl}
+      title={title}
+      type={type}
+      status={status}
+      imageClassName="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+    />
+  );
 }
 
 interface BlogPostCardGridProps {
@@ -75,6 +110,7 @@ export function BlogPostCardGrid({
   onOpenCreate,
 }: BlogPostCardGridProps) {
   const router = useRouter();
+  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [openActionPostId, setOpenActionPostId] = useState<string | null>(null);
   const [actionMenuPosition, setActionMenuPosition] = useState<{ top: number; left: number } | null>(null);
 
@@ -82,10 +118,11 @@ export function BlogPostCardGrid({
     if (!openActionPostId) return;
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (!target?.closest(`[data-post-action-menu="${openActionPostId}"]`)) {
-        setOpenActionPostId(null);
-        setActionMenuPosition(null);
+      if (target?.closest(`[data-post-action-menu="${openActionPostId}"]`)) {
+        return;
       }
+      setOpenActionPostId(null);
+      setActionMenuPosition(null);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -102,6 +139,8 @@ export function BlogPostCardGrid({
   }, [openActionPostId]);
 
   const toggleActionMenu = (event: MouseEvent<HTMLButtonElement>, postId: string) => {
+    event.preventDefault();
+    event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
     setActionMenuPosition({ top: rect.bottom + 6, left: Math.max(8, rect.right - 190) });
     setOpenActionPostId((current) => (current === postId ? null : postId));
@@ -151,38 +190,92 @@ export function BlogPostCardGrid({
   }
 
   return (
-    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="p-5 sm:p-6 bg-[#fbfdfc]/60 min-h-[320px] space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-[#52736a]">
+          Showing {visiblePosts.length} {visiblePosts.length === 1 ? "post" : "posts"}
+        </p>
+        <div className="inline-flex rounded-xl border border-[#d7e5df] bg-white p-0.5 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => setViewMode("grid")}
+            className={`rounded-lg px-3 py-1 transition-colors ${viewMode === "grid" ? "bg-[#1f6a58] text-white" : "text-[#52736a] hover:text-[#06201c]"}`}
+          >
+            Cards
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("table")}
+            className={`rounded-lg px-3 py-1 transition-colors ${viewMode === "table" ? "bg-[#1f6a58] text-white" : "text-[#52736a] hover:text-[#06201c]"}`}
+          >
+            Table
+          </button>
+        </div>
+      </div>
+
+      {viewMode === "table" ? (
+        <div className="overflow-x-auto rounded-2xl border border-[#e1ebe6] bg-white shadow-xs">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-[#f5fbf7] text-[11px] font-bold uppercase tracking-wider text-[#52736a]">
+              <tr>
+                <th className="px-4 py-3">Title</th>
+                <th className="px-4 py-3">Type</th>
+                <th className="px-4 py-3">Category</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Updated</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#edf3f0]">
+              {visiblePosts.map((post) => {
+                const category = categories.find((item) => item.id === post.category)?.name ?? post.category ?? "General";
+                return (
+                  <tr key={post.id} className="hover:bg-[#f8fbf9]">
+                    <td className="px-4 py-3 font-semibold text-[#06201c]">
+                      <Link href={`${detailsBasePath}/${encodeURIComponent(post.id)}`} className="hover:text-[#1f6a58] hover:underline">
+                        {post.title}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-[#52736a]">{post.type === "news" ? "News" : post.type === "both" ? "Blog & News" : "Blog"}</td>
+                    <td className="px-4 py-3 text-xs text-[#52736a]">{category}</td>
+                    <td className="px-4 py-3 text-xs font-semibold text-[#175245]">{STATUS_LABEL[post.status]}</td>
+                    <td className="px-4 py-3 text-xs text-[#7f9d94]">{formatBlogListDate(post.updatedAt)}</td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-2">
+                        <Link href={`${detailsBasePath}/${encodeURIComponent(post.id)}`} className="rounded-lg border border-[#d7e5df] px-2.5 py-1 text-xs font-semibold text-[#175245] hover:bg-[#f4faf7]">
+                          View
+                        </Link>
+                        {post.status !== "pending_review" && (
+                          <button type="button" onClick={() => onOpenEdit(post)} className="rounded-lg border border-[#1f6a58] px-2.5 py-1 text-xs font-semibold text-[#1f6a58] hover:bg-[#e8f6ee]">
+                            {post.status === "changes_requested" || post.status === "rejected" ? "Fix & Resubmit" : "Edit"}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
       {visiblePosts.map((post) => {
         const category = categories.find((item) => item.id === post.category)?.name ?? post.category ?? "General";
-        const imageUrl = post.coverImageUrl ? getRenderableBlogAssetUrl(post.coverImageUrl) : "";
+        const linkedModule = blogAuthoringModuleFor(post.module)
+          ?? (post.linkedEntity?.type ? blogAuthoringModuleFor(post.linkedEntity.type) : null);
         return (
+          // A hover transform would become the containing block for the fixed action menu.
           <article
             key={post.id}
-            className="group relative flex flex-col overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#b6dfce] hover:shadow-md"
+            className="group relative flex flex-col overflow-hidden rounded-2xl border border-[#e1ebe6] bg-white shadow-xs transition-all duration-200 hover:border-[#b6dfce] hover:shadow-md"
           >
             <div className="relative h-44 w-full shrink-0 overflow-hidden bg-[#f4faf7] border-b border-[#edf3f0]">
-              {imageUrl ? (
-                <img
-                  src={imageUrl}
-                  alt={post.title || "Cover image"}
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLElement).style.display = "none";
-                  }}
-                />
-              ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#f4faf7] via-[#e8f6ee] to-[#d8ede3] text-[#1f6a58]/60">
-                  <svg aria-hidden="true" className="h-8 w-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-                  </svg>
-                  <span className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-[#1f6a58]/70">
-                    {post.type === "news" ? "News Bulletin" : post.type === "both" ? "Blog & News" : "Blog Article"}
-                  </span>
-                </div>
-              )}
+              <PostCardCoverImage imageUrl={post.coverImageUrl} title={post.title} type={post.type} status={post.status} />
               <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2 pointer-events-none">
-                <span className="truncate max-w-[50%] rounded-full border border-[#d7e5df] bg-white/95 px-2.5 py-1 text-[11px] font-bold text-[#175245] shadow-xs backdrop-blur-xs">
-                  {category}
+                <span className="inline-flex items-center gap-1 truncate max-w-[55%] rounded-full border border-[#d7e5df] bg-white/95 px-2.5 py-1 text-[11px] font-bold text-[#175245] shadow-xs backdrop-blur-xs">
+                  <span className="text-[10px]" aria-hidden="true">📁</span>
+                  <span className="truncate">{category}</span>
                 </span>
                 <div className="flex items-center gap-1.5 pointer-events-auto">
                   <span
@@ -200,7 +293,11 @@ export function BlogPostCardGrid({
                   >
                     {STATUS_LABEL[post.status]}
                   </span>
-                  <div className="relative inline-block text-left" data-post-action-menu={post.id}>
+                  <div
+                    className="relative inline-block text-left pointer-events-auto z-30"
+                    data-post-action-menu={post.id}
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <button
                       type="button"
                       aria-label={`More actions for ${post.title || "post"}`}
@@ -220,7 +317,7 @@ export function BlogPostCardGrid({
                         role="menu"
                         data-post-action-menu={post.id}
                         style={actionMenuPosition ?? undefined}
-                        className="fixed z-[70] min-w-[190px] overflow-hidden rounded-xl border border-[#d7e5df] bg-white py-1.5 text-left shadow-xl animate-in fade-in zoom-in-95 duration-100"
+                        className="fixed z-[999] min-w-[190px] overflow-hidden rounded-xl border border-[#d7e5df] bg-white py-1.5 text-left shadow-2xl animate-in fade-in zoom-in-95 duration-100"
                       >
                         <button
                           type="button"
@@ -312,6 +409,15 @@ export function BlogPostCardGrid({
                   <span className={`h-1.5 w-1.5 rounded-full ${post.type === "news" ? "bg-[#175245]" : post.type === "both" ? "bg-[#1f6a58]" : "bg-[#2c4e44]"}`} />
                   {post.type === "news" ? "News Bulletin" : post.type === "both" ? "Blog & News" : "Blog Article"}
                 </span>
+                {linkedModule && (
+                  <span
+                    title={post.linkedEntity?.id ?? undefined}
+                    className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-[10px] font-bold text-purple-800"
+                  >
+                    <span aria-hidden="true">🔗</span>
+                    Linked {LINKED_MODULE_LABELS[linkedModule]}
+                  </span>
+                )}
                 {post.tags && (
                   <span className="text-[11px] text-[#7f9d94] truncate max-w-[150px]">
                     Tags: {post.tags}
@@ -339,13 +445,13 @@ export function BlogPostCardGrid({
               <div className="mt-auto pt-4 border-t border-[#edf3f0] grid grid-cols-2 gap-3 text-xs text-[#52736a]">
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#7f9d94]">Created at</p>
-                  <time dateTime={post.createdAt} className="mt-0.5 block truncate font-medium text-[#06201c]">
+                  <time dateTime={normalizeUtcIsoString(post.createdAt)} className="mt-0.5 block truncate font-medium text-[#06201c]">
                     {formatBlogListDate(post.createdAt)}
                   </time>
                 </div>
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#7f9d94]">Updated at</p>
-                  <time dateTime={post.updatedAt} className="mt-0.5 block truncate font-medium text-[#06201c]">
+                  <time dateTime={normalizeUtcIsoString(post.updatedAt)} className="mt-0.5 block truncate font-medium text-[#06201c]">
                     {formatBlogListDate(post.updatedAt)}
                   </time>
                 </div>
@@ -390,6 +496,8 @@ export function BlogPostCardGrid({
           </article>
         );
       })}
+      </div>
+      )}
     </div>
   );
 }

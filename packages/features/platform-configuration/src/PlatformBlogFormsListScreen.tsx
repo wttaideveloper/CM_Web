@@ -72,6 +72,7 @@ export default function PlatformBlogFormsListScreen() {
     message: string;
     confirmLabel: string;
     destructive?: boolean;
+    error?: string | null;
     action: () => Promise<unknown>;
   } | null>(null);
   const [actionMenuPosition, setActionMenuPosition] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
@@ -145,11 +146,9 @@ export default function PlatformBlogFormsListScreen() {
       await load();
       return true;
     } catch (reason: unknown) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Unable to update this form.",
-      );
+      const msg = reason instanceof Error ? reason.message : "Unable to update this form.";
+      setError(msg);
+      setConfirmation((prev) => (prev ? { ...prev, error: msg } : null));
       return false;
     } finally {
       setBusy(false);
@@ -264,9 +263,9 @@ export default function PlatformBlogFormsListScreen() {
                     let rev: number | undefined;
                     try {
                       const latest = await getAdminBlogForm(form.id);
-                      rev = latest.revision;
+                      rev = typeof latest.revision === "number" ? latest.revision : undefined;
                     } catch {
-                      rev = form.revision;
+                      rev = typeof form.revision === "number" ? form.revision : undefined;
                     }
                     try {
                       return await publishAdminBlogForm(form.id, rev);
@@ -278,7 +277,8 @@ export default function PlatformBlogFormsListScreen() {
                           (err as { status?: number }).status === 409)
                       ) {
                         const fresh = await getAdminBlogForm(form.id);
-                        return await publishAdminBlogForm(form.id, fresh.revision);
+                        const freshRev = typeof fresh.revision === "number" ? fresh.revision : undefined;
+                        return await publishAdminBlogForm(form.id, freshRev);
                       }
                       throw err;
                     }
@@ -537,12 +537,13 @@ export default function PlatformBlogFormsListScreen() {
           confirmLabel={confirmation.confirmLabel}
           destructive={confirmation.destructive}
           isPending={busy}
+          error={confirmation.error}
           onConfirm={async () => {
-            const act = confirmation.action;
-            await act();
-            setConfirmation(null);
+            const ok = await confirmation.action();
+            if (ok) setConfirmation(null);
           }}
           onCancel={() => setConfirmation(null)}
+          onClose={() => setConfirmation(null)}
         />
       )}
     </main>

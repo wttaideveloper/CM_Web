@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./blog-fields": "./src/BlogFormFieldsDisplay.tsx",
+    "./blog-custom-fields": "./src/BlogCustomFieldsRenderer.tsx",
+    "./safe-rich-text": "./src/SafeRichText.tsx"
   },
   "dependencies": {
     "@ihp/auth": "0.1.0",

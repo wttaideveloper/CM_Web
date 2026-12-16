@@ -7,9 +7,10 @@
  * enterprise-events module convention (single self-contained service file).
  */
 
-import { authenticatedFetch } from "@ihp/auth";
+import { authenticatedFetch, refreshAuthSessionSingleFlight } from "@ihp/auth";
 import { deepNormalizeMediaUrls, normalizeMediaOrigin } from "@ihp/shared";
 import type { TrainingStatus, TrainingStatusUpdatePayload } from "./training-status";
+import { toTrainingUploadPercent } from "./training-upload-progress";
 import {
   parseManagedTrainingReviews,
   parseTrainingReviews,
@@ -60,6 +61,7 @@ export interface TrainingListItem {
   reviews_count?: number | null;
   price: string | null;
   currency: string | null;
+  tax_class?: string | null;
   status: TrainingStatus;
   is_deleted: boolean | null;
   created_at: string | null;
@@ -157,6 +159,8 @@ export interface TrainingDetail extends TrainingListItem {
   gallery_images?: string[] | null;
   prerequisites?: string | null;
   // --- Missing fields & schema gaps (GET /api/v1/trainings/{id}) ---
+  form_configuration_version_id?: string | null;
+  custom_values?: TrainingCustomValueRequestEntry[] | Record<string, unknown> | null;
   recurring?: string | boolean | Record<string, unknown> | null;
   schedule_exceptions?: unknown[] | null;
   access_information?: string | null;
@@ -236,6 +240,12 @@ export interface TrainingSearchParams {
   page_size?: number;
 }
 
+/** Custom value entry accepted by Training create/update endpoints. */
+export interface TrainingCustomValueRequestEntry {
+  field_id: string;
+  value: unknown;
+}
+
 /** Payload for `POST /api/v1/trainings/`. */
 export interface CreateTrainingPayload {
   tenant_id?: string | null;
@@ -273,6 +283,7 @@ export interface CreateTrainingPayload {
   capacity?: string | null;
   price?: string | null;
   currency?: string | null;
+  tax_class?: string | null;
   promo_price?: string | null;
   coupon_code?: string | null;
   requires_approval?: boolean;
@@ -283,7 +294,7 @@ export interface CreateTrainingPayload {
   language?: string | null;
   status?: string;
   form_configuration_version_id?: string | null;
-  custom_values?: Record<string, unknown> | null;
+  custom_values?: TrainingCustomValueRequestEntry[] | Record<string, unknown> | null;
   // --- Missing schema gaps wired for POST/PUT ---
   recurring?: string | boolean | Record<string, unknown> | null;
   schedule_exceptions?: unknown[] | null;
@@ -380,45 +391,74 @@ export interface CreateTrainingLessonPayload {
 
 export interface EbookDocumentPayload { ebook: Record<string, unknown>; base_version: number; }
 
+async function readApiDetail(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.clone().json();
+    return isRecord(body) && typeof body.detail === "string" ? body.detail : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refreshes a stale WebAuth session once when the API reports the exact tenant
+ * mismatch caused by an outdated tenant claim. A 403 is a rejection, so the
+ * request has not mutated state and can be replayed safely after refresh.
+ */
+async function fetchWithTenantSessionRefresh(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const response = await authenticatedFetch(input, init);
+  if (response.status !== 403 || (await readApiDetail(response)) !== "Not authorized for this tenant") {
+    return response;
+  }
+
+  try {
+    await refreshAuthSessionSingleFlight();
+  } catch {
+    return response;
+  }
+
+  return authenticatedFetch(input, init);
+}
+
 export async function getTrainingEbook(trainingId: string, sectionId: string, lessonId: string, includeDrafts = false): Promise<unknown> {
   const query = includeDrafts ? "?include_drafts=true" : "";
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook${query}`, { credentials: "include", cache: "no-store" });
+  const res = await fetchWithTenantSessionRefresh(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook${query}`, { credentials: "include", cache: "no-store" });
   if (!res.ok) throw await createTrainingsApiError(res, "load the eBook");
   return deepNormalizeMediaUrls(unwrapApiData((await res.json()) as unknown));
 }
 
 export async function saveTrainingEbook(trainingId: string, sectionId: string, lessonId: string, payload: EbookDocumentPayload): Promise<unknown> {
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook`, { method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(deepNormalizeMediaUrls(payload)) });
+  const res = await fetchWithTenantSessionRefresh(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook`, { method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(deepNormalizeMediaUrls(payload)) });
   if (!res.ok) throw await createTrainingsApiError(res, "save the eBook");
   return deepNormalizeMediaUrls(unwrapApiData((await res.json()) as unknown));
 }
 
 export async function validateTrainingEbook(trainingId: string, sectionId: string, lessonId: string): Promise<unknown> {
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/validate`, { method: "POST", credentials: "include" });
+  const res = await fetchWithTenantSessionRefresh(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/validate`, { method: "POST", credentials: "include" });
   if (!res.ok) throw await createTrainingsApiError(res, "validate the eBook");
   return unwrapApiData((await res.json()) as unknown);
 }
 
 export async function submitTrainingEbookForApproval(trainingId: string, sectionId: string, lessonId: string, baseVersion?: number): Promise<unknown> {
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/submit`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(typeof baseVersion === "number" ? { base_version: baseVersion } : {}) });
+  const res = await fetchWithTenantSessionRefresh(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/submit`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(typeof baseVersion === "number" ? { base_version: baseVersion } : {}) });
   if (!res.ok) throw await createTrainingsApiError(res, "submit the eBook for approval");
   return unwrapApiData((await res.json().catch(() => null)) as unknown);
 }
 
 export async function publishTrainingEbook(trainingId: string, sectionId: string, lessonId: string): Promise<unknown> {
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/publish`, { method: "POST", credentials: "include" });
+  const res = await fetchWithTenantSessionRefresh(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/publish`, { method: "POST", credentials: "include" });
   if (!res.ok) throw await createTrainingsApiError(res, "publish the approved eBook");
   return unwrapApiData((await res.json().catch(() => null)) as unknown);
 }
 
 export async function withdrawTrainingEbookSubmission(trainingId: string, sectionId: string, lessonId: string): Promise<unknown> {
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/withdraw`, { method: "POST", credentials: "include" });
+  const res = await fetchWithTenantSessionRefresh(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/withdraw`, { method: "POST", credentials: "include" });
   if (!res.ok) throw await createTrainingsApiError(res, "withdraw the eBook submission");
   return unwrapApiData((await res.json().catch(() => null)) as unknown);
 }
 
 export async function reorderTrainingEbookPages(trainingId: string, sectionId: string, lessonId: string, pageIds: string[]): Promise<unknown> {
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/pages/reorder`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page_ids: pageIds }) });
+  const res = await fetchWithTenantSessionRefresh(`${trainingsBasePath}${encodeURIComponent(trainingId)}/sections/${encodeURIComponent(sectionId)}/lessons/${encodeURIComponent(lessonId)}/ebook/pages/reorder`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page_ids: pageIds }) });
   if (!res.ok) throw await createTrainingsApiError(res, "reorder eBook pages");
   return unwrapApiData((await res.json().catch(() => null)) as unknown);
 }
@@ -693,14 +733,6 @@ export interface TrainingModerationPayload {
   reason: string;
 }
 
-// ---- Admin / Refund helpers ----
-
-/** Payload for `POST /api/v1/trainings/{id}/orders/{oid}/refund`. */
-export interface TrainingRefundPayload {
-  reason?: string;
-  amount?: string;
-}
-
 /** Assessment list filter. */
 export interface AssessmentListParams {
   module_id?: string;
@@ -915,7 +947,10 @@ async function createTrainingsApiError(response: Response, operation: string): P
   const responseText = rawText.trim();
   const isHtmlErrorPage = /^<!doctype\s+html|^<html[\s>]/i.test(responseText);
   const isGatewayFailure = response.status === 502 || response.status === 503 || response.status === 504;
-  const message = detail ?? (isGatewayFailure
+  const tenantMismatchMessage = response.status === 403 && detail === "Not authorized for this tenant"
+    ? "Your active organization does not own this training. Sign out and sign in with the correct organization, then retry."
+    : null;
+  const message = tenantMismatchMessage ?? detail ?? (isGatewayFailure
     ? `The server is temporarily unavailable, so we could not ${operation} (HTTP ${response.status}). Your editor content is still open; please retry shortly. If this keeps happening, contact support with the status code.`
     : isHtmlErrorPage
       ? `Unable to ${operation} (HTTP ${response.status}). The server returned an HTML error page; please retry or contact support with the status code.`
@@ -1005,41 +1040,32 @@ async function prepareTrainingMediaFile(file: File, purpose: "lesson_video" | "l
   }
 }
 
-/** Uploads Training or lesson media and returns the hosted URL accepted by Training APIs. */
-export async function uploadTrainingMedia(
-  file: File,
-  purpose: "lesson_video" | "lesson_pdf" | "lesson_document" | "image",
+export type TrainingUploadProgress = (percent: number) => void;
+type TrainingUploadPurpose = "lesson_video" | "lesson_pdf" | "lesson_document" | "image";
+
+function createTrainingUploadFormData(
+  uploadFile: File,
+  purpose: TrainingUploadPurpose,
   fieldKey?: string,
-): Promise<TrainingUploadResponse> {
-  const uploadFile = await prepareTrainingMediaFile(file, purpose);
+): FormData {
   const formData = new FormData();
   formData.append("file", uploadFile);
   formData.append("purpose", purpose);
   if (fieldKey) formData.append("field_key", fieldKey);
-  let res = await fetch(`${trainingsBasePath}upload`, {
-    method: "POST",
-    body: formData,
-    credentials: "include",
-  });
-  if (!res.ok && res.status === 400 && fieldKey) {
-    const errorClone = res.clone();
-    const errorText = await errorClone.text().catch(() => "");
-    if (errorText.toLowerCase().includes("field_key")) {
-      const fallbackData = new FormData();
-      fallbackData.append("file", uploadFile);
-      fallbackData.append("purpose", purpose);
-      const fallbackRes = await fetch(`${trainingsBasePath}upload`, {
-        method: "POST",
-        body: fallbackData,
-        credentials: "include",
-      });
-      if (fallbackRes.ok) {
-        res = fallbackRes;
-      }
-    }
+  return formData;
+}
+
+function isTrainingUploadFieldKeyError(responseText: string): boolean {
+  return responseText.toLowerCase().includes("field_key");
+}
+
+function parseTrainingUploadResponse(responseText: string, uploadFile: File): TrainingUploadResponse {
+  let response: unknown = null;
+  try {
+    response = responseText ? (JSON.parse(responseText) as unknown) : null;
+  } catch {
+    throw new Error("Trainings API returned an invalid media upload response.");
   }
-  if (!res.ok) throw await createTrainingsApiError(res, "upload training media");
-  const response = (await res.json()) as unknown;
   const unwrapped = unwrapApiData(response);
   const value = Array.isArray(unwrapped) ? unwrapped[0] : unwrapped;
   if (!isRecord(value)) throw new Error("Trainings API returned an invalid media upload response.");
@@ -1073,6 +1099,92 @@ export async function uploadTrainingMedia(
     ...(assetId ? { asset_id: assetId } : {}),
     ...(typeof value.type === "string" ? { type: value.type } : typeof value.mime_type === "string" ? { type: value.mime_type } : {}),
   };
+}
+
+/**
+ * `fetch` cannot report request upload progress, so progress-aware callers use the same-origin
+ * cookie-authenticated XHR path. Auth refresh and the 400 `field_key` fallback are preserved.
+ */
+function uploadTrainingMediaWithProgress(
+  uploadFile: File,
+  purpose: TrainingUploadPurpose,
+  fieldKey: string | undefined,
+  onProgress: TrainingUploadProgress,
+): Promise<TrainingUploadResponse> {
+  return new Promise((resolve, reject) => {
+    let refreshedAfterUnauthorized = false;
+    const send = (includeFieldKey: boolean) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", `${trainingsBasePath}upload`, true);
+      request.withCredentials = true;
+      request.upload.onprogress = (event) => {
+        if (!event.lengthComputable) return;
+        onProgress(toTrainingUploadPercent(event.loaded, event.total));
+      };
+      request.upload.onload = () => onProgress(100);
+      request.onerror = () => reject(new Error("The upload could not reach the Training media service."));
+      request.onload = () => {
+        const responseText = request.responseText ?? "";
+        if (request.status === 401 && !refreshedAfterUnauthorized) {
+          refreshedAfterUnauthorized = true;
+          void refreshAuthSessionSingleFlight()
+            .then(() => send(includeFieldKey))
+            .catch(() => {
+              void createTrainingsApiError(new Response(responseText, { status: request.status }), "upload training media").then(reject);
+            });
+          return;
+        }
+        if (request.status === 400 && includeFieldKey && fieldKey && isTrainingUploadFieldKeyError(responseText)) {
+          send(false);
+          return;
+        }
+        if (request.status < 200 || request.status >= 300) {
+          void createTrainingsApiError(new Response(responseText, { status: request.status }), "upload training media").then(reject);
+          return;
+        }
+        try {
+          resolve(parseTrainingUploadResponse(responseText, uploadFile));
+        } catch (error) {
+          reject(error);
+        }
+      };
+      request.send(createTrainingUploadFormData(uploadFile, purpose, includeFieldKey ? fieldKey : undefined));
+    };
+    send(Boolean(fieldKey));
+  });
+}
+
+/** Uploads Training or lesson media and returns the hosted URL accepted by Training APIs. */
+export async function uploadTrainingMedia(
+  file: File,
+  purpose: TrainingUploadPurpose,
+  fieldKey?: string,
+  onProgress?: TrainingUploadProgress,
+): Promise<TrainingUploadResponse> {
+  const uploadFile = await prepareTrainingMediaFile(file, purpose);
+  if (onProgress) return uploadTrainingMediaWithProgress(uploadFile, purpose, fieldKey, onProgress);
+
+  let res = await fetch(`${trainingsBasePath}upload`, {
+    method: "POST",
+    body: createTrainingUploadFormData(uploadFile, purpose, fieldKey),
+    credentials: "include",
+  });
+  if (!res.ok && res.status === 400 && fieldKey) {
+    const errorClone = res.clone();
+    const errorText = await errorClone.text().catch(() => "");
+    if (isTrainingUploadFieldKeyError(errorText)) {
+      const fallbackRes = await fetch(`${trainingsBasePath}upload`, {
+        method: "POST",
+        body: createTrainingUploadFormData(uploadFile, purpose),
+        credentials: "include",
+      });
+      if (fallbackRes.ok) {
+        res = fallbackRes;
+      }
+    }
+  }
+  if (!res.ok) throw await createTrainingsApiError(res, "upload training media");
+  return parseTrainingUploadResponse(await res.text(), uploadFile);
 }
 
 function normaliseTrainingListItem(item: TrainingListItem): TrainingListItem {
@@ -1675,7 +1787,7 @@ export async function checkoutTraining(trainingId: string, payload: TrainingChec
 /** Lists orders for a Training. */
 export async function listTrainingOrders(trainingId: string): Promise<unknown[]> {
   const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/orders`, { credentials: "include", cache: "no-store" });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error(`Training orders request failed (${res.status}).`);
   const value = (await res.json()) as unknown;
   if (Array.isArray(value)) return value;
   if (isRecord(value) && Array.isArray(value.items)) return value.items as unknown[];
@@ -1692,32 +1804,6 @@ export async function patchTrainingOrderStatus(trainingId: string, orderId: stri
   });
   if (!res.ok) throw await createTrainingsApiError(res, "update order status");
   return (await res.json()) as unknown;
-}
-
-/** Requests refund for an order. */
-export async function refundTrainingOrder(trainingId: string, orderId: string, payload: TrainingRefundPayload): Promise<unknown> {
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/orders/${encodeURIComponent(orderId)}/refund`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw await createTrainingsApiError(res, "refund this order");
-  return (await res.json().catch(() => null)) as unknown;
-}
-
-/** Approves refund. */
-/** Approves or rejects a requested refund on an order — `POST /orders/{id}/refund/approve` with `{ action, reason? }`. */
-export async function decideTrainingOrderRefund(trainingId: string, orderId: string, action: "approve" | "reject", reason?: string): Promise<unknown> {
-  const trimmedReason = reason?.trim();
-  const res = await fetch(`${trainingsBasePath}${encodeURIComponent(trainingId)}/orders/${encodeURIComponent(orderId)}/refund/approve`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, ...(trimmedReason ? { reason: trimmedReason } : {}) }),
-  });
-  if (!res.ok) throw await createTrainingsApiError(res, "decide this refund");
-  return (await res.json().catch(() => null)) as unknown;
 }
 
 /** Joins waitlist. */

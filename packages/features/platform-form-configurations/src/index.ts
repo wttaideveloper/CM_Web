@@ -2,7 +2,9 @@ export { FormConfigurationsScreen } from "./screens/FormConfigurationsScreen";
 export { FormConfigurationEditorScreen } from "./screens/FormConfigurationEditorScreen";
 export { TrainingFormConfigurationsScreen } from "./screens/TrainingFormConfigurationsScreen";
 export { TrainingFormConfigurationEditorScreen } from "./screens/TrainingFormConfigurationEditorScreen";
-export { NewTrainingFormBuilderScreen } from "./screens/NewTrainingFormBuilderScreen";
+export { trainingRendererConcepts, normalizeTrainingRenderer, getTrainingRendererCapabilities, toTrainingFormApiRenderer, isCanonicalTrainingRenderer } from "./model/training-form-renderer-registry";
+export type { TrainingRendererConcept, TrainingRendererConceptId, TrainingRendererCapabilities } from "./model/training-form-renderer-registry";
+export { TRAINING_ACTIVE_FORM_CONFIGURATION_QUERY_KEY } from "./model/training-form-configuration-cache-keys";
 export * from "./form-configurations.queries";
 export * from "./screens/EventTypesScreen";
 export * from "./training-form-configurations.queries";
@@ -13,4 +15,6 @@ export { toBuilderTrainingFormConfiguration, toTrainingFormConfigurationCreateCa
 export { FormStructureCanvas } from "./components/FormStructureCanvas";
 export type { BuilderSelection } from "./components/FormStructureCanvas";
 export type { ConfiguredField, FormSection, CoreFieldRegistryItem } from "./model/form-configuration.types";
+export { getTrainingFieldFrontendSettings, getTrainingFieldTooltip, getTrainingFieldStep, withTrainingFieldFrontendSettings, withTrainingFieldTooltip, withTrainingFieldStep } from "./model/training-form-field-settings";
+export { friendlyTrainingFormConfigurationError, isReferencedConfigurationError } from "./model/training-form-configuration-errors";
 export { FieldEditor } from "./components/FieldEditor";

@@ -42,11 +42,17 @@ test("all invoice resource keys resolve through the Platform Admin i18n instance
   const initialized = i18n.use(initReactI18next).init({ resources: { en: { platform: messages } }, lng: "en", fallbackLng: "en", defaultNS: "platform", initAsync: false, interpolation: { escapeValue: false }, react: { useSuspense: false } });
   assert.equal(i18n.isInitialized, true, "inline locale resources initialize synchronously");
   await initialized;
-  for (const key of Object.keys(messages.commerceInvoices)) {
-    const translationKey = `commerceInvoices.${key}`;
-    const resolved = i18n.t(translationKey, { ns: "platform", id: "invoice-id", label: "Invoices", page: 1, pages: 1, count: 0 });
-    assert.notEqual(resolved, translationKey, `${translationKey} must resolve`);
-    assert.equal(resolved.includes("commerceInvoices."), false, `${translationKey} must not render as a raw key`);
+  const resources = [
+    ["commerceInvoices", messages.commerceInvoices],
+    ["invoiceTemplate", messages.invoiceTemplate],
+  ] as const;
+  for (const [resource, entries] of resources) {
+    for (const key of Object.keys(entries)) {
+      const translationKey = `${resource}.${key}`;
+      const resolved = i18n.t(translationKey, { ns: "platform", id: "invoice-id", label: "Invoices", page: 1, pages: 1, count: 0 });
+      assert.notEqual(resolved, translationKey, `${translationKey} must resolve`);
+      assert.equal(resolved.includes(`${resource}.`), false, `${translationKey} must not render as a raw key`);
+    }
   }
 });
 

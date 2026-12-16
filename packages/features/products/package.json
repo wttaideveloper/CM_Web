@@ -7,6 +7,8 @@
   },
   "dependencies": {
     "@ihp/attributes": "0.1.0",
+    "@ihp/ui": "0.1.0",
+    "@ihp/commerce": "0.1.0",
     "@ihp/enterprises": "0.1.0",
     "@ihp/shared": "0.1.0"
   },

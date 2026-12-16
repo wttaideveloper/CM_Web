@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
 import { isSafeRawPathname, resolveSafeProxyPath } from "./safe-proxy-path.ts";
 

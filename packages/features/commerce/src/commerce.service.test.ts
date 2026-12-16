@@ -167,6 +167,41 @@ test("readCommerceResponse preserves backend status and safe detail", async () =
   );
 });
 
+test("readCommerceResponse preserves safe structured error details", async () => {
+  const response = new Response(JSON.stringify({
+    detail: {
+      code: "RATES_UNAVAILABLE",
+      message: "Automatic rates are unavailable.",
+      missing: ["AED", "ALL"],
+    },
+  }), { status: 503 });
+  await assert.rejects(
+    readCommerceResponse(response),
+    (error: unknown) => error instanceof CommerceApiError
+      && error.status === 503
+      && error.message === "Automatic rates are unavailable."
+      && error.errorDetail?.code === "RATES_UNAVAILABLE"
+      && error.errorDetail.missing?.join(",") === "AED,ALL",
+  );
+});
+
+test("readCommerceResponse exposes FastAPI validation locations without submitted values", async () => {
+  const response = new Response(JSON.stringify({
+    detail: [
+      { loc: ["query", "tenant_id"], msg: "Field required", input: null },
+      { loc: ["query", "token"], msg: "Invalid value", input: "private-value" },
+    ],
+  }), { status: 422 });
+
+  await assert.rejects(
+    readCommerceResponse(response),
+    (error: unknown) => error instanceof CommerceApiError
+      && error.status === 422
+      && error.message === "query.tenant_id: Field required; query.token: Invalid value"
+      && !error.message.includes("private-value"),
+  );
+});
+
 test("readCommerceResponse rejects a successful non-JSON response", async () => {
   const response = new Response("not-json", { status: 200 });
   await assert.rejects(

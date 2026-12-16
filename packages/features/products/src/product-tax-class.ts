@@ -1,11 +1,5 @@
-import type { CreateProductPayload } from "./types/product.types";
-
-/** Localized labels used by the Product tax-class selector. */
-export interface ProductTaxClassLabels {
-  standard: string;
-  reduced: string;
-  zeroRate: string;
-}
+import type { TaxClassOption } from "@ihp/commerce";
+import type { UpdateProductPayload } from "./types/product.types";
 
 /** Select option for a backend tax-class identifier. */
 export interface ProductTaxClassOption {
@@ -19,29 +13,30 @@ export function normalizeProductTaxClass(value?: string | null): string {
 }
 
 /**
- * Returns the supported Product tax-class identifiers and keeps an unknown
- * existing backend value selectable instead of silently dropping it.
+ * Returns only backend catalog values and preserves an existing selection if
+ * the catalog no longer contains it.
  */
 export function getProductTaxClassOptions(
-  labels: ProductTaxClassLabels,
+  taxClasses: readonly TaxClassOption[],
   currentValue?: string | null,
+  unavailableLabel = "Previously selected class unavailable",
 ): ProductTaxClassOption[] {
-  const options: ProductTaxClassOption[] = [
-    { value: "standard", label: labels.standard },
-    { value: "reduced", label: labels.reduced },
-    { value: "zero_rate", label: labels.zeroRate },
-  ];
+  const options: ProductTaxClassOption[] = taxClasses.map(({ code, name }) => ({ value: code, label: name }));
   const normalizedValue = normalizeProductTaxClass(currentValue);
 
   if (normalizedValue && !options.some((option) => option.value === normalizedValue)) {
-    options.push({ value: normalizedValue, label: normalizedValue });
+    options.push({ value: normalizedValue, label: unavailableLabel });
   }
 
   return options;
 }
 
-/** Preserves the existing optional Product tax_class request behavior. */
-export function buildProductTaxClassPayload(value?: string | null): Pick<CreateProductPayload, "tax_class"> {
+/** Preserves the existing optional Product tax_class request behavior, or clears to null on edit. */
+export function buildProductTaxClassPayload(
+  value?: string | null,
+  includeEmptyAsNull = false,
+): Pick<UpdateProductPayload, "tax_class"> {
   const normalizedValue = normalizeProductTaxClass(value);
-  return normalizedValue ? { tax_class: normalizedValue } : {};
+  if (normalizedValue) return { tax_class: normalizedValue };
+  return includeEmptyAsNull ? { tax_class: null } : {};
 }

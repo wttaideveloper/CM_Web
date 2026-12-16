@@ -3,10 +3,14 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { sanitizeEbookHtml } from "./ebook-html-sanitizer";
+import { buildEbookCodeMarkup, buildEbookTableMarkup } from "./ebook-editor-markup";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { authenticatedFetch } from "@ihp/auth";
-import { DateTimeLocalInput } from "@ihp/ui";
+import { formatTrainingDateTime } from "@ihp/shared";
+import { DateCell, DateTimeLocalInput, MoneyCell, ShortId, StatusPill } from "@ihp/ui";
+import TrainingEnrolmentsSection from "./TrainingEnrolmentsSection";
+import { BookStyleEbookViewer, type EbookPageModel } from "@ihp/platform-configuration/book-style-ebook-viewer";
 import {
   addAssessmentQuestions,
   approveTrainingEnrolment,
@@ -45,8 +49,6 @@ import {
   listTrainingEnrolments,
   listTrainingOrders,
   listTrainingAssessmentSubmissions,
-  refundTrainingOrder,
-  decideTrainingOrderRefund,
   patchTrainingOrderStatus,
   reorderTrainingLessons,
   reorderTrainingModules,
@@ -330,11 +332,7 @@ function getMeetingTypeFromProvider(provider: string): string {
 }
 
 function formatLessonScheduledAt(value: string): string {
-  if (!value.trim()) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return value.trim() ? formatTrainingDateTime(value) : "";
 }
 
 function LessonScheduleFields({
@@ -683,6 +681,10 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
     queryFn: () => getTrainingEbook(trainingId, sectionId, lessonId, true),
     enabled: Boolean(trainingId && sectionId && lessonId && typeof lessonQuery.data === "object" && lessonQuery.data !== null && typeof (lessonQuery.data as Record<string, unknown>).type === "string" && toUiLessonType((lessonQuery.data as Record<string, unknown>).type as string) === "ebook"),
   });
+  const refreshEbookState = (): void => {
+    void queryClient.invalidateQueries({ queryKey: ["trainings", trainingId, "ebook", sectionId, lessonId] });
+    void queryClient.invalidateQueries({ queryKey: ["trainings", trainingId, "sections"] });
+  };
 
   useEffect(() => {
     if (editMode || lessonQuery.isLoading || !lessonQuery.data) return;
@@ -803,6 +805,8 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
   const ebookRecord = ebookQuery.data && typeof ebookQuery.data === "object" ? ebookQuery.data as Record<string, unknown> : {};
   const ebookNestedRecord = ebookRecord.ebook && typeof ebookRecord.ebook === "object" ? ebookRecord.ebook as Record<string, unknown> : {};
   const ebookStatus = typeof ebookRecord.status === "string" ? ebookRecord.status : typeof ebookNestedRecord.status === "string" ? ebookNestedRecord.status : "draft";
+  const ebookReviewerNote = [ebookRecord.reviewer_note, ebookNestedRecord.reviewer_note, ebookRecord.last_admin_notes, ebookNestedRecord.last_admin_notes]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? "";
   const ebookIsPendingApproval = lessonType === "ebook" && ebookStatus === "pending_approval";
   const lessonScheduledAt = typeof lesson.scheduled_at === "string" ? lesson.scheduled_at : "";
   const lessonMeetingType = typeof lesson.meeting_type === "string" && lesson.meeting_type ? lesson.meeting_type : "google_meet";
@@ -899,7 +903,11 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
           </select></label>
           {isLessonType(lessonTypeValue, "text", "notes") ? <textarea value={content} onChange={(e) => setContent(e.target.value)} placeholder="Topic content..." rows={4} className="w-full rounded-lg border border-[#d7e5df] px-3 py-2 text-xs outline-none focus:border-[#1f6a58]" /> : null}
           {lessonTypeValue === "ebook" ? <div className="rounded-xl border border-[#b7d5c8] bg-[#f4fbf6] p-3"><p className="text-xs font-bold text-[#06201c]">eBook lesson</p><p className="mt-1 text-[11px] leading-5 text-[#52736a]">Upload an EPUB or PDF, or continue authoring chapters in the Course Builder.</p><LessonFileDrop label="eBook file" accept=".epub,.pdf,application/epub+zip,application/pdf" fileName={lessonDocs.length > 0 ? "Replace eBook file or keep the current file" : ""} onFile={(file) => { setFeedback(null); void uploadTrainingMedia(file, "lesson_document").then((uploaded) => { setLessonDocs((current) => [...current, { url: uploaded.url, name: uploaded.name, visibility: "public", downloadable: true }]); setFileSize(String(uploaded.size)); setFeedback("eBook uploaded. Save the lesson to apply it."); }).catch((error: Error) => setFeedback(error.message)); }} /></div> : null}
-          {lessonTypeValue === "ebook" ? <><EbookCompleteEditor draft={ebookDraft} onChange={setEbookDraft} imageUploadFieldKeys={imageUploadFieldKeys} /><EbookValidationActions trainingId={trainingId} sectionId={sectionId} lessonId={lessonId} draft={ebookDraft} baseVersion={ebookBaseVersion} onBaseVersionChange={setEbookBaseVersion} status={ebookStatus} isPublished={(typeof ebookRecord.published_version === "number" && ebookRecord.published_version > 0) || (typeof ebookNestedRecord.published_version === "number" && ebookNestedRecord.published_version > 0)} onStatusChanged={() => { void ebookQuery.refetch(); }} /></> : null}
+          {lessonTypeValue === "ebook" ? <>
+            <EbookCompleteEditor draft={ebookDraft} onChange={setEbookDraft} imageUploadFieldKeys={imageUploadFieldKeys} />
+            {ebookStatus === "changes_requested" && ebookReviewerNote ? <div className="rounded-lg border border-[#f1dfb8] bg-[#fffaf0] p-3"><p className="text-[11px] font-bold uppercase tracking-[.08em] text-[#8a5a00]">Reviewer feedback</p><p className="mt-1 whitespace-pre-wrap text-xs text-[#755618]">{ebookReviewerNote}</p></div> : null}
+            <EbookValidationActions trainingId={trainingId} sectionId={sectionId} lessonId={lessonId} draft={ebookDraft} baseVersion={ebookBaseVersion} onBaseVersionChange={setEbookBaseVersion} status={ebookStatus} isPublished={(typeof ebookRecord.published_version === "number" && ebookRecord.published_version > 0) || (typeof ebookNestedRecord.published_version === "number" && ebookNestedRecord.published_version > 0)} onStatusChanged={() => { refreshEbookState(); }} />
+          </> : null}
           {lessonTypeValue === "video" ? (
             <>
               <LessonFileDrop
@@ -1029,12 +1037,43 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
                 </div>
                 {!ebookIsPendingApproval ? <button type="button" onClick={() => { setFeedback(null); setEditMode(true); }} className="rounded-full border border-[#1f6a58] px-3 py-1.5 text-[11px] font-bold text-[#1f6a58]">Open eBook editor</button> : null}
               </div>
-              {ebookIsPendingApproval ? <EbookPendingActions trainingId={trainingId} sectionId={sectionId} lessonId={lessonId} onWithdrawn={() => { void ebookQuery.refetch(); setFeedback("eBook submission withdrawn. You can now edit and resubmit it."); }} /> : null}
+              {ebookIsPendingApproval ? <EbookPendingActions trainingId={trainingId} sectionId={sectionId} lessonId={lessonId} onWithdrawn={() => { refreshEbookState(); setFeedback("eBook submission withdrawn. You can now edit and resubmit it."); }} /> : null}
+              {lessonType === "ebook" && ebookStatus === "changes_requested" && ebookReviewerNote ? (
+                <div className="mt-4 rounded-lg border border-[#f1dfb8] bg-[#fffaf0] p-3">
+                  <p className="text-[11px] font-bold uppercase tracking-[.08em] text-[#8a5a00]">Reviewer feedback</p>
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-[#755618]">{ebookReviewerNote}</p>
+                </div>
+              ) : null}
               <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-semibold text-[#52736a]">
                 <span className="rounded-full bg-white px-2.5 py-1">Bookmarks {ebookPreview.allowBookmarks ? "enabled" : "disabled"}</span>
                 <span className="rounded-full bg-white px-2.5 py-1">Notes {ebookPreview.allowNotes ? "enabled" : "disabled"}</span>
               </div>
               <p className="mt-3 text-xs text-[#52736a]">{ebookPreview.pages[0]?.title || "Untitled page"}{ebookPreview.pages.length > 1 ? ` and ${ebookPreview.pages.length - 1} more` : ""}</p>
+              {!canManage ? (
+                <div className="mt-3">
+                  <BookStyleEbookViewer pages={ebookPreview.pages as unknown as EbookPageModel[]} />
+                </div>
+              ) : null}
+              {!ebookIsPendingApproval ? (
+                <div className="mt-3 border-t border-[#d7e5df] pt-3">
+                  <EbookValidationActions
+                    trainingId={trainingId}
+                    sectionId={sectionId}
+                    lessonId={lessonId}
+                    draft={ebookDraft}
+                    baseVersion={ebookBaseVersion}
+                    onBaseVersionChange={setEbookBaseVersion}
+                    status={ebookStatus}
+                    isPublished={
+                      (typeof ebookRecord.published_version === "number" && ebookRecord.published_version > 0) ||
+                      (typeof ebookNestedRecord.published_version === "number" && ebookNestedRecord.published_version > 0)
+                    }
+                    onStatusChanged={() => {
+                      refreshEbookState();
+                    }}
+                  />
+                </div>
+              ) : null}
             </div>
           ) : lessonContent ? <p className="whitespace-pre-wrap text-xs leading-5 text-[#52736a]">{lessonContent}</p> : <p className="text-xs text-[#7f9d94]">No content.</p>}
         </div>
@@ -1428,7 +1467,7 @@ function EbookValidationActions({ trainingId, sectionId, lessonId, draft, baseVe
   const submit = async () => { setPending(true); setMessage(null); try { const saveResult = await saveTrainingEbookDraft(trainingId, sectionId, lessonId, toEbookDocument(draft, baseVersion)); onBaseVersionChange(saveResult.version); const result = await validateTrainingEbook(trainingId, sectionId, lessonId) as Record<string, unknown>; const errors = Array.isArray(result.errors) ? result.errors : []; if (result.valid !== true || errors.length > 0) { setMessage(errors.map((error) => error && typeof error === "object" && "message" in error ? String(error.message) : "eBook validation failed").join(" ") || "Fix validation issues before submitting for approval."); return; } await submitTrainingEbookForApproval(trainingId, sectionId, lessonId, saveResult.version); setMessage("eBook submitted for Super Admin approval. It will appear to learners after approval and publishing."); onStatusChanged(); } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to submit eBook for approval."); } finally { setPending(false); } };
   const publish = async () => { setPending(true); setMessage(null); try { await publishTrainingEbook(trainingId, sectionId, lessonId); setMessage("Approved eBook published for learners."); onStatusChanged(); } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to publish the approved eBook."); } finally { setPending(false); } };
   const hasActionError = message !== null && (/^(Unable to|The server is temporarily unavailable)/i.test(message));
-  return <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => void validate()} disabled={pending} className="h-8 rounded-full border border-[#1f6a58] px-3 text-xs font-bold text-[#1f6a58] disabled:opacity-60">{pending ? "Working..." : "Validate eBook"}</button>{status === "draft" || status === "changes_requested" ? <button type="button" onClick={() => void submit()} disabled={pending} className="h-8 rounded-full bg-[#1f6a58] px-3 text-xs font-bold text-white disabled:opacity-60">{pending ? "Submitting..." : "Submit for approval"}</button> : null}{status === "approved" && !isPublished ? <button type="button" onClick={() => void publish()} disabled={pending} className="h-8 rounded-full bg-[#1f6a58] px-3 text-xs font-bold text-white disabled:opacity-60">{pending ? "Publishing..." : "Publish eBook"}</button> : null}{status === "pending_approval" ? <p role="status" className="text-xs font-semibold text-[#8a5a00]">Submitted for Super Admin approval.</p> : null}{isPublished ? <p role="status" className="text-xs font-semibold text-[#167550]">Published for learners.</p> : null}{message ? <p role={hasActionError ? "alert" : "status"} className={`text-xs font-semibold ${hasActionError ? "text-[#b42318]" : "text-[#52736a]"}`}>{message}</p> : null}</div>;
+  return <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => void validate()} disabled={pending} className="h-8 rounded-full border border-[#1f6a58] px-3 text-xs font-bold text-[#1f6a58] disabled:opacity-60">{pending ? "Working..." : "Validate eBook"}</button>{status === "draft" || status === "changes_requested" || !status ? <button type="button" onClick={() => void submit()} disabled={pending} className="h-8 rounded-full bg-[#1f6a58] px-3 text-xs font-bold text-white disabled:opacity-60">{pending ? "Submitting..." : "Submit for approval"}</button> : null}{status === "approved" && !isPublished ? <button type="button" onClick={() => void publish()} disabled={pending} className="h-8 rounded-full bg-[#1f6a58] px-3 text-xs font-bold text-white disabled:opacity-60">{pending ? "Publishing..." : "Publish eBook"}</button> : null}{status === "pending_approval" ? <p role="status" className="text-xs font-semibold text-[#8a5a00]">Submitted for Super Admin approval.</p> : null}{isPublished ? <p role="status" className="text-xs font-semibold text-[#167550]">Published for learners.</p> : null}{message ? <p role={hasActionError ? "alert" : "status"} className={`text-xs font-semibold ${hasActionError ? "text-[#b42318]" : "text-[#52736a]"}`}>{message}</p> : null}</div>;
 }
 
 function EbookPendingActions({ trainingId, sectionId, lessonId, onWithdrawn }: { trainingId: string; sectionId: string; lessonId: string; onWithdrawn: () => void }) {
@@ -1658,6 +1697,19 @@ function EbookCursorImageEditor({ draft, onChange }: { draft: EbookDraft; onChan
   return <div className="rounded-2xl border border-[#b7d5c8] bg-[#f4fbf6] p-3 sm:p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-extrabold text-[#06201c]">eBook inline editor</p><p className="mt-1 text-[11px] text-[#52736a]">Place the cursor anywhere, upload an image, then continue writing around it.</p></div><button type="button" onClick={addPage} className="rounded-full bg-[#1f6a58] px-3 py-2 text-[11px] font-extrabold text-white">+ Add page</button></div><div className="mt-4 grid gap-3 lg:grid-cols-[170px_minmax(0,1fr)]"><aside className="rounded-xl border border-[#d7e5df] bg-white p-2"><p className="px-2 pb-2 text-[10px] font-extrabold uppercase tracking-[.1em] text-[#7f9d94]">Pages / TOC</p>{draft.pages.map((page, index) => <button key={page.id} type="button" onClick={() => setActivePageId(page.id)} className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[11px] font-extrabold ${activePage.id === page.id ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a]"}`}><span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#eff8f2] text-[10px]">{index + 1}</span><span className="truncate">{page.title || `Page ${index + 1}`}</span></button>)}</aside><section className="rounded-xl border border-[#d7e5df] bg-white p-3"><input value={activePage.title} onChange={(event) => update({ pages: draft.pages.map((page) => page.id === activePage.id ? { ...page, title: event.target.value } : page) })} placeholder="Page title" className="h-10 w-full rounded-lg border border-[#d7e5df] px-3 text-sm font-semibold" /><div className="mt-3 flex flex-wrap gap-2 border-y border-[#e1ebe6] py-2"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={openImageUpload} className="rounded-full bg-[#1f6a58] px-3 py-1.5 text-[10px] font-bold text-white">+ Image</button><span className="self-center text-[10px] text-[#7f9d94]">Click an image after inserting it to edit size and crop.</span><input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadImageAtCursor(file); event.currentTarget.value = ""; }} /></div><div ref={editorRef} contentEditable suppressContentEditableWarning onClick={(event) => { const image = (event.target as HTMLElement).closest("img"); setSelectedImage(image); }} onBlur={() => { if (editorRef.current) updatePage(editorRef.current.innerHTML); }} className="mt-3 min-h-[420px] rounded-lg border border-[#d7e5df] bg-white p-4 text-sm leading-7 text-[#06201c] outline-none focus:border-[#1f6a58]" data-placeholder="Write your page content here..." />{selectedImage ? <div className="mt-3 rounded-lg border border-[#b7d5c8] bg-[#f4fbf6] p-3"><p className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#7f9d94]">Selected image controls</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "45%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Small</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "70%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Medium</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "100%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Full width</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "100%", height: "260px", objectFit: "cover", objectPosition: "center" })} className="rounded border bg-white px-2 py-1 text-[10px]">Crop 16:9</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "top" })} className="rounded border bg-white px-2 py-1 text-[10px]">Top</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "center" })} className="rounded border bg-white px-2 py-1 text-[10px]">Center</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "bottom" })} className="rounded border bg-white px-2 py-1 text-[10px]">Bottom</button></div></div> : null}</section></div></div>;
 }
 
+const EBOOK_TOOLBAR_BUTTON_CLASS = "rounded border px-2 py-1 text-[10px] font-bold transition-colors hover:border-[#1f6a58] hover:bg-[#e8f6ee] hover:text-[#1f6a58] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58]";
+const EBOOK_TOOLBAR_LABEL_CLASS = "flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-bold transition-colors hover:border-[#1f6a58] hover:bg-[#e8f6ee] hover:text-[#1f6a58] focus-within:border-[#1f6a58]";
+const EBOOK_TOOLBAR_DIVIDER_CLASS = "mx-1 h-5 w-px bg-[#cfe0d8]";
+const EBOOK_BLOCK_BUTTON_LABELS: Record<string, string> = { h2: "Heading", h3: "Subheading", p: "Normal", blockquote: "Quote" };
+
+function getSelectedEbookText(editor: HTMLElement | null): string {
+  if (!editor) return "";
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return "";
+  const range = selection.getRangeAt(0);
+  return editor.contains(range.commonAncestorContainer) ? selection.toString() : "";
+}
+
 function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadStateChange }: { draft: EbookDraft; onChange: (draft: EbookDraft) => void; imageUploadFieldKeys: readonly string[]; onUploadStateChange?: (pending: boolean) => void }) {
   const [activePageId, setActivePageId] = useState(draft.pages[0]?.id ?? 1);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
@@ -1665,6 +1717,7 @@ function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadSt
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const [imageUploadPending, setImageUploadPending] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedRange = useRef<Range | null>(null);
   const imageObjectUrlsRef = useRef<string[]>([]);
@@ -1792,32 +1845,6 @@ function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadSt
     return () => editor.removeEventListener("keydown", handleEnter);
   }, [activePageId]);
   useEffect(() => {
-    const toolbar = editorRef.current?.previousElementSibling;
-    if (!toolbar) return;
-    toolbar.setAttribute("aria-label", "eBook formatting toolbar");
-    toolbar.classList.add("rounded-lg", "bg-[#f8fcf9]", "px-2");
-    const hoverClasses = "transition-colors hover:border-[#1f6a58] hover:bg-[#e8f6ee] hover:text-[#1f6a58] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58]";
-    toolbar.querySelectorAll<HTMLElement>("button, select, input").forEach((control) => control.classList.add(...hoverClasses.split(" ")));
-    const groups = [
-      { start: 0, label: "Content blocks" },
-      { start: 8, label: "Text formatting" },
-      { start: 11, label: "Text size" },
-      { start: 12, label: "Text color" },
-      { start: 13, label: "Highlight color" },
-      { start: 14, label: "Alignment" },
-      { start: 17, label: "History" },
-      { start: 19, label: "Media" },
-    ];
-    const controls = Array.from(toolbar.querySelectorAll<HTMLElement>("button, select, input"));
-    groups.forEach(({ start, label }) => {
-      const control = controls[start];
-      if (!control) return;
-      control.classList.add("ml-1", "border-l", "border-[#d7e5df]", "pl-2");
-      control.setAttribute("title", label);
-      control.setAttribute("aria-label", label);
-    });
-  }, []);
-  useEffect(() => {
     const rememberSelection = () => {
       const selection = window.getSelection();
       if (selection?.rangeCount && editorRef.current?.contains(selection.anchorNode)) savedRange.current = selection.getRangeAt(0).cloneRange();
@@ -1830,9 +1857,8 @@ function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadSt
   const updatePage = (content: string) => update({ pages: draft.pages.map((page) => page.id === activePage.id ? { ...page, content } : page) });
   const rememberCurrentSelection = () => { const selection = window.getSelection(); if (selection?.rangeCount && editorRef.current?.contains(selection.anchorNode)) savedRange.current = selection.getRangeAt(0).cloneRange(); };
   const markToolbarButton = (label: string) => {
-    const toolbar = editorRef.current?.previousElementSibling;
-    toolbar?.querySelectorAll<HTMLButtonElement>("button").forEach((button) => {
-      const active = button.textContent?.trim() === label;
+    toolbarRef.current?.querySelectorAll<HTMLButtonElement>("button[data-ebook-block-format]").forEach((button) => {
+      const active = button.dataset.ebookBlockFormat === label;
       button.classList.toggle("bg-[#dff3e6]", active);
       button.classList.toggle("border-[#1f6a58]", active);
       button.classList.toggle("text-[#1f6a58]", active);
@@ -1852,8 +1878,10 @@ function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadSt
     const block = startElement?.closest("p, div, h1, h2, h3, h4, h5, h6, blockquote, pre, li");
     const target = block && editor.contains(block) ? block : null;
     const replacement = document.createElement(tagName);
-    if (tagName === "h2") Object.assign(replacement.style, { fontSize: "1.5rem", lineHeight: "2rem", fontWeight: "800", margin: "0.75rem 0" });
-    if (tagName === "h3") Object.assign(replacement.style, { fontSize: "1.25rem", lineHeight: "1.75rem", fontWeight: "700", margin: "0.625rem 0" });
+    // The backend keeps only a small style allowlist; use values it preserves.
+    if (tagName === "h2") Object.assign(replacement.style, { fontSize: "24px", fontWeight: "800" });
+    if (tagName === "h3") Object.assign(replacement.style, { fontSize: "20px", fontWeight: "700" });
+    if (tagName === "blockquote") Object.assign(replacement.style, { fontStyle: "italic", color: "#52736a" });
     if (target) {
       while (target.firstChild) replacement.appendChild(target.firstChild);
       target.replaceWith(replacement);
@@ -1868,55 +1896,50 @@ function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadSt
     selection.addRange(nextRange);
     savedRange.current = nextRange.cloneRange();
   };
+  const alignCurrentBlock = (textAlign: "left" | "center" | "right") => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const startElement = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? range.startContainer as HTMLElement
+      : range.startContainer.parentElement;
+    const block = startElement?.closest<HTMLElement>("p, div, h1, h2, h3, h4, h5, h6, blockquote, pre, li, td, th");
+    if (!block || !editor.contains(block)) return;
+    block.style.textAlign = textAlign;
+    updatePage(editor.innerHTML);
+  };
   const command = (name: string, value?: string) => {
     rememberCurrentSelection();
+    if (name === "undo" || name === "redo") {
+      editorRef.current?.focus();
+      document.execCommand(name);
+      if (editorRef.current) updatePage(editorRef.current.innerHTML);
+      return;
+    }
     restoreSelection();
+    if (name === "justifyLeft" || name === "justifyCenter" || name === "justifyRight") {
+      alignCurrentBlock(name === "justifyLeft" ? "left" : name === "justifyCenter" ? "center" : "right");
+      return;
+    }
     const isListCommand = name === "insertUnorderedList" || name === "insertOrderedList";
     document.execCommand("styleWithCSS", false, isListCommand ? "false" : "true");
     if (name === "formatBlock" && value) {
       formatCurrentBlock(value);
-      markToolbarButton(value === "h3" ? "Subheading" : "Heading");
+      const blockLabel = EBOOK_BLOCK_BUTTON_LABELS[value];
+      if (blockLabel) markToolbarButton(blockLabel);
       if (editorRef.current) updatePage(editorRef.current.innerHTML);
       return;
     }
-    if (name === "formatBlock" && value && editorRef.current && !editorRef.current.textContent?.trim()) {
-      editorRef.current.innerHTML = `<${value}><br></${value}>`;
-      const range = document.createRange();
-      range.selectNodeContents(editorRef.current.firstElementChild ?? editorRef.current);
-      range.collapse(false);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      savedRange.current = range.cloneRange();
-      markToolbarButton(value === "h3" ? "Subheading" : "Heading");
-      updatePage(editorRef.current.innerHTML);
-      return;
-    }
-    const before = editorRef.current?.innerHTML;
-    const commandValue = name === "formatBlock" && value ? `<${value}>` : value;
-    const applied = document.execCommand(name, false, commandValue);
-    if (name === "formatBlock" && value && editorRef.current?.innerHTML === before) document.execCommand(name, false, value);
+    const applied = document.execCommand(name, false, value);
     if (name === "hiliteColor" && !applied) document.execCommand("backColor", false, value);
-    if (name === "formatBlock") markToolbarButton(value === "h3" ? "Subheading" : "Heading");
     if (editorRef.current) updatePage(editorRef.current.innerHTML);
   };
   const insert = (html: string) => {
     rememberCurrentSelection();
     restoreSelection();
     document.execCommand("insertHTML", false, html);
-    if (editorRef.current && html.includes("<blockquote")) {
-      const quotes = editorRef.current.querySelectorAll<HTMLElement>("blockquote");
-      const quote = quotes[quotes.length - 1];
-      if (quote) {
-        Object.assign(quote.style, { borderLeft: "4px solid #83b9a4", paddingLeft: "16px", margin: "16px 0", fontStyle: "italic", color: "#52736a" });
-        const quoteRange = document.createRange();
-        quoteRange.selectNodeContents(quote);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(quoteRange);
-        savedRange.current = quoteRange.cloneRange();
-      }
-    }
     if (editorRef.current) updatePage(editorRef.current.innerHTML);
   };
   const saveSelection = () => { const selection = window.getSelection(); if (selection?.rangeCount) savedRange.current = selection.getRangeAt(0).cloneRange(); };
@@ -2119,7 +2142,39 @@ function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadSt
     setSelectedImageCaption(value);
     if (editorRef.current) updatePage(editorRef.current.innerHTML);
   };
-  return <div className="rounded-2xl border border-[#b7d5c8] bg-[#f4fbf6] p-3 sm:p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-extrabold text-[#06201c]">eBook complete editor</p><p className="mt-1 text-[11px] text-[#52736a]">Write, format, and insert images in one continuous page.</p></div><button type="button" onClick={addPage} disabled={imageUploadPending} className="rounded-full bg-[#1f6a58] px-3 py-2 text-[11px] font-extrabold text-white disabled:opacity-60">+ Add page</button></div><div className="mt-4 grid gap-3 lg:grid-cols-[170px_minmax(0,1fr)]"><aside className="rounded-xl border border-[#d7e5df] bg-white p-2"><p className="px-2 pb-2 text-[10px] font-extrabold uppercase tracking-[.1em] text-[#7f9d94]">Pages / TOC</p>{draft.pages.map((page, index) => <button key={page.id} type="button" disabled={imageUploadPending} onClick={() => setActivePageId(page.id)} className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[11px] font-extrabold ${activePage.id === page.id ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a]"}`}><span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#eff8f2] text-[10px]">{index + 1}</span><span className="truncate">{page.title || `Page ${index + 1}`}</span></button>)}</aside><section className="rounded-xl border border-[#d7e5df] bg-white p-3"><input value={activePage.title} onChange={(event) => update({ pages: draft.pages.map((page) => page.id === activePage.id ? { ...page, title: event.target.value } : page) })} placeholder="Page title" className="h-10 w-full rounded-lg border border-[#d7e5df] px-3 text-sm font-semibold" /><div className="mt-3 flex flex-wrap items-center gap-1.5 border-y border-[#e1ebe6] py-2"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("formatBlock", "h2")} className="rounded border px-2 py-1 text-[10px] font-bold">Heading</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("formatBlock", "h3")} className="rounded border px-2 py-1 text-[10px] font-bold">Subheading</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("insertUnorderedList")} className="rounded border px-2 py-1 text-[10px]">Bulleted list</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("insertOrderedList")} className="rounded border px-2 py-1 text-[10px]">1. List</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insert("<blockquote>Important quote</blockquote>") } className="rounded border px-2 py-1 text-[10px]">Quote</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insert("<table style='width:100%;border-collapse:collapse;margin:12px 0'><thead><tr><th style='border:1px solid #b7d5c8;padding:8px;text-align:left'>Heading 1</th><th style='border:1px solid #b7d5c8;padding:8px;text-align:left'>Heading 2</th></tr></thead><tbody><tr><td style='border:1px solid #b7d5c8;padding:8px'>Cell 1</td><td style='border:1px solid #b7d5c8;padding:8px'>Cell 2</td></tr></tbody></table><p><br></p>") } className="rounded border px-2 py-1 text-[10px]">Table</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insert("<hr />")} className="rounded border px-2 py-1 text-[10px]">Divider</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insert("<pre><code>Reference or code</code></pre>")} className="rounded border px-2 py-1 text-[10px]">Code</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("bold")} className="rounded border px-2 py-1 text-[10px] font-bold">Bold</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("italic")} className="rounded border px-2 py-1 text-[10px] italic">Italic</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("underline")} className="rounded border px-2 py-1 text-[10px] underline">Underline</button><label className="flex items-center gap-1 rounded border px-2 py-1 text-[10px]">Font size<select aria-label="Font size" defaultValue="16px" onMouseDown={() => rememberCurrentSelection()} onChange={(event) => applyFontSize(event.target.value)} className="max-w-20 bg-transparent"><option value="14px">Small</option><option value="16px">Normal</option><option value="20px">Large</option><option value="24px">X-Large</option><option value="32px">XX-Large</option></select></label><label className="flex items-center gap-1 rounded border px-2 py-1 text-[10px]">Text color<input type="color" aria-label="Text color" defaultValue="#06201c" onMouseDown={() => rememberCurrentSelection()} onChange={(event) => command("foreColor", event.target.value)} className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0" /></label><label className="flex items-center gap-1 rounded border px-2 py-1 text-[10px]">Highlight color<input type="color" aria-label="Highlight color" defaultValue="#fff4cf" onMouseDown={() => rememberCurrentSelection()} onChange={(event) => command("hiliteColor", event.target.value)} className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0" /></label><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("justifyLeft")} className="rounded border px-2 py-1 text-[10px]">Left</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("justifyCenter")} className="rounded border px-2 py-1 text-[10px]">Center</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("justifyRight")} className="rounded border px-2 py-1 text-[10px]">Right</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("undo")} className="rounded border px-2 py-1 text-[10px]">Undo</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => command("redo")} className="rounded border px-2 py-1 text-[10px]">Redo</button><button type="button" onMouseDown={(event) => { event.preventDefault(); saveSelection(); }} onClick={() => fileInputRef.current?.click()} disabled={imageUploadPending} className="rounded bg-[#1f6a58] px-3 py-1.5 text-[10px] font-bold text-white disabled:opacity-60">{imageUploadPending ? "Uploading image..." : "+ Image"}</button><input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadImage(file); event.currentTarget.value = ""; }} /></div>{imageUploadError ? <p role="alert" className="mt-2 rounded-lg border border-[#f0c7c2] bg-[#fff6f5] px-3 py-2 text-xs font-semibold text-[#b42318]">{imageUploadError}</p> : null}{imageUploadPending ? <p role="status" className="mt-2 text-xs font-semibold text-[#1f6a58]">Uploading image...</p> : null}<div ref={editorRef} contentEditable suppressContentEditableWarning onClick={(event) => selectImage((event.target as HTMLElement).closest("img"))} onInput={() => {
+  return <div className="rounded-2xl border border-[#b7d5c8] bg-[#f4fbf6] p-3 sm:p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-extrabold text-[#06201c]">eBook complete editor</p><p className="mt-1 text-[11px] text-[#52736a]">Write, format, and insert images in one continuous page.</p></div><button type="button" onClick={addPage} disabled={imageUploadPending} className="rounded-full bg-[#1f6a58] px-3 py-2 text-[11px] font-extrabold text-white disabled:opacity-60">+ Add page</button></div><div className="mt-4 grid gap-3 lg:grid-cols-[170px_minmax(0,1fr)]"><aside className="rounded-xl border border-[#d7e5df] bg-white p-2"><p className="px-2 pb-2 text-[10px] font-extrabold uppercase tracking-[.1em] text-[#7f9d94]">Pages / TOC</p>{draft.pages.map((page, index) => <button key={page.id} type="button" disabled={imageUploadPending} onClick={() => setActivePageId(page.id)} className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[11px] font-extrabold ${activePage.id === page.id ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a]"}`}><span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#eff8f2] text-[10px]">{index + 1}</span><span className="truncate">{page.title || `Page ${index + 1}`}</span></button>)}</aside><section className="rounded-xl border border-[#d7e5df] bg-white p-3"><input value={activePage.title} onChange={(event) => update({ pages: draft.pages.map((page) => page.id === activePage.id ? { ...page, title: event.target.value } : page) })} placeholder="Page title" className="h-10 w-full rounded-lg border border-[#d7e5df] px-3 text-sm font-semibold" /><div
+  ref={toolbarRef}
+  aria-label="eBook formatting toolbar"
+  className="mt-3 flex flex-wrap items-center gap-1.5 rounded-lg border-y border-[#e1ebe6] bg-[#f8fcf9] px-2 py-2"
+>
+  <button type="button" data-ebook-block-format="Heading" aria-label="Heading" title="Heading" onMouseDown={(event) => event.preventDefault()} onClick={() => command("formatBlock", "h2")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Heading</button>
+  <button type="button" data-ebook-block-format="Subheading" aria-label="Subheading" title="Subheading" onMouseDown={(event) => event.preventDefault()} onClick={() => command("formatBlock", "h3")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Subheading</button>
+  <button type="button" data-ebook-block-format="Normal" aria-label="Normal" title="Normal" onMouseDown={(event) => event.preventDefault()} onClick={() => command("formatBlock", "p")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Normal</button>
+  <span aria-hidden="true" className={EBOOK_TOOLBAR_DIVIDER_CLASS} />
+  <button type="button" aria-label="Bulleted list" title="Bulleted list" onMouseDown={(event) => event.preventDefault()} onClick={() => command("insertUnorderedList")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Bulleted list</button>
+  <button type="button" aria-label="Numbered list" title="1. List" onMouseDown={(event) => event.preventDefault()} onClick={() => command("insertOrderedList")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>1. List</button>
+  <button type="button" data-ebook-block-format="Quote" aria-label="Quote" title="Quote" onMouseDown={(event) => event.preventDefault()} onClick={() => command("formatBlock", "blockquote")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Quote</button>
+  <button type="button" aria-label="Table" title="Table" onMouseDown={(event) => event.preventDefault()} onClick={() => insert(buildEbookTableMarkup())} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Table</button>
+  <button type="button" aria-label="Divider" title="Divider" onMouseDown={(event) => event.preventDefault()} onClick={() => insert("<hr /><p><br></p>")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Divider</button>
+  <button type="button" aria-label="Code" title="Code" onMouseDown={(event) => event.preventDefault()} onClick={() => insert(buildEbookCodeMarkup(getSelectedEbookText(editorRef.current)))} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Code</button>
+  <span aria-hidden="true" className={EBOOK_TOOLBAR_DIVIDER_CLASS} />
+  <button type="button" aria-label="Bold" title="Bold" onMouseDown={(event) => event.preventDefault()} onClick={() => command("bold")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Bold</button>
+  <button type="button" aria-label="Italic" title="Italic" onMouseDown={(event) => event.preventDefault()} onClick={() => command("italic")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Italic</button>
+  <button type="button" aria-label="Underline" title="Underline" onMouseDown={(event) => event.preventDefault()} onClick={() => command("underline")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Underline</button>
+  <label className={EBOOK_TOOLBAR_LABEL_CLASS}>Font size<select aria-label="Font size" title="Font size" defaultValue="16px" onMouseDown={() => rememberCurrentSelection()} onChange={(event) => applyFontSize(event.target.value)} className="max-w-20 bg-transparent focus-visible:outline-none"><option value="14px">Small</option><option value="16px">Normal</option><option value="20px">Large</option><option value="24px">X-Large</option><option value="32px">XX-Large</option></select></label>
+  <label className={EBOOK_TOOLBAR_LABEL_CLASS}>Text color<input type="color" aria-label="Text color" title="Text color" defaultValue="#06201c" onMouseDown={() => rememberCurrentSelection()} onChange={(event) => command("foreColor", event.target.value)} className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0" /></label>
+  <label className={EBOOK_TOOLBAR_LABEL_CLASS}>Highlight color<input type="color" aria-label="Highlight color" title="Highlight color" defaultValue="#fff4cf" onMouseDown={() => rememberCurrentSelection()} onChange={(event) => command("hiliteColor", event.target.value)} className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0" /></label>
+  <span aria-hidden="true" className={EBOOK_TOOLBAR_DIVIDER_CLASS} />
+  <button type="button" aria-label="Align left" title="Left" onMouseDown={(event) => event.preventDefault()} onClick={() => command("justifyLeft")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Left</button>
+  <button type="button" aria-label="Align center" title="Center" onMouseDown={(event) => event.preventDefault()} onClick={() => command("justifyCenter")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Center</button>
+  <button type="button" aria-label="Align right" title="Right" onMouseDown={(event) => event.preventDefault()} onClick={() => command("justifyRight")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Right</button>
+  <span aria-hidden="true" className={EBOOK_TOOLBAR_DIVIDER_CLASS} />
+  <button type="button" aria-label="Undo" title="Undo" onMouseDown={(event) => event.preventDefault()} onClick={() => command("undo")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Undo</button>
+  <button type="button" aria-label="Redo" title="Redo" onMouseDown={(event) => event.preventDefault()} onClick={() => command("redo")} className={EBOOK_TOOLBAR_BUTTON_CLASS}>Redo</button>
+  <span aria-hidden="true" className={EBOOK_TOOLBAR_DIVIDER_CLASS} />
+  <button type="button" aria-label="Add image" title="+ Image" onMouseDown={(event) => { event.preventDefault(); saveSelection(); }} onClick={() => fileInputRef.current?.click()} disabled={imageUploadPending} className="rounded bg-[#1f6a58] px-3 py-1.5 text-[10px] font-bold text-white transition-colors hover:bg-[#155444] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f6a58] disabled:opacity-60">{imageUploadPending ? "Uploading image..." : "+ Image"}</button>
+  <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadImage(file); event.currentTarget.value = ""; }} />
+</div>{imageUploadError ? <p role="alert" className="mt-2 rounded-lg border border-[#f0c7c2] bg-[#fff6f5] px-3 py-2 text-xs font-semibold text-[#b42318]">{imageUploadError}</p> : null}{imageUploadPending ? <p role="status" className="mt-2 text-xs font-semibold text-[#1f6a58]">Uploading image...</p> : null}<div ref={editorRef} contentEditable suppressContentEditableWarning onClick={(event) => selectImage((event.target as HTMLElement).closest("img"))} onInput={() => {
         const editor = editorRef.current;
         if (!editor) return;
         editor.querySelectorAll<HTMLElement>("span[data-font-size-caret]").forEach((span) => {
@@ -2138,17 +2193,58 @@ function EbookCompleteEditor({ draft, onChange, imageUploadFieldKeys, onUploadSt
           else span.removeAttribute("data-font-size-caret");
         });
         updatePage(editor.innerHTML);
-      }} className="mt-3 min-h-[420px] rounded-lg border border-[#d7e5df] bg-white p-4 text-sm leading-7 text-[#06201c] outline-none focus:border-[#1f6a58] [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-8 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-8 [&_li]:my-1" data-placeholder="Write your page content here..." />{selectedImageId ? <div className="mt-3 rounded-lg border border-[#b7d5c8] bg-[#f4fbf6] p-3"><div className="mb-3 grid gap-2 sm:grid-cols-2"><label className="text-[10px] font-bold text-[#52736a]">Caption<input value={selectedImageCaption} onChange={(event) => updateSelectedImageMetadata(event.target.value)} placeholder="Optional image caption" className="mt-1 h-9 w-full rounded border border-[#d7e5df] bg-white px-2 text-xs" /></label></div><div className="flex flex-wrap items-center gap-2"><span className="text-[10px] font-extrabold uppercase text-[#7f9d94]">Image layout</span><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "45%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Small</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "70%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Medium</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "100%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Full width</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "100%", height: "260px", objectFit: "cover", objectPosition: "center" })} className="rounded border bg-white px-2 py-1 text-[10px]">Crop 16:9</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "top" })} className="rounded border bg-white px-2 py-1 text-[10px]">Top</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "center" })} className="rounded border bg-white px-2 py-1 text-[10px]">Center</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "bottom" })} className="rounded border bg-white px-2 py-1 text-[10px]">Bottom</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { getSelectedImage()?.remove(); setSelectedImageId(null); setSelectedImageCaption(""); if (editorRef.current) updatePage(editorRef.current.innerHTML); }} className="rounded border border-[#f0c7c2] bg-white px-2 py-1 text-[10px] font-semibold text-[#b42318]">Remove image</button></div></div> : null}</section></div></div>;
+      }} className="mt-3 min-h-[420px] rounded-lg border border-[#d7e5df] bg-white p-4 text-sm leading-7 text-[#06201c] outline-none focus:border-[#1f6a58] [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-8 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-8 [&_li]:my-1 [&_blockquote]:my-3 [&_blockquote]:border-l-4 [&_blockquote]:border-[#83b9a4] [&_blockquote]:pl-4 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-[#f4fbf6] [&_pre]:p-3 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[#cfe0d8] [&_th]:px-2 [&_th]:py-1 [&_td]:border [&_td]:border-[#cfe0d8] [&_td]:px-2 [&_td]:py-1 [&_hr]:my-4" data-placeholder="Write your page content here..." />{selectedImageId ? <div className="mt-3 rounded-lg border border-[#b7d5c8] bg-[#f4fbf6] p-3"><div className="mb-3 grid gap-2 sm:grid-cols-2"><label className="text-[10px] font-bold text-[#52736a]">Caption<input value={selectedImageCaption} onChange={(event) => updateSelectedImageMetadata(event.target.value)} placeholder="Optional image caption" className="mt-1 h-9 w-full rounded border border-[#d7e5df] bg-white px-2 text-xs" /></label></div><div className="flex flex-wrap items-center gap-2"><span className="text-[10px] font-extrabold uppercase text-[#7f9d94]">Image layout</span><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "45%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Small</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "70%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Medium</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "100%", height: "auto", objectFit: "contain" })} className="rounded border bg-white px-2 py-1 text-[10px]">Full width</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ width: "100%", height: "260px", objectFit: "cover", objectPosition: "center" })} className="rounded border bg-white px-2 py-1 text-[10px]">Crop 16:9</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "top" })} className="rounded border bg-white px-2 py-1 text-[10px]">Top</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "center" })} className="rounded border bg-white px-2 py-1 text-[10px]">Center</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setImageStyle({ objectPosition: "bottom" })} className="rounded border bg-white px-2 py-1 text-[10px]">Bottom</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { getSelectedImage()?.remove(); setSelectedImageId(null); setSelectedImageCaption(""); if (editorRef.current) updatePage(editorRef.current.innerHTML); }} className="rounded border border-[#f0c7c2] bg-white px-2 py-1 text-[10px] font-semibold text-[#b42318]">Remove image</button></div></div> : null}</section></div></div>;
+}
+
+function validateEbookDraftLocally(draft: EbookDraft, title?: string): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (title !== undefined && !title.trim()) {
+    errors.push("Lesson title is required.");
+  }
+  if (!draft.pages || draft.pages.length === 0) {
+    errors.push("eBook must have at least one page.");
+  } else {
+    const stripHtml = (html: string) => html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+    const hasAnyContent = draft.pages.some((page) => {
+      const text = stripHtml(page.content || "");
+      const hasBlocks = Array.isArray(page.blocks) && page.blocks.length > 0;
+      return text.length > 0 || hasBlocks;
+    });
+    if (!hasAnyContent) {
+      errors.push("eBook must have content in at least one page.");
+    }
+    draft.pages.forEach((page, idx) => {
+      if (!page.title.trim()) {
+        errors.push(`Page ${idx + 1} is missing a title.`);
+      }
+    });
+  }
+  return { valid: errors.length === 0, errors };
 }
 
 /** Renders the Training structure: sections, lessons, and reordering. */
-function AddLessonForm({ pending, trainingDeliveryMode, trainingLessonDefaults, imageUploadFieldKeys, onSubmit }: { pending: boolean; trainingDeliveryMode: string; trainingLessonDefaults: TrainingLessonDefaults; imageUploadFieldKeys: readonly string[]; onSubmit: (payload: CreateTrainingLessonPayload) => Promise<unknown> }) {
+function AddLessonForm({
+  pending,
+  trainingDeliveryMode,
+  trainingLessonDefaults,
+  imageUploadFieldKeys,
+  onSubmit,
+}: {
+  pending: boolean;
+  trainingDeliveryMode: string;
+  trainingLessonDefaults: TrainingLessonDefaults;
+  imageUploadFieldKeys: readonly string[];
+  onSubmit: (payload: CreateTrainingLessonPayload, options?: { submitForApproval?: boolean }) => Promise<unknown>;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [contentUrl, setContentUrl] = useState("");
   const [type, setType] = useState("text");
   const [ebookDraft, setEbookDraft] = useState<EbookDraft>({ subtitle: "", author: "", description: "", coverUrl: "", sourceUrl: "", pages: [{ id: 1, title: "Page 1", content: "", blocks: [] }], completionRule: "read_to_end", allowBookmarks: true, allowNotes: true, allowDownload: false, transcriptRequired: false });
+  const [ebookValidationMessage, setEbookValidationMessage] = useState<string | null>(null);
+  const [ebookValidationStatus, setEbookValidationStatus] = useState<"idle" | "valid" | "invalid">("idle");
+  const [isSubmittingApproval, setIsSubmittingApproval] = useState(false);
   const [scheduledAt, setScheduledAt] = useState("");
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [detailsSource, setDetailsSource] = useState<LessonDetailsSource>("new");
@@ -2172,11 +2268,95 @@ function AddLessonForm({ pending, trainingDeliveryMode, trainingLessonDefaults, 
   const [ebookImageUploadPending, setEbookImageUploadPending] = useState(false);
 
   const reset = () => {
-    setTitle(""); setContent(""); setContentUrl(""); setType("text"); setEbookDraft({ subtitle: "", author: "", description: "", coverUrl: "", sourceUrl: "", pages: [{ id: 1, title: "Page 1", content: "", blocks: [] }], completionRule: "read_to_end", allowBookmarks: true, allowNotes: true, allowDownload: false, transcriptRequired: false }); setScheduledAt(""); setScheduleError(null); setDetailsSource("new"); setMeetingType("google_meet"); setMeetingLink(""); setJoinMeta("");
+    setTitle(""); setContent(""); setContentUrl(""); setType("text"); setEbookDraft({ subtitle: "", author: "", description: "", coverUrl: "", sourceUrl: "", pages: [{ id: 1, title: "Page 1", content: "", blocks: [] }], completionRule: "read_to_end", allowBookmarks: true, allowNotes: true, allowDownload: false, transcriptRequired: false });
+    setEbookValidationMessage(null); setEbookValidationStatus("idle"); setIsSubmittingApproval(false);
+    setScheduledAt(""); setScheduleError(null); setDetailsSource("new"); setMeetingType("google_meet"); setMeetingLink(""); setJoinMeta("");
     setVenueName(""); setVenueAddress("");
     setIsPreview(false); setIsDownloadable(false); setFileSize(""); setDuration(""); setVideos([]); setDocuments([]); setNotes([]);
     setVideoFileName(""); setPdfFileName(""); setNoteFileName("");
     setFileUploadError(null);
+  };
+
+  const handleValidateEbook = () => {
+    const result = validateEbookDraftLocally(ebookDraft, title);
+    if (result.valid) {
+      setEbookValidationStatus("valid");
+      setEbookValidationMessage("eBook is ready to publish / submit. All chapters and pages are valid.");
+    } else {
+      setEbookValidationStatus("invalid");
+      setEbookValidationMessage(result.errors.join(" "));
+    }
+  };
+
+  const handleSaveLesson = async (submitForApproval = false) => {
+    if (!title.trim()) {
+      setFileUploadError("Lesson title is required.");
+      return;
+    }
+    if (type === "ebook" && ebookImageUploadPending) {
+      setFileUploadError("Please wait for the eBook image upload to finish before saving.");
+      return;
+    }
+    if ((type === "live" || type === "venue") && !isLessonScheduleWithinTraining(scheduledAt, trainingLessonDefaults)) {
+      setScheduleError("Set the Training start and end dates first, then choose a lesson date and time within that range.");
+      return;
+    }
+    let ebookContent: string | undefined;
+    if (type === "ebook") {
+      try {
+        ebookContent = JSON.stringify(toEbookDocument(ebookDraft));
+      } catch (error) {
+        setFileUploadError(error instanceof Error ? error.message : "Finish uploading every eBook image before saving.");
+        return;
+      }
+      if (submitForApproval) {
+        const result = validateEbookDraftLocally(ebookDraft, title);
+        if (!result.valid) {
+          setEbookValidationStatus("invalid");
+          setEbookValidationMessage(result.errors.join(" ") || "Fix validation issues before submitting for approval.");
+          return;
+        }
+      }
+    }
+    const payload: CreateTrainingLessonPayload = {
+      title: title.trim(),
+      content: type === "ebook" ? ebookContent : content.trim() || undefined,
+      content_url: contentUrl.trim() || undefined,
+      type: toApiLessonType(type),
+      ...(type === "live" ? {
+        scheduled_at: scheduledAt || undefined,
+        meeting_type: detailsSource === "existing" ? getMeetingTypeFromProvider(trainingLessonDefaults.meetingProvider) : meetingType,
+        meeting_link: (detailsSource === "existing" ? trainingLessonDefaults.meetingLink : meetingLink).trim() || undefined,
+        join_meta: (detailsSource === "existing" ? trainingLessonDefaults.deliveryInstructions : joinMeta).trim() || undefined,
+      } : {}),
+      ...(type === "venue" ? {
+        scheduled_at: scheduledAt || undefined,
+        venue_name: (detailsSource === "existing" ? trainingLessonDefaults.venue : venueName).trim() || undefined,
+        venue_address: (detailsSource === "existing" ? trainingLessonDefaults.address : venueAddress).trim() || undefined,
+      } : {}),
+      is_preview: isPreview,
+      is_downloadable: isDownloadable,
+      file_size: fileSize.trim() || undefined,
+      duration: type === "video" ? toDurationMinutesFromSeconds(duration) : undefined,
+      videos: videos.filter((value) => value.trim()),
+      notes: notes.filter((value) => value.trim()),
+      documents: documents.filter((document) => document.url.trim()).map((document) => ({
+        url: document.url.trim(),
+        name: document.name.trim() || document.url.trim().split("/").pop() || "document",
+        visibility: document.visibility,
+        downloadable: document.downloadable,
+      })),
+    };
+    if (submitForApproval) setIsSubmittingApproval(true);
+    try {
+      await onSubmit(payload, { submitForApproval });
+      reset();
+      setIsOpen(false);
+    } catch (error) {
+      setFileUploadError(error instanceof Error ? error.message : "Unable to add this lesson. Check the details and try again.");
+    } finally {
+      setIsSubmittingApproval(false);
+    }
   };
 
   return (
@@ -2186,62 +2366,9 @@ function AddLessonForm({ pending, trainingDeliveryMode, trainingLessonDefaults, 
         <span aria-hidden="true" className="text-xl text-[#1f6a58]">+</span>
       </button> : <form
       className="mt-4 space-y-5 rounded-2xl border border-[#cfe1d8] bg-white p-5 shadow-sm [&>input:not([type=checkbox])]:h-11 [&>input:not([type=checkbox])]:rounded-xl [&>input:not([type=checkbox])]:bg-[#fbfdfb] [&>input:not([type=checkbox])]:px-4 [&>input:not([type=checkbox])]:text-sm [&>select]:h-11 [&>select]:rounded-xl [&>select]:bg-[#fbfdfb] [&>select]:px-4 [&>select]:text-sm [&>textarea]:rounded-xl [&>textarea]:bg-[#fbfdfb] [&>textarea]:p-4 [&>textarea]:text-sm"
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault();
-        if (!title.trim()) return;
-        if (type === "ebook" && ebookImageUploadPending) {
-          setFileUploadError("Please wait for the eBook image upload to finish before saving.");
-          return;
-        }
-        if ((type === "live" || type === "venue") && !isLessonScheduleWithinTraining(scheduledAt, trainingLessonDefaults)) {
-          setScheduleError("Set the Training start and end dates first, then choose a lesson date and time within that range.");
-          return;
-        }
-        let ebookContent: string | undefined;
-        if (type === "ebook") {
-          try {
-            ebookContent = JSON.stringify(toEbookDocument(ebookDraft));
-          } catch (error) {
-            setFileUploadError(error instanceof Error ? error.message : "Finish uploading every eBook image before saving.");
-            return;
-          }
-        }
-        const payload: CreateTrainingLessonPayload = {
-          title: title.trim(),
-          content: type === "ebook" ? ebookContent : content.trim() || undefined,
-          content_url: contentUrl.trim() || undefined,
-          type: toApiLessonType(type),
-          ...(type === "live" ? {
-            scheduled_at: scheduledAt || undefined,
-            meeting_type: detailsSource === "existing" ? getMeetingTypeFromProvider(trainingLessonDefaults.meetingProvider) : meetingType,
-            meeting_link: (detailsSource === "existing" ? trainingLessonDefaults.meetingLink : meetingLink).trim() || undefined,
-            join_meta: (detailsSource === "existing" ? trainingLessonDefaults.deliveryInstructions : joinMeta).trim() || undefined,
-          } : {}),
-          ...(type === "venue" ? {
-            scheduled_at: scheduledAt || undefined,
-            venue_name: (detailsSource === "existing" ? trainingLessonDefaults.venue : venueName).trim() || undefined,
-            venue_address: (detailsSource === "existing" ? trainingLessonDefaults.address : venueAddress).trim() || undefined,
-          } : {}),
-          is_preview: isPreview,
-          is_downloadable: isDownloadable,
-          file_size: fileSize.trim() || undefined,
-          duration: type === "video" ? toDurationMinutesFromSeconds(duration) : undefined,
-          videos: videos.filter((value) => value.trim()),
-          notes: notes.filter((value) => value.trim()),
-          documents: documents.filter((document) => document.url.trim()).map((document) => ({
-            url: document.url.trim(),
-            name: document.name.trim() || document.url.trim().split("/").pop() || "document",
-            visibility: document.visibility,
-            downloadable: document.downloadable,
-          })),
-        };
-        try {
-          await onSubmit(payload);
-          reset();
-          setIsOpen(false);
-        } catch (error) {
-          setFileUploadError(error instanceof Error ? error.message : "Unable to add this lesson. Check the details and try again.");
-        }
+        void handleSaveLesson(false);
       }}
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e6efea] pb-4"><div><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#62877a]">Build curriculum</p><h3 className="mt-1 text-lg font-extrabold text-[#103c33]">Add a lesson</h3><p className="mt-1 text-sm text-[#718c82]">Choose a lesson type, then add the content learners will use.</p></div><span className="rounded-full bg-[#e8f6ee] px-3 py-1 text-xs font-bold text-[#1f6a58]">New lesson</span></div>
@@ -2255,7 +2382,47 @@ function AddLessonForm({ pending, trainingDeliveryMode, trainingLessonDefaults, 
         {getLessonTypeOptions(trainingDeliveryMode).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
       {isLessonType(type, "text", "notes") ? <textarea value={content} onChange={(event) => setContent(event.target.value)} placeholder={type === "notes" ? "Notes content..." : "Topic content..."} rows={3} className="w-full rounded-lg border border-[#d7e5df] px-3 py-2 text-xs outline-none focus:border-[#1f6a58]" /> : null}
-      {type === "ebook" ? <EbookCompleteEditor draft={ebookDraft} onChange={setEbookDraft} imageUploadFieldKeys={imageUploadFieldKeys} onUploadStateChange={setEbookImageUploadPending} /> : null}
+      {type === "ebook" ? (
+        <>
+          <EbookCompleteEditor draft={ebookDraft} onChange={setEbookDraft} imageUploadFieldKeys={imageUploadFieldKeys} onUploadStateChange={setEbookImageUploadPending} />
+          <div className="rounded-xl border border-[#b7d5c8] bg-[#f4fbf6] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-[#06201c]">eBook Actions</p>
+                <p className="text-[11px] text-[#52736a]">Validate content or submit directly for approval upon creation</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleValidateEbook}
+                  disabled={pending || isVideoUploadPending || ebookImageUploadPending || isSubmittingApproval}
+                  className="h-8 rounded-full border border-[#1f6a58] px-3 text-xs font-bold text-[#1f6a58] hover:bg-white disabled:opacity-60"
+                >
+                  Validate eBook
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveLesson(true)}
+                  disabled={pending || isVideoUploadPending || ebookImageUploadPending || isSubmittingApproval || !title.trim()}
+                  className="h-8 rounded-full bg-[#1f6a58] px-3 text-xs font-bold text-white hover:bg-[#195646] disabled:opacity-60"
+                >
+                  {isSubmittingApproval ? "Submitting..." : "Submit for approval"}
+                </button>
+              </div>
+            </div>
+            {ebookValidationMessage ? (
+              <p
+                role={ebookValidationStatus === "invalid" ? "alert" : "status"}
+                className={`mt-2 text-xs font-semibold ${
+                  ebookValidationStatus === "invalid" ? "text-[#b42318]" : "text-[#167550]"
+                }`}
+              >
+                {ebookValidationMessage}
+              </p>
+            ) : null}
+          </div>
+        </>
+      ) : null}
       {type === "video" ? (
         <>
           <LessonFileDrop label="Video" accept="video/*" fileName={videoFileName} disabled={isVideoUploadPending} onFile={(file) => {
@@ -2327,8 +2494,27 @@ function AddLessonForm({ pending, trainingDeliveryMode, trainingLessonDefaults, 
       {isLessonType(type, "quiz", "assignment") ? <p className="rounded-lg bg-[#f9fcfa] px-3 py-2 text-xs text-[#52736a]">{type === "quiz" ? "After creating this lesson, attach or create the quiz questions below." : "After creating this lesson, use the Assignments tab to create the submission task."}</p> : null}
       <p className="text-[10px] text-[#7f9d94]">Only fields for the selected lesson type are shown.</p>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={pending || isVideoUploadPending || ebookImageUploadPending || !title.trim()} className="h-9 rounded-full bg-[#1f6a58] px-4 text-xs font-bold text-white hover:bg-[#195646] disabled:opacity-60">{ebookImageUploadPending ? "Uploading image..." : pending ? "Adding..." : "Add lesson"}</button>
-        <button type="button" onClick={() => { reset(); setIsOpen(false); }} disabled={pending || isVideoUploadPending || ebookImageUploadPending} className="h-9 rounded-full border border-[#d7e5df] px-4 py-1 text-xs font-bold text-[#52736a] hover:bg-[#f4faf7] disabled:opacity-60">Cancel</button>
+        <button
+          type="submit"
+          disabled={pending || isVideoUploadPending || ebookImageUploadPending || isSubmittingApproval || !title.trim()}
+          className="h-9 rounded-full bg-[#1f6a58] px-4 text-xs font-bold text-white hover:bg-[#195646] disabled:opacity-60"
+        >
+          {ebookImageUploadPending
+            ? "Uploading image..."
+            : pending || isSubmittingApproval
+              ? "Saving..."
+              : type === "ebook"
+                ? "Save eBook draft"
+                : "Add lesson"}
+        </button>
+        <button
+          type="button"
+          onClick={() => { reset(); setIsOpen(false); }}
+          disabled={pending || isVideoUploadPending || ebookImageUploadPending || isSubmittingApproval}
+          className="h-9 rounded-full border border-[#d7e5df] px-4 py-1 text-xs font-bold text-[#52736a] hover:bg-[#f4faf7] disabled:opacity-60"
+        >
+          Cancel
+        </button>
       </div>
     </form>}
     </div>
@@ -2512,19 +2698,24 @@ export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, training
   });
 
   const createLessonMutation = useMutation({
-    mutationFn: ({ sectionId, payload }: { sectionId: string; payload: CreateTrainingLessonPayload }) => createTrainingLesson(trainingId, sectionId, payload),
+    mutationFn: ({ sectionId, payload }: { sectionId: string; payload: CreateTrainingLessonPayload; submitForApproval?: boolean }) => createTrainingLesson(trainingId, sectionId, payload),
     onSuccess: async (data, vars) => {
       const created = (data ?? {}) as Record<string, unknown>;
       const createdId = typeof created.id === "string" ? created.id : "";
       let ebookSaveMessage: string | null = null;
+      let ebookSubmitted = false;
       if (createdId && vars.payload.type === "ebook" && typeof vars.payload.content === "string") {
         try {
           const ebookPayload = JSON.parse(vars.payload.content) as { ebook?: Record<string, unknown> };
           if (ebookPayload.ebook) {
-            await saveTrainingEbookDraft(trainingId, vars.sectionId, createdId, { ebook: ebookPayload.ebook, base_version: 0 });
+            const savedDraft = await saveTrainingEbookDraft(trainingId, vars.sectionId, createdId, { ebook: ebookPayload.ebook, base_version: 0 });
+            if (vars.submitForApproval) {
+              await submitTrainingEbookForApproval(trainingId, vars.sectionId, createdId, savedDraft.version ?? 0);
+              ebookSubmitted = true;
+            }
           }
         } catch (error) {
-          ebookSaveMessage = error instanceof Error ? `Lesson added, but eBook content could not be saved: ${error.message}` : "Lesson added, but eBook content could not be saved.";
+          ebookSaveMessage = error instanceof Error ? `Lesson added, but eBook operation failed: ${error.message}` : "Lesson added, but eBook operation failed.";
         }
       }
       if (createdId && (vars.payload.type === "quiz" || vars.payload.type === "exam")) {
@@ -2532,7 +2723,13 @@ export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, training
         setFeedback("Quiz lesson added - attach an existing quiz or create one below.");
       } else {
         if (createdId) setViewingLesson({ sectionId: vars.sectionId, lessonId: createdId });
-        setFeedback(ebookSaveMessage ?? (createdId ? "Lesson added - attach videos, PDFs, and notes below." : "Lesson added."));
+        setFeedback(
+          ebookSaveMessage ?? (ebookSubmitted
+            ? "eBook lesson created and submitted for Super Admin approval."
+            : createdId
+              ? "Lesson added - attach videos, PDFs, and notes below."
+              : "Lesson added.")
+        );
       }
       void invalidateSections();
     },
@@ -2985,7 +3182,7 @@ export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, training
                 trainingDeliveryMode={trainingDeliveryMode}
                 trainingLessonDefaults={trainingLessonDefaults}
                 imageUploadFieldKeys={imageUploadFieldKeys}
-                onSubmit={(payload) => createLessonMutation.mutateAsync({ sectionId: id, payload })}
+                onSubmit={(payload, options) => createLessonMutation.mutateAsync({ sectionId: id, payload, submitForApproval: options?.submitForApproval })}
               /> : null}
               </div>
             </li>
@@ -2998,7 +3195,9 @@ export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, training
 }
 
 /** Renders the Training enrolments with approve/cancel + group & CSV export. */
-function EnrolmentsSection({ trainingId }: { trainingId: string }) {
+// (EnrolmentsSection extracted to TrainingEnrolmentsSection.tsx)
+
+function _EnrolmentsSectionPlaceholder({ trainingId }: { trainingId: string }) {
   const queryClient = useQueryClient();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [enrolName, setEnrolName] = useState("");
@@ -3076,10 +3275,10 @@ function EnrolmentsSection({ trainingId }: { trainingId: string }) {
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-[#06201c]">{name}</p>
                   {email ? <p className="text-xs text-[#7f9d94]">{email}</p> : null}
-                  {enrolledAt ? <p className="text-xs text-[#7f9d94]">{formatTrainingDate(enrolledAt)}</p> : null}
+                  {enrolledAt ? <p className="text-xs text-[#7f9d94]"><DateCell value={enrolledAt} /></p> : null}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-[#eef4ff] px-3 py-1 text-[11px] font-bold text-[#2563eb]">{humanizeLabel(rawStatus)}</span>
+                  <StatusPill status={rawStatus} label={humanizeLabel(rawStatus)} />
                   {isPending ? (
                     <>
                       <button type="button" onClick={() => approveMutation.mutate(id)} disabled={approveMutation.isPending} className="rounded-full bg-[#1f6a58] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60">Approve</button>
@@ -3098,6 +3297,7 @@ function EnrolmentsSection({ trainingId }: { trainingId: string }) {
 
 /** Renders the Training orders with status and refund actions. */
 function OrdersSection({ trainingId }: { trainingId: string }) {
+  const { t } = useTranslation("enterpriseTrainings");
   const ordersQuery = useQuery({
     queryKey: ["trainings", trainingId, "orders"],
     queryFn: () => listTrainingOrders(trainingId),
@@ -3108,7 +3308,7 @@ function OrdersSection({ trainingId }: { trainingId: string }) {
 
   return (
     <SectionCard title="Orders">
-      <p className="-mt-2 text-sm text-[#52736a]">Purchase and payment records for this training. Paid orders can be refunded; refund requests can be approved or rejected.</p>
+      <p className="-mt-2 text-sm text-[#52736a]">{t("orders.refundManagementHelp")}</p>
       {ordersQuery.isLoading ? <p className="text-sm text-[#52736a]">Loading orders...</p> : null}
       {ordersQuery.isError ? (
         <div className="rounded-xl border border-[#f3d5d1] bg-[#fff7f6] px-4 py-3">
@@ -3131,6 +3331,7 @@ function OrdersSection({ trainingId }: { trainingId: string }) {
           })}
         </ul>
       ) : null}
+      <div className="mt-4"><a href="/admin/finance/payments?purchase_type=training_order" className="text-sm font-semibold text-[#1f6a58] underline">View in Finance</a></div>
     </SectionCard>
   );
 }
@@ -3162,8 +3363,9 @@ function orderAmountLabel(record: Record<string, unknown>): string | null {
   return currency ? `${raw} ${currency}`.trim() : raw;
 }
 
-/** One order row with refund request / approve / reject controls driven by backend state. */
+/** Displays Training order state and links refund review to shared Finance Management. */
 function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: unknown }) {
+  const { t } = useTranslation("enterpriseTrainings");
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const record = (order && typeof order === "object" ? order : {}) as Record<string, unknown>;
@@ -3172,7 +3374,7 @@ function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: un
   const participantName = orderText(record, "participant_name");
   const participantEmail = orderText(record, "participant_email");
   const quantity = typeof record.quantity === "number" || typeof record.quantity === "string" ? String(record.quantity) : null;
-  const amount = orderAmountLabel(record);
+  const rawAmount = orderText(record, "amount") ?? orderText(record, "total") ?? orderText(record, "total_amount");
   const currency = orderText(record, "currency");
   const orderStatus = orderText(record, "status") ?? "";
   const paymentStatus = orderText(record, "payment_status") ?? "";
@@ -3187,8 +3389,6 @@ function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: un
   const refunded = orderNorm === "refunded" || paymentNorm === "refunded";
   const rejected = orderNorm === "refund rejected" || paymentNorm === "refund rejected";
   const cancelled = orderNorm === "cancelled" || orderNorm === "canceled" || paymentNorm === "cancelled" || paymentNorm === "canceled";
-  const canRequestRefund = Boolean(id) && !requested && !refunded && !rejected && !cancelled;
-
   const manageAllowed = !requested && !refunded && !rejected && !cancelled;
   const confirmed = orderNorm === "confirmed";
   const completedOrder = orderNorm === "completed";
@@ -3197,16 +3397,6 @@ function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: un
   const showCancel = manageAllowed && !completedOrder && !cancelled;
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["trainings", trainingId, "orders"] });
-  const requestMutation = useMutation({
-    mutationFn: (reason?: string) => refundTrainingOrder(trainingId, id, reason?.trim() ? { reason: reason.trim() } : {}),
-    onSuccess: () => { setMessage({ kind: "success", text: "Refund requested. Approve or reject it from this row once it is pending." }); refresh(); },
-    onError: (error) => setMessage({ kind: "error", text: error instanceof TrainingsApiError ? error.message : "Unable to request refund." }),
-  });
-  const decisionMutation = useMutation({
-    mutationFn: ({ action, reason }: { action: "approve" | "reject"; reason?: string }) => decideTrainingOrderRefund(trainingId, id, action, reason),
-    onSuccess: (_result, variables) => { setMessage({ kind: "success", text: variables.action === "approve" ? "Refund approved." : "Refund request rejected." }); refresh(); },
-    onError: (error) => setMessage({ kind: "error", text: error instanceof TrainingsApiError ? error.message : "Unable to update the refund." }),
-  });
   const statusMutation = useMutation({
     mutationFn: ({ status, reason }: { status: "confirmed" | "completed" | "cancelled"; reason?: string }) =>
       patchTrainingOrderStatus(trainingId, id, { status, ...(reason?.trim() ? { reason: reason.trim() } : {}) }),
@@ -3217,7 +3407,7 @@ function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: un
     onError: (error) => setMessage({ kind: "error", text: error instanceof TrainingsApiError ? error.message : "Unable to update the order status." }),
   });
 
-  const busy = requestMutation.isPending || decisionMutation.isPending || statusMutation.isPending;
+  const busy = statusMutation.isPending;
   const title = participantName ?? `Order ${id.slice(0, 8)}`;
 
   return (
@@ -3226,13 +3416,13 @@ function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: un
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm font-bold text-[#06201c]">{title}</p>
-            {refunded ? <OrderPill tone="green">Refunded</OrderPill> : requested ? <OrderPill tone="amber">Refund requested</OrderPill> : rejected ? <OrderPill tone="red">Refund rejected</OrderPill> : <OrderPill tone="blue">{orderStatus || "Order"}</OrderPill>}
+            {refunded ? <OrderPill tone="amber">Module status: Refunded</OrderPill> : requested ? <OrderPill tone="amber">Module status: Refund requested</OrderPill> : rejected ? <OrderPill tone="red">Refund rejected</OrderPill> : <OrderPill tone="blue">{orderStatus || "Order"}</OrderPill>}
             {paymentStatus ? <OrderPill tone="neutral">{paymentStatus}</OrderPill> : null}
           </div>
           {participantEmail ? <p className="mt-1 break-all text-xs text-[#52736a]">{participantEmail}</p> : null}
-          <p className="mt-1 text-xs text-[#7f9d94]">Order {id.slice(0, 8)}{createdAt ? `  |  ${formatTrainingDate(createdAt)}` : ""}</p>
+          <p className="mt-1 text-xs text-[#7f9d94]">Order <ShortId value={id} />{createdAt ? <>{"  |  "}<DateCell value={createdAt} /></> : null}</p>
         </div>
-        {amount ? <p className="text-base font-bold text-[#06201c]">{amount}</p> : null}
+        {rawAmount ? <p className="text-base font-bold text-[#06201c]"><MoneyCell value={rawAmount} currency={currency} /></p> : null}
       </div>
 
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
@@ -3244,6 +3434,12 @@ function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: un
         {planLabel ? <OrderDetail label="Plan / seat" value={planLabel} /> : null}
       </dl>
       {refundReason ? <p className="mt-3 rounded-lg bg-white px-3 py-2 text-xs text-[#52736a]"><span className="font-semibold text-[#06201c]">Refund note:</span> {refundReason}</p> : null}
+      {requested || refunded ? <p role="note" className="mt-3 rounded-lg border border-[#f6dfaa] bg-[#fff9e8] px-3 py-2 text-xs text-[#765414]">This Training order status is module-level. Check Finance &gt; Refund Management for the shared financial record; this status alone does not confirm money was returned.</p> : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {typeof record.payment_id === "string" ? <a href={`/admin/finance/payments?payment_id=${encodeURIComponent(record.payment_id)}`} className="text-xs font-semibold text-[#1f6a58] underline">View payment</a> : null}
+        {typeof record.invoice_id === "string" ? <a href={`/admin/finance/invoices?invoice=${encodeURIComponent(record.invoice_id)}`} className="text-xs font-semibold text-[#1f6a58] underline">View invoice</a> : null}
+        <a href={typeof record.payment_id === "string" ? `/admin/finance/refunds?payment_id=${encodeURIComponent(record.payment_id)}` : "/admin/finance/refunds"} className="text-xs font-semibold text-[#1f6a58] underline">{t("orders.openRefundManagement")}</a>
+      </div>
       {message ? <p role={message.kind === "error" ? "alert" : "status"} className={message.kind === "error" ? "mt-3 rounded-lg bg-[#fff4f2] px-3 py-2 text-xs font-semibold text-[#b42318]" : "mt-3 rounded-lg bg-[#effaf4] px-3 py-2 text-xs font-semibold text-[#167550]"}>{message.text}</p> : null}
 
       <div className="mt-4 flex flex-wrap gap-2 border-t border-[#e1ebe6] pt-3">
@@ -3280,37 +3476,7 @@ function TrainingOrderRow({ trainingId, order }: { trainingId: string; order: un
             {statusMutation.isPending ? "Updating..." : "Cancel order"}
           </button>
         ) : null}
-        {canRequestRefund ? (
-          <button
-            type="button"
-            onClick={() => { const reason = window.prompt("Reason for the refund? (optional)"); if (reason !== null) requestMutation.mutate(reason || undefined); }}
-            disabled={busy}
-            className="rounded-full border border-[#b42318] px-4 py-1.5 text-xs font-bold text-[#b42318] hover:bg-[#fff7f6] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {requestMutation.isPending ? "Requesting..." : "Request refund"}
-          </button>
-        ) : null}
-        {requested ? (
-          <>
-            <button
-              type="button"
-              onClick={() => decisionMutation.mutate({ action: "approve" })}
-              disabled={busy}
-              className="rounded-full bg-[#1f6a58] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#195646] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {decisionMutation.isPending ? "Updating..." : "Approve refund"}
-            </button>
-            <button
-              type="button"
-              onClick={() => { const reason = window.prompt("Reason for rejecting the refund? (optional)"); if (reason !== null) decisionMutation.mutate({ action: "reject", reason: reason || undefined }); }}
-              disabled={busy}
-              className="rounded-full border border-[#b42318] px-4 py-1.5 text-xs font-bold text-[#b42318] hover:bg-[#fff7f6] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {decisionMutation.isPending ? "Updating..." : "Reject refund"}
-            </button>
-          </>
-        ) : null}
-        {!showConfirm && !showComplete && !showCancel && !canRequestRefund && !requested ? (
+        {!showConfirm && !showComplete && !showCancel && !requested ? (
           <span className="py-1 text-xs text-[#7f9d94]">{refunded ? "This order has been refunded." : rejected ? "This refund request was rejected." : cancelled ? "This order was cancelled." : "No action available for this order state."}</span>
         ) : null}
       </div>
@@ -3335,7 +3501,7 @@ function OrderPill({ tone, children }: { tone: "green" | "amber" | "red" | "blue
 
 /** Renders the Training enrolment management workspace. */
 export function TrainingEnrolmentsTab({ trainingId }: { trainingId: string }) {
-  return <EnrolmentsSection trainingId={trainingId} />;
+  return <TrainingEnrolmentsSection trainingId={trainingId} />;
 }
 
 /** Renders the backend-authoritative Training attendance and check-in workspace. */
@@ -3588,7 +3754,7 @@ export function TrainingContentTab({ trainingId }: { trainingId: string }) {
                             {videoUrl ? (
                               <div>
                                 <p className="text-xs font-bold uppercase tracking-[.08em] text-[#7f9d94]">Video</p>
-                                <a href={videoUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-[#1f6a58] underline">Watch video</a>
+                                <a href={videoUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs font-semibold text-[#1f6a58] underline">Watch video</a>
                               </div>
                             ) : null}
                             {typeof lesson.audio_url === "string" && lesson.audio_url.trim() ? (
@@ -3604,7 +3770,7 @@ export function TrainingContentTab({ trainingId }: { trainingId: string }) {
                                   {lesson.documents.map((document, documentIndex) => {
                                     const documentUrl = typeof document === "string" ? document : document && typeof document === "object" && typeof (document as Record<string, unknown>).url === "string" ? (document as Record<string, unknown>).url as string : "";
                                     const documentName = typeof document === "object" && document !== null && typeof (document as Record<string, unknown>).name === "string" ? (document as Record<string, unknown>).name as string : documentUrl;
-                                    return documentUrl ? <li key={`${documentUrl}-${documentIndex}`}><a href={documentUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-[#1f6a58] underline">{documentName || "Open document"}</a></li> : null;
+                                    return documentUrl ? <li key={`${documentUrl}-${documentIndex}`}><a href={documentUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-[#1f6a58] underline">{documentName || "Open document"}</a></li> : null;
                                   })}
                                 </ul>
                               </div>

@@ -1,12 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { assertSettlementListTenant, assertSettlementTenant, buildEnterpriseSettlementParams, enterpriseSettlementQueryKeys, hasEnterpriseSettlementScope, normalizeEnterpriseSettlementPage, settlementConfigMatchesTenant, settlementListReference, settlementStatusLabel } from "./enterprise-settlements.ts";
+import {
+  assertSettlementListTenant,
+  assertSettlementTenant,
+  buildEnterpriseSettlementParams,
+  buildSettlementConfigUpdatePayload,
+  createSettlementConfigFormState,
+  enterpriseSettlementQueryKeys,
+  hasEnterpriseSettlementScope,
+  normalizeEnterpriseSettlementPage,
+  settlementConfigMatchesTenant,
+  settlementListReference,
+  settlementStatusLabel,
+  validateSettlementConfigForm,
+} from "./enterprise-settlements.ts";
 
 test("settlement list parameters are paginated and never contain a tenant override", () => {
   assert.deepEqual(buildEnterpriseSettlementParams({ status: "processing", dateFrom: "2026-01-01", dateTo: "" }, 2), {
-    page: 2, page_size: 25, status: "processing", date_from: "2026-01-01", date_to: undefined,
+    page: 2, page_size: 25, status: "processing", date_from: "2026-01-01T00:00:00", date_to: undefined,
   });
+  assert.equal(buildEnterpriseSettlementParams({ status: "", dateFrom: "", dateTo: "2026-01-31" }, 1).date_to, "2026-01-31T23:59:59.999999");
   assert.equal("tenant_id" in buildEnterpriseSettlementParams({ status: "", dateFrom: "", dateTo: "" }, 1), false);
 });
 
@@ -55,10 +69,72 @@ test("settlement cache keys isolate account, tenant and enterprise; unresolved s
 
 test("unknown settlement statuses remain visible in a readable form", () => {
   assert.equal(settlementStatusLabel("awaiting_manual_review"), "Awaiting Manual Review");
+  assert.equal(settlementStatusLabel("review"), "Review required");
+  assert.equal(settlementStatusLabel("on_hold"), "On hold");
 });
 
 test("settlement list reference prefers backend reference with a safe ID fallback", () => {
   assert.equal(settlementListReference(" SET-2026-001 ", "settlement-uuid"), "SET-2026-001");
   assert.equal(settlementListReference("", "settlement-uuid"), "settlement-uuid");
   assert.equal(settlementListReference(null, "settlement-uuid"), "settlement-uuid");
+});
+
+test("settlement config form prefills, validates last4 digits, and excludes platform-only fields", () => {
+  const form = createSettlementConfigFormState({
+    tenant_id: "tenant-a",
+    schedule: "weekly",
+    weekday: 0,
+    month_day: 1,
+    currency: "INR",
+    commission_percent: "10",
+    fixed_fee: "0.00",
+    min_payout: "500.00",
+    hold: false,
+    payout_account: { bank_name: "HDFC Bank", holder: "Calm Clinic Pvt Ltd", account_last4: "4321", ifsc: "HDFC0001234" },
+  });
+  assert.equal(validateSettlementConfigForm(form), null);
+  assert.match(validateSettlementConfigForm({ ...form, accountLast4: "12345678" }) ?? "", /last 4 digits/i);
+  assert.match(validateSettlementConfigForm({ ...form, schedule: "monthly", monthDay: "30" }) ?? "", /1 and 28/);
+
+  const payload = buildSettlementConfigUpdatePayload(form);
+  assert.deepEqual(payload, {
+    schedule: "weekly",
+    weekday: 0,
+    month_day: 1,
+    currency: "INR",
+    min_payout: "500.00",
+    payout_account: {
+      bank_name: "HDFC Bank",
+      holder: "Calm Clinic Pvt Ltd",
+      account_last4: "4321",
+      ifsc: "HDFC0001234",
+      routing: null,
+      swift: null,
+    },
+  });
+  assert.equal("commission_percent" in payload, false);
+  assert.equal("fixed_fee" in payload, false);
+  assert.equal("hold" in payload, false);
+});
+
+test("enterprise gateway assignment is sent only when Open Mode permits it", () => {
+  const form = createSettlementConfigFormState({
+    tenant_id: "tenant-a",
+    schedule: "weekly",
+    weekday: 0,
+    month_day: 1,
+    currency: "INR",
+    fixed_fee: "0.00",
+    min_payout: "500.00",
+    hold: false,
+    payment_gateway: "razorpay",
+  });
+
+  assert.equal(form.paymentGateway, "razorpay");
+  assert.equal("payment_gateway" in buildSettlementConfigUpdatePayload(form), false);
+  assert.equal(buildSettlementConfigUpdatePayload(form, { includePaymentGateway: true }).payment_gateway, "razorpay");
+  assert.equal(
+    buildSettlementConfigUpdatePayload({ ...form, paymentGateway: "" }, { includePaymentGateway: true }).payment_gateway,
+    null,
+  );
 });

@@ -55,6 +55,7 @@ async function parseResponse(response: Response): Promise<unknown> {
   return value;
 }
 
+/** Loads one page of eBook lessons that are waiting for Super Admin approval. */
 export async function getPendingEbooks(page: number, pageSize = 20): Promise<PendingEbookQueue> {
   const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   const response = await fetch(`/api/platform-super-admin/ebook-approvals?${query.toString()}`, { credentials: "include", cache: "no-store" });
@@ -77,7 +78,7 @@ export async function getEbookApprovalReview(trainingId: string, sectionId: stri
 
 export async function reviewEbook(trainingId: string, sectionId: string, lessonId: string, decision: EbookReviewDecision): Promise<unknown> {
   const path = [trainingId, sectionId, lessonId].map(encodeURIComponent).join("/");
-  const response = await fetch(`/api/platform-super-admin/ebook-approvals/${path}/review`, {
+  const response = await fetch(`/api/platform-super-admin/ebook-approvals/${path}`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },

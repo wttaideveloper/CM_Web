@@ -18,14 +18,26 @@ function isStringArray(value: unknown): value is string[] {
 function isNullableString(value: unknown): value is string | null { return value === null || typeof value === "string"; }
 function isNullableFiniteNumber(value: unknown): value is number | null | undefined { return value === undefined || value === null || (typeof value === "number" && Number.isFinite(value)); }
 
-function normalizeEventRenderer(typeValue: unknown, rendererValue: unknown): string {
-  const raw = typeof rendererValue === "string" && rendererValue.trim() ? rendererValue : typeof typeValue === "string" ? typeValue : "text";
+function normalizeEventRenderer(typeValue: unknown, rendererValue: unknown, legacyRendererValue?: unknown): string {
+  const genericTextRenderers = new Set(["text", "text_input", "short_text", "string"]);
+  const rawRenderer = typeof rendererValue === "string" ? rendererValue.trim() : "";
+  const rawLegacyRenderer = typeof legacyRendererValue === "string" ? legacyRendererValue.trim() : "";
+  const rawType = typeof typeValue === "string" ? typeValue.trim() : "";
+  const raw =
+    rawRenderer && !genericTextRenderers.has(rawRenderer.toLowerCase().replace(/[\s-]+/g, "_"))
+      ? rawRenderer
+      : rawLegacyRenderer && !genericTextRenderers.has(rawLegacyRenderer.toLowerCase().replace(/[\s-]+/g, "_"))
+        ? rawLegacyRenderer
+        : rawRenderer || rawType || "text";
   const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
   const aliases: Record<string, string> = {
-    short_text: "text", text_input: "text", long_text: "textarea", rich_text_editor: "rich_text",
-    dropdown: "select", radio_group: "radio", checkbox_group: "multi_select", reference_url: "url",
+    short_text: "text", text_input: "text", long_text: "textarea",
+    rich_text_editor: "rich_text", richtext: "rich_text", formatted_text: "rich_text", html: "rich_text", rich_text_field: "rich_text", wysiwyg: "rich_text",
+    dropdown: "select", radio_group: "radio", checkbox_group: "multi_select", multiselect: "multi_select", reference_url: "url",
     url_input: "url", additional_images: "media_upload", image_uploader: "media_upload",
-    supporting_document: "file_upload", document_uploader: "file_upload", video_input: "video",
+    supporting_document: "file_upload", document_uploader: "file_upload", video_input: "video", video_uploader: "video",
+    tag_input: "tags", time_picker: "time", date_picker: "date", date_input: "date",
+    number_input: "number", numeric_input: "number",
     ticket_type_list: "ticket_types", session_list: "sessions", registration_question_list: "registration_fields",
   };
   return aliases[normalized] ?? normalized;
@@ -81,7 +93,7 @@ export function normalizeEventFormContract(value: unknown): unknown {
       is_enabled: section.is_enabled !== false && section.enabled !== false,
       fields: Array.isArray(section.fields) ? section.fields.filter(isRecord).map((field, fieldIndex) => {
         const typeValue = typeof field.type === "string" ? field.type : field.field_type;
-        const renderer = normalizeEventRenderer(typeValue, field.renderer);
+        const renderer = normalizeEventRenderer(typeValue, field.renderer, field.legacy_renderer);
         const rawStableKey = typeof field.stable_key === "string" ? field.stable_key : typeof field.key === "string" ? field.key : null;
         const declaredKey = canonicalFieldKey(field.core_key ?? field.stable_key ?? field.key);
         const rendererCoreKey = renderer === "ticket_types" ? "ticket_types" : renderer === "sessions" ? "sessions" : renderer === "registration_fields" ? "registration_questions" : renderer === "media_upload" && declaredKey === "primary_image" ? "primary_image" : null;

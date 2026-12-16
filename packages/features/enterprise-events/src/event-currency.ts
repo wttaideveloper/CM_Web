@@ -184,8 +184,13 @@ export function hasEventMonetaryValues(values: CreateEventFormValues, policy: Ev
 }
 
 /** Validates the active create payload without changing the backend contract. */
-export function validateEventCurrencies(values: CreateEventFormValues, policy: EventCurrencyPolicy): Record<string, string[]> {
+export function validateEventCurrencies(
+  values: CreateEventFormValues,
+  policy: EventCurrencyPolicy,
+  activeCurrencyCodes?: readonly string[],
+): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
+  const activeCurrencies = activeCurrencyCodes ? new Set(activeCurrencyCodes) : null;
   const entries: Array<{ key: string; currency: string; hasValue: boolean }> = [];
   const paid = values.pricing_type === "paid";
   if (paid && policy.baseEnabled) entries.push({ key: "currency", currency: values.currency.trim(), hasValue: true });
@@ -200,6 +205,7 @@ export function validateEventCurrencies(values: CreateEventFormValues, policy: E
     if (!entry.hasValue && !entry.currency) continue;
     const root = entry.key.split(".")[0];
     if (!entry.currency) errors[root] = [paid ? "Select a currency for this Event price." : "Select a shared service currency."];
+    else if (activeCurrencies && !activeCurrencies.has(entry.currency)) errors[root] = ["Choose a currently available currency for this price."];
     else if (expected && entry.currency !== expected) errors[root] = [paid ? EVENT_CURRENCY_MISMATCH_ERROR : EVENT_SERVICE_CURRENCY_MISMATCH_ERROR];
   }
   return errors;

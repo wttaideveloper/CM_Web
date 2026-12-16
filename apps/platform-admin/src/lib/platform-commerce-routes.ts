@@ -7,6 +7,10 @@ export const platformCommerceSections = [
   "refunds",
   "settlements",
   "invoices",
+  "agreements",
+  "subscriptions",
+  "coupons",
+  "coupons",
   "reports",
 ] as const;
 

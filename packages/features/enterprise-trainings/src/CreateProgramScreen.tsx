@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { listCurrencies } from "@ihp/commerce";
 import { useCurrentEnterprise, useTenant } from "@ihp/enterprise-runtime";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,6 +28,16 @@ export default function CreateProgramScreen({ mode = "create", initialProgram }:
   const queryClient = useQueryClient();
   const { tenantId } = useTenant();
   const { enterpriseId } = useCurrentEnterprise();
+  const currenciesQuery = useQuery({
+    queryKey: ["program-currencies"],
+    queryFn: () => listCurrencies(),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const activeCurrencyCodes = useMemo(
+    () => currenciesQuery.data?.items.filter((currency) => currency.is_active).map((currency) => currency.code) ?? [],
+    [currenciesQuery.data],
+  );
   const [activeStep, setActiveStep] = useState(0);
   const [initialValues] = useState(() => (initialProgram ? programToFormValues(initialProgram) : createEmptyProgramForm()));
   const [values, setValues] = useState<CreateProgramFormValues>(() => (initialProgram ? programToFormValues(initialProgram) : createEmptyProgramForm()));
@@ -66,9 +77,9 @@ export default function CreateProgramScreen({ mode = "create", initialProgram }:
     onError: (error) => {
       if (error instanceof ProgramsApiError) {
         setErrors((current) => ({ ...current, ...error.fieldErrors }));
-        setSubmitError(error.status === 401 || error.status === 403 ? "Your session cannot save this program. Please sign in again." : error.message);
+        setSubmitError(error.status === 401 || error.status === 403 ? "Your session cannot save this program. Please sign in again." : "The program couldn't be saved. Please try again.");
       } else {
-        setSubmitError(error instanceof Error ? error.message : "Unable to save program.");
+        setSubmitError("The program couldn't be saved. Please try again.");
       }
     },
   });
@@ -79,7 +90,13 @@ export default function CreateProgramScreen({ mode = "create", initialProgram }:
     setSubmitError(null);
   };
 
-  const allErrors = useMemo(() => validateProgramForm(values), [values]);
+  const allErrors = useMemo(() => {
+    const nextErrors = validateProgramForm(values);
+    if (values.price.trim() && values.currency.trim() && currenciesQuery.data && !activeCurrencyCodes.includes(values.currency.trim())) {
+      nextErrors.currency = ["Choose a currently available currency."];
+    }
+    return nextErrors;
+  }, [activeCurrencyCodes, currenciesQuery.data, values]);
   const isDirty = JSON.stringify(values) !== JSON.stringify(initialValues);
   const continueToNext = () => {
     const currentFields = stepFields[activeStep] ?? [];
@@ -93,6 +110,10 @@ export default function CreateProgramScreen({ mode = "create", initialProgram }:
   };
   const submit = () => {
     if (mode === "edit" && !isDirty) return;
+    if (values.price.trim() && (currenciesQuery.isPending || currenciesQuery.isError || !currenciesQuery.data || activeCurrencyCodes.length === 0)) {
+      setSubmitError("Currently available currencies couldn't be checked. Try again before saving.");
+      return;
+    }
     if (Object.keys(allErrors).length > 0) {
       setErrors(allErrors);
       setSubmitError("Review the highlighted fields before saving.");
@@ -103,6 +124,10 @@ export default function CreateProgramScreen({ mode = "create", initialProgram }:
     saveMutation.mutate();
   };
   const submitForApproval = () => {
+    if (values.price.trim() && (currenciesQuery.isPending || currenciesQuery.isError || !currenciesQuery.data || activeCurrencyCodes.length === 0)) {
+      setSubmitError("Currently available currencies couldn't be checked. Try again before saving.");
+      return;
+    }
     if (Object.keys(allErrors).length > 0) {
       setErrors(allErrors);
       setSubmitError("Review the highlighted fields before submitting for approval.");

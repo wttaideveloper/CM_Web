@@ -37,12 +37,22 @@ function assertCommerceRoutes(rewrites: readonly Rewrite[], backendBase: string,
 }
 
 test("Platform Admin forwards all Commerce resource roots and nested paths", async () => {
-  const rewrites = await getRewrites("../../../../apps/platform-admin/next.config.ts");
-  assertCommerceRoutes(rewrites, "https://chat.wisdomtooth.tech/api/v1");
+  const previous = { auth: process.env.AUTH_API_BASE_URL, chat: process.env.CHAT_API_BASE_URL };
+  process.env.AUTH_API_BASE_URL = "https://auth.example.test/api/v1";
+  process.env.CHAT_API_BASE_URL = "https://chat.example.test/api/v1";
+
+  try {
+    const rewrites = await getRewrites("../../../../apps/platform-admin/next.config.ts");
+    assertCommerceRoutes(rewrites, "https://chat.example.test/api/v1");
+  } finally {
+    restoreEnv("AUTH_API_BASE_URL", previous.auth);
+    restoreEnv("CHAT_API_BASE_URL", previous.chat);
+  }
 });
 
 test("Enterprise Admin keeps non-Payments rewrites and uses its BFF instead of rewriting Payments", async () => {
-  const previousChatBaseUrl = process.env.CHAT_API_BASE_URL;
+  const previous = { auth: process.env.AUTH_API_BASE_URL, chat: process.env.CHAT_API_BASE_URL };
+  process.env.AUTH_API_BASE_URL = "https://auth.example.test/api/v1";
   process.env.CHAT_API_BASE_URL = "https://chat.example.test/api/v1";
 
   try {
@@ -50,7 +60,12 @@ test("Enterprise Admin keeps non-Payments rewrites and uses its BFF instead of r
     assertCommerceRoutes(rewrites, "https://chat.example.test/api/v1", enterpriseRewrittenResources);
     assert.equal(rewrites.some((rewrite) => rewrite.source === "/api/v1/payments" || rewrite.source === "/api/v1/payments/:path*"), false);
   } finally {
-    if (previousChatBaseUrl === undefined) delete process.env.CHAT_API_BASE_URL;
-    else process.env.CHAT_API_BASE_URL = previousChatBaseUrl;
+    restoreEnv("AUTH_API_BASE_URL", previous.auth);
+    restoreEnv("CHAT_API_BASE_URL", previous.chat);
   }
 });
+
+function restoreEnv(key: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}

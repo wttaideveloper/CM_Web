@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isInternalUserRole, useAuth } from "@ihp/auth";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -207,6 +208,8 @@ export default function EventDetailsScreen() {
 }
 
 function EventDetailsContent() {
+  const { roles } = useAuth();
+  const blogTabReadOnly = isInternalUserRole(roles?.tenantRole);
   const { eventId } = useParams<{ eventId: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -417,6 +420,7 @@ function EventDetailsContent() {
               { label: "Event Name", value: event.title },
               { label: "Description", value: event.description },
               { label: "Category", value: event.category },
+              { label: "Tax Class", value: event.tax_class || "N/A" },
               { label: "Subcategory", value: event.subcategory },
               { label: "Status", value: event.status },
               { label: "Enterprise Name", value: event.enterprise_name ?? "Tenant-owned" },
@@ -608,7 +612,7 @@ function EventDetailsContent() {
       {effectiveActiveTab === "fulfilment" ? <EventFulfilmentSection eventId={event.id} /> : null}
       {effectiveActiveTab === "blogs" && eventBlogsActive ? (
         <section id="event-blogs-panel" role="tabpanel" aria-labelledby="event-blogs-tab" className="mt-6">
-          <ContextualModuleBlogsTab module="events" entityId={event.id} entityTitle={event.title} />
+          <ContextualModuleBlogsTab module="events" entityId={event.id} entityTitle={event.title} entityCategory={event.category || (((event as unknown) as Record<string, unknown>).category_name as string) || null} readOnly={blogTabReadOnly} />
         </section>
       ) : null}
     </div>

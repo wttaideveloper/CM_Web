@@ -1,12 +1,21 @@
 import type { CommerceJsonValue } from "./common.types";
 
+/** Safe structured fields exposed from an API error detail object. */
+export interface CommerceErrorDetail {
+  readonly code?: string;
+  readonly message?: string;
+  readonly missing?: readonly string[];
+}
+
 /** HTTP error that preserves the backend status without exposing response headers or credentials. */
 export class CommerceApiError extends Error {
   readonly status: number;
+  readonly errorDetail: CommerceErrorDetail | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, errorDetail: CommerceErrorDetail | null = null) {
     super(message);
     this.status = status;
+    this.errorDetail = errorDetail;
     this.name = "CommerceApiError";
   }
 }
@@ -24,18 +33,61 @@ function readString(value: CommerceJsonValue | undefined): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-async function readErrorMessage(response: Response): Promise<string> {
+function isStringArray(value: CommerceJsonValue | undefined): value is readonly string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function readStructuredErrorDetail(body: CommerceJsonValue | null): CommerceErrorDetail | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const detail = (body as { readonly [key: string]: CommerceJsonValue }).detail;
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
+  const record = detail as { readonly [key: string]: CommerceJsonValue };
+  const code = readString(record.code);
+  const message = readString(record.message);
+  const missing = isStringArray(record.missing) ? record.missing : undefined;
+  if (code === null && message === null && missing === undefined) return null;
+  return {
+    ...(code === null ? {} : { code }),
+    ...(message === null ? {} : { message }),
+    ...(missing === undefined ? {} : { missing }),
+  };
+}
+
+function readValidationErrorMessage(value: CommerceJsonValue | undefined): string | null {
+  if (!Array.isArray(value)) return null;
+  const messages: string[] = [];
+  for (const item of value.slice(0, 5)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as { readonly [key: string]: CommerceJsonValue };
+    const message = readString(record.msg);
+    if (!message) continue;
+    const location = Array.isArray(record.loc)
+      ? record.loc.slice(0, 6).filter((part): part is string | number => typeof part === "string" || typeof part === "number").map(String)
+      : [];
+    messages.push(`${location.length ? `${location.join(".")}: ` : ""}${message.slice(0, 200)}`);
+  }
+  return messages.length ? messages.join("; ") : null;
+}
+
+async function readError(response: Response): Promise<{ message: string; detail: CommerceErrorDetail | null }> {
   const body = await response.json().catch(() => null) as CommerceJsonValue | null;
   if (body && typeof body === "object" && !Array.isArray(body)) {
     const record = body as { detail?: CommerceJsonValue; message?: CommerceJsonValue; title?: CommerceJsonValue };
-    return readString(record.detail) ?? readString(record.message) ?? readString(record.title) ?? safeErrorMessage(response.status);
+    const detail = readStructuredErrorDetail(body);
+    return {
+      message: detail?.message ?? readString(record.detail) ?? readValidationErrorMessage(record.detail) ?? readString(record.message) ?? readString(record.title) ?? safeErrorMessage(response.status),
+      detail,
+    };
   }
-  return safeErrorMessage(response.status);
+  return { message: safeErrorMessage(response.status), detail: null };
 }
 
 /** Converts a Commerce response into typed JSON or a status-preserving API error. */
 export async function readCommerceResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new CommerceApiError(response.status, await readErrorMessage(response));
+  if (!response.ok) {
+    const error = await readError(response);
+    throw new CommerceApiError(response.status, error.message, error.detail);
+  }
 
   try {
     return await response.json() as T;

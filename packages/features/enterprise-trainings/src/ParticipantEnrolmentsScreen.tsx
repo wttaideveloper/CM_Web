@@ -99,7 +99,7 @@ export function ParticipantEnrolmentsScreen() {
                   ) : null}
                   {trainingId ? (
                     <div className="flex items-center gap-2">
-                      {certificateUrl ? <a href={certificateUrl} target="_blank" rel="noreferrer" className="h-8 rounded-full border border-[#1f6a58] px-4 py-2 text-xs font-bold text-[#1f6a58]">Certificate</a> : null}
+                      {certificateUrl ? <a href={certificateUrl} target="_blank" rel="noopener noreferrer" className="h-8 rounded-full border border-[#1f6a58] px-4 py-2 text-xs font-bold text-[#1f6a58]">Certificate</a> : null}
                       <a href={`/admin/trainings/${trainingId}`} className="h-8 rounded-full bg-[#1f6a58] px-4 py-2 text-xs font-bold text-white">View</a>
                     </div>
                   ) : null}

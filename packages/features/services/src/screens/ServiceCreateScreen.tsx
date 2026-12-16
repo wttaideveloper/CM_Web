@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 
 import { createDynamicAttribute } from "@ihp/attributes";
 import { getEnterpriseLocations, getEnterprises, type EnterpriseDto, type EnterpriseLocationDto } from "@ihp/enterprises";
-import { formatCurrency } from "@ihp/shared";
+import { MoneyCell } from "@ihp/ui";
+import { getTaxClassCatalog, listCurrencies } from "@ihp/commerce";
 
 import { createService } from "../services/service.service";
 import { SERVICE_CATEGORY_OPTIONS } from "../constants/service-category-options";
@@ -56,12 +58,6 @@ const deliveryFormatOptions = [
   { value: "in_person", label: "In-person" },
   { value: "virtual", label: "Virtual (Zoom)" },
   { value: "hybrid", label: "Hybrid" },
-];
-
-const currencyOptions = [
-  { value: "USD", label: "USD ($)" },
-  { value: "INR", label: "INR (₹)" },
-  { value: "EUR", label: "EUR (€)" },
 ];
 
 const cancellationPolicyOptions = [
@@ -181,6 +177,8 @@ export default function ServiceCreateScreen({
   enterpriseLocationsLoader = getEnterpriseLocations,
 }: ServiceCreateScreenProps = {}) {
   const router = useRouter();
+  const currenciesQuery = useQuery({ queryKey: ["service-currencies"], queryFn: () => listCurrencies(), retry: false, staleTime: 30_000 });
+  const currencyOptions: { value: string; label: string }[] = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => ({ value: currency.code, label: currency.code })) ?? [];
   const isEnterpriseAdmin = mode === "enterprise-admin";
   const [activeTab, setActiveTab] = useState(tabs[0]);
   const [weekdays, setWeekdays] = useState(initialWeekdays);
@@ -198,6 +196,9 @@ export default function ServiceCreateScreen({
   const [deliveryFormat, setDeliveryFormat] = useState("");
   const [packagePrice, setPackagePrice] = useState("");
   const [currency, setCurrency] = useState("");
+  const [taxClass, setTaxClass] = useState("");
+  const taxClassesQuery = useQuery({ queryKey: ["commerce-tax-class-catalog"], queryFn: () => getTaxClassCatalog(), retry: false, staleTime: 30_000 });
+  const taxClassOptions = taxClassesQuery.data?.items ?? [];
   const [cancellationPolicy, setCancellationPolicy] = useState("");
   const [customAttributes, setCustomAttributes] = useState<CustomAttributeRow[]>([]);
   const [enterpriseOptions, setEnterpriseOptions] = useState<EnterpriseOption[]>([]);
@@ -282,7 +283,7 @@ export default function ServiceCreateScreen({
       setEnterpriseOptions(data);
       setEnterpriseId((current) => current || data[0]?.id || "");
     } catch (fetchError) {
-      setError(fetchError instanceof Error ? fetchError.message : "Unable to load enterprises.");
+      setError("Enterprise information couldn't be loaded. Please try again.");
       setEnterpriseOptions([]);
     } finally {
       setIsLoadingEnterprises(false);
@@ -306,9 +307,7 @@ export default function ServiceCreateScreen({
       setLocationOptions(data);
     } catch (fetchError) {
       setLocationOptions([]);
-      setLocationError(
-        fetchError instanceof Error ? fetchError.message : "Unable to load locations.",
-      );
+      setLocationError("Location information couldn't be loaded. Please try again.");
     } finally {
       setIsLoadingLocations(false);
     }
@@ -395,6 +394,27 @@ export default function ServiceCreateScreen({
       return;
     }
 
+    if (parsedPrice > 0) {
+      if (!taxClassesQuery.data || taxClassesQuery.isError || taxClassesQuery.isPending) {
+        setError("Tax requirements couldn't be checked. Try again before creating this paid service.");
+        return;
+      }
+      if (taxClassesQuery.data.require_tax_class && !taxClass.trim()) {
+        setError("Choose a tax class before creating this paid service.");
+        return;
+      }
+    }
+
+    if (currenciesQuery.isPending || currenciesQuery.isError || !currenciesQuery.data || currencyOptions.length === 0) {
+      setError("Available currencies couldn't be checked. Please try again before saving.");
+      return;
+    }
+
+    if (trimmedCurrency && !currencyOptions.some((option) => option.value === trimmedCurrency)) {
+      setError("Choose a currently available currency before saving.");
+      return;
+    }
+
     if (isSubmitting) {
       return;
     }
@@ -420,6 +440,7 @@ export default function ServiceCreateScreen({
         ...(trimmedDeliveryFormat ? { delivery_format: trimmedDeliveryFormat } : {}),
         ...(parsedPackagePrice !== undefined ? { package_price: parsedPackagePrice } : {}),
         ...(trimmedCurrency ? { currency: trimmedCurrency } : {}),
+        ...(taxClass.trim() ? { tax_class: taxClass.trim() } : {}),
         ...(trimmedCancellationPolicy ? { cancellation_policy: trimmedCancellationPolicy } : {}),
         availability_schedule: availabilitySchedule,
       });
@@ -450,7 +471,7 @@ export default function ServiceCreateScreen({
       router.push(redirectTo || (isEnterpriseAdmin ? "/admin/services" : "/services"));
     } catch (submitError) {
       console.error(submitError);
-      setError(submitError instanceof Error ? submitError.message : "Unable to create service.");
+      setError("The service couldn't be created. Please check the details and try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -704,17 +725,36 @@ export default function ServiceCreateScreen({
                 <select
                   className={selectClass()}
                   value={currency}
+                  disabled={currenciesQuery.isPending || currenciesQuery.isError}
                   onChange={(event) =>
                     setCurrency(resolveOptionValue(event.target.value, currencyOptions))
                   }
                 >
                   <option value="">Select currency</option>
+                  {currency && !currencyOptions.some((option) => option.value === currency) ? (
+                    <option value={currency} disabled>{currency} — currently unavailable</option>
+                  ) : null}
                   {currencyOptions.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>
                   ))}
                 </select>
+                {currenciesQuery.isPending ? <span role="status" className="mt-1 block text-xs text-[#52736a]">Loading available currencies...</span> : null}
+                {currenciesQuery.isError ? <span role="alert" className="mt-1 block text-xs text-[#b42318]">Available currencies couldn't be loaded. <button type="button" onClick={() => void currenciesQuery.refetch()} className="underline">Try again</button></span> : null}
+                {!currenciesQuery.isPending && !currenciesQuery.isError && currenciesQuery.data && currencyOptions.length === 0 ? <span role="alert" className="mt-1 block text-xs text-[#b42318]">No currencies are currently available. Contact your administrator.</span> : null}
+              </label>
+              <label className="block">
+                <FieldLabel>Tax class{taxClassesQuery.data?.require_tax_class && Number(servicePrice) > 0 ? " *" : ""}</FieldLabel>
+                <select className={selectClass()} value={taxClass} disabled={taxClassesQuery.isPending || taxClassesQuery.isError} onChange={(event) => setTaxClass(event.target.value)}>
+                  <option value="">Select tax class</option>
+                  {taxClass && !taxClassOptions.some((option) => option.code === taxClass) ? <option value={taxClass}>Previously selected class unavailable</option> : null}
+                  {taxClassOptions.map((option) => (
+                    <option key={option.code} value={option.code}>{option.name}</option>
+                  ))}
+                </select>
+                {taxClassesQuery.isPending ? <span role="status" className="mt-1 block text-xs text-[#52736a]">Loading tax classes...</span> : null}
+                {taxClassesQuery.isError ? <span role="alert" className="mt-1 block text-xs text-[#b42318]">Tax classes couldn't be loaded. <button type="button" onClick={() => void taxClassesQuery.refetch()} className="underline">Try again</button></span> : null}
               </label>
               <label className="block">
                 <FieldLabel>Session Price*</FieldLabel>
@@ -1006,7 +1046,7 @@ export default function ServiceCreateScreen({
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Price</p>
                   <p className="mt-1 text-sm font-semibold text-[#06201c]">
                     {isServicePriceValid
-                      ? formatCurrency(parsedServicePrice, currency)
+                      ? <MoneyCell value={servicePrice} currency={currency} />
                       : "Not provided"}
                   </p>
                 </div>

@@ -10,6 +10,7 @@ import { formatCurrency } from "@ihp/shared";
 
 import { activateProduct, deactivateProduct, getProductById } from "../services/product.service";
 import type { ProductDto } from "../types/product.types";
+import { parseProductImages, isVideoMedia, isImageMedia } from "../utils/product-image.utils";
 import type { ProductDetailsScreenProps } from "../types/product-screen-config.types";
 import { ProductReviewsSummary } from "./ProductReviewsSummary";
 
@@ -55,11 +56,14 @@ function formatMaybeNumber(value: number | undefined, suffix = "") {
   return `${value}${suffix}`;
 }
 
-function ProductImagePreview({ src, alt }: { src: string; alt: string }) {
-  const [hasError, setHasError] = useState(false);
-  const hasImage = Boolean(src.trim()) && !hasError;
+function ProductGalleryPreview({ images, productName }: { images: string[]; productName: string }) {
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
 
-  if (!hasImage) {
+  const activeIndex = Math.max(0, Math.min(selectedIdx, images.length - 1));
+  const activeImage = images[activeIndex];
+
+  if (!activeImage || images.length === 0) {
     return (
       <div
         className="flex h-full min-h-[260px] w-full items-center justify-center rounded-2xl border border-[#dcebe2] bg-[linear-gradient(180deg,#eff8f2,#e3f2e8)] shadow-sm"
@@ -69,21 +73,79 @@ function ProductImagePreview({ src, alt }: { src: string; alt: string }) {
           backgroundSize: "24px 24px, 100% 100%",
         }}
       >
-        <div className="rounded-2xl border border-[#cfe3d7] bg-white/70 px-5 py-4 text-center text-[#1f6a58] shadow-sm backdrop-blur-sm">
-          <span className="text-sm font-bold">No image available</span>
+        <div className="rounded-2xl border border-[#cfe3d7] bg-white/80 px-5 py-4 text-center text-[#1f6a58] shadow-sm backdrop-blur-sm">
+          <span className="text-sm font-bold">No media available</span>
         </div>
       </div>
     );
   }
 
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={alt}
-      className="max-h-[300px] w-full rounded-2xl border border-[#e1ebe6] object-cover shadow-sm"
-      onError={() => setHasError(true)}
-    />
+    <div className="space-y-3">
+      <div className="relative overflow-hidden rounded-2xl border border-[#e1ebe6] bg-[#f8fafc] shadow-sm">
+        {brokenUrls[activeImage] ? (
+          <div className="flex h-[260px] w-full items-center justify-center text-sm text-[#b42318]">
+            Media failed to load. The file may be unsupported or truncated.
+          </div>
+        ) : isVideoMedia(activeImage) ? (
+          <video
+            src={activeImage}
+            controls
+            playsInline
+            className="max-h-[380px] w-full object-contain bg-black"
+            onError={() => setBrokenUrls((prev) => ({ ...prev, [activeImage]: true }))}
+          />
+        ) : (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img
+            src={activeImage}
+            alt={productName}
+            className="max-h-[380px] w-full object-contain bg-white"
+            onError={() => setBrokenUrls((prev) => ({ ...prev, [activeImage]: true }))}
+          />
+        )}
+        <span className="absolute left-3 top-3 rounded-full bg-[#1f6a58] px-3 py-1 text-xs font-bold text-white shadow-sm">
+          {activeIndex === 0 ? "Primary Media" : `Media ${activeIndex + 1}`}
+        </span>
+      </div>
+
+      {images.length > 1 && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {images.map((img, idx) => (
+            <button
+              key={`${img.slice(0, 32)}-${idx}`}
+              type="button"
+              onClick={() => setSelectedIdx(idx)}
+              aria-label={`Select media ${idx + 1}`}
+              className={`relative h-16 w-16 overflow-hidden rounded-xl border-2 transition-all ${
+                activeIndex === idx
+                  ? "border-[#1f6a58] ring-2 ring-[#1f6a58]/30"
+                  : "border-[#d7e5df] opacity-70 hover:opacity-100"
+              }`}
+            >
+              {brokenUrls[img] ? (
+                <div className="flex h-full w-full items-center justify-center text-[8px] text-[#b42318]">!</div>
+              ) : isVideoMedia(img) ? (
+                <video src={img} muted preload="metadata" className="h-full w-full object-cover" />
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={img}
+                  alt={`Thumbnail ${idx + 1}`}
+                  className="h-full w-full object-cover"
+                  onError={() => setBrokenUrls((prev) => ({ ...prev, [img]: true }))}
+                />
+              )}
+              {isVideoMedia(img) && (
+                <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 py-0.5 text-[8px] font-bold text-white">
+                  ▶
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -317,7 +379,7 @@ export default function ProductDetailsScreen({
         <div className="flex flex-wrap gap-3">
           {!readOnly ? <Link
             href={`${editHrefBase}/${product.id}/edit`}
-            className="inline-flex h-12 items-center rounded-full border border-[#d7e5df] bg-white px-5 text-sm font-bold text-[#1f6a58] shadow-sm"
+            className="inline-flex h-12 items-center rounded-full border border-[#d7e5df] bg-white px-5 text-sm font-bold text-[#1f6a58] shadow-sm transition-colors hover:bg-[#f4faf7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
           >
             Edit Product
           </Link> : null}
@@ -326,7 +388,7 @@ export default function ProductDetailsScreen({
               type="button"
               onClick={() => void handleActivate()}
               disabled={isTogglingStatus}
-              className="inline-flex h-12 items-center rounded-full border border-[#d7e5df] bg-white px-5 text-sm font-bold text-[#16825b] shadow-sm disabled:opacity-60"
+              className="inline-flex h-12 items-center rounded-full border border-[#d7e5df] bg-white px-5 text-sm font-bold text-[#16825b] shadow-sm transition-colors hover:bg-[#f4faf7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] disabled:opacity-60"
             >
               Activate
             </button>
@@ -335,14 +397,14 @@ export default function ProductDetailsScreen({
               type="button"
               onClick={() => void handleDeactivate()}
               disabled={isTogglingStatus}
-              className="inline-flex h-12 items-center rounded-full border border-[#efd4d1] bg-white px-5 text-sm font-bold text-[#b42318] shadow-sm disabled:opacity-60"
+              className="inline-flex h-12 items-center rounded-full border border-[#efd4d1] bg-white px-5 text-sm font-bold text-[#b42318] shadow-sm transition-colors hover:bg-[#fff1f0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b42318] disabled:opacity-60"
             >
               Deactivate
             </button>
           ) : null}
           <Link
             href={listHref}
-            className="inline-flex h-12 items-center rounded-full border border-[#d7e5df] bg-white px-5 text-sm font-bold text-[#1f6a58] shadow-sm"
+            className="inline-flex h-12 items-center rounded-full border border-[#d7e5df] bg-white px-5 text-sm font-bold text-[#1f6a58] shadow-sm transition-colors hover:bg-[#f4faf7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
           >
             Back to Products
           </Link>
@@ -422,10 +484,13 @@ export default function ProductDetailsScreen({
 
         <div className="mt-4">
           <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">
-            Product Image
+            Product Media
           </p>
           <div className="mt-2">
-            <ProductImagePreview src={productImage} alt={product.product_name || "Product image"} />
+            <ProductGalleryPreview
+              images={parseProductImages(product.product_images)}
+              productName={product.product_name || "Product image"}
+            />
           </div>
         </div>
       </section>
@@ -446,26 +511,44 @@ export default function ProductDetailsScreen({
           <p className="mt-4 text-sm text-[#52736a]">No additional attributes added yet.</p>
         ) : (
           <div className="mt-4 grid gap-4 md:grid-cols-2">
-            {dynamicAttributes.map((attribute) => (
-              <div
-                key={attribute.id}
-                className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 shadow-sm"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-bold text-[#06201c]">
-                      {attribute.attribute_name || "Unnamed attribute"}
-                    </p>
-                    <p className="mt-1 text-sm text-[#52736a]">
-                      {attribute.attribute_value || "N/A"}
-                    </p>
+            {dynamicAttributes.map((attribute) => {
+              const mediaImage = attribute.media?.find((item) => item.type === "image");
+              const imageUrl =
+                mediaImage?.url ||
+                (attribute.attribute_type === "image" || isImageMedia(attribute.attribute_value)
+                  ? attribute.attribute_value
+                  : "");
+              const isImage = Boolean(imageUrl);
+              return (
+                <div
+                  key={attribute.id}
+                  className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 shadow-sm"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-[#06201c]">
+                        {attribute.attribute_name || "Unnamed attribute"}
+                      </p>
+                      {isImage ? (
+                        <div className="mt-2 overflow-hidden rounded-xl border border-[#e1ebe6] bg-[#f8fafc]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={imageUrl}
+                            alt={attribute.attribute_name || "Attribute image"}
+                            className="h-32 w-full object-cover"
+                            onError={(e) => { (e.currentTarget as HTMLElement).style.display = "none"; }}
+                          />
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-sm text-[#52736a]">
+                          {attribute.attribute_value || "N/A"}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                  <span className="rounded-full bg-[#e8f6ee] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.08em] text-[#16825b]">
-                    {attribute.attribute_type || "unknown"}
-                  </span>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

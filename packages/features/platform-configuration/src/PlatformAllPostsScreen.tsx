@@ -17,16 +17,36 @@ import {
   unpublishAdminBlogPost,
   updateAdminBlogPost,
   uploadBlogAsset,
-  sanitizeBlogPostHtml,
   type BlogForm,
   type BlogFormField,
   type BlogHistoryItem,
   type BlogKind,
+  type BlogLinkedEntity,
   type BlogCustomFieldValue,
   type BlogManageDetail,
   type BlogManageItem,
+  type BlogModuleKey,
+  blogMediaUrls,
+  filterBlogCustomFieldValuesForAudience,
+  isBlogFormTypeCompatible,
+  normalizeBlogFieldType,
+  resolveActiveBlogForm,
+  serializeBlogCustomFieldValues,
+  validateBlogCustomFieldValues,
 } from "@ihp/shared";
 import { getPlatformEnterprises } from "@ihp/platform-enterprises";
+import {
+  BlogCustomFieldsRenderer,
+  BlogFormFieldsDisplay,
+  SafeRichText,
+} from "@ihp/enterprise-dashboard";
+
+import { resolvePlatformReviewAssetUrl } from "./blog-review-assets";
+import {
+  canSuperAdminMutatePost,
+  matchesBlogPostSourceFilter,
+  type BlogPostSourceFilter,
+} from "./platform-blog-governance";
 
 type PostStatus =
   | "Published"
@@ -52,11 +72,14 @@ interface Post {
   customFields?: Record<string, BlogCustomFieldValue>;
   formId?: string | null;
   formVersion?: number | null;
+  form?: BlogForm | null;
   createdAt: string;
   updatedAt: string;
   pinned: boolean;
   authorType?: string;
   enterpriseId?: string | null;
+  module?: BlogModuleKey | null;
+  linkedEntity?: BlogLinkedEntity | null;
 }
 
 interface CreatePostFormState {
@@ -67,7 +90,7 @@ interface CreatePostFormState {
   content: string;
   coverImageUrl: string;
   tags: string;
-  customFields: Record<string, string>;
+  customFields: Record<string, BlogCustomFieldValue>;
 }
 
 const EMPTY_CREATE_STATE: CreatePostFormState = {
@@ -106,15 +129,15 @@ const toDisplayPost = (post: BlogManageItem | BlogManageDetail): Post => ({
   customFields: "custom_fields" in post ? (post.custom_fields as Record<string, BlogCustomFieldValue>) : undefined,
   formId: "form_id" in post && typeof post.form_id === "string" ? post.form_id : null,
   formVersion: "form_version" in post && typeof post.form_version === "number" ? post.form_version : null,
+  form: "form" in post && post.form ? (post.form as BlogForm) : null,
   createdAt: "created_at" in post && typeof post.created_at === "string" ? post.created_at : post.updated_at,
   updatedAt: post.updated_at,
   pinned: post.is_pinned,
   authorType: "author_type" in post && post.author_type ? post.author_type : ("enterprise_id" in post && post.enterprise_id ? "merchant" : "platform"),
   enterpriseId: "enterprise_id" in post ? post.enterprise_id : null,
+  module: "module" in post ? post.module ?? null : null,
+  linkedEntity: "linked_entity" in post ? post.linked_entity ?? null : null,
 });
-
-const isPlatformPost = (post: Post): boolean =>
-  post.authorType === "platform" || (!post.enterpriseId && post.enterprise === "Platform Super Admin");
 
 const formatDate = (isoString: string): string => {
   const normalized = /^\d{4}-\d{2}-\d{2}T/.test(isoString) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(isoString) ? `${isoString}Z` : isoString;
@@ -130,119 +153,40 @@ const formatDate = (isoString: string): string => {
   });
 };
 
-const SYSTEM_FIELD_KEYS = new Set([
-  "post_type",
-  "type",
-  "title",
-  "post_title_slug",
-  "slug",
-  "excerpt",
-  "summary",
-  "short_summary",
-  "content",
-  "article_content",
-  "category",
-  "category_id",
-  "cover_image",
-  "cover_image_url",
-  "cover_image_file",
-  "tags",
-  "article_tags",
-  "status",
-  "kind",
-  "author",
-  "author_name",
-  "business_name",
-  "created_at",
-  "updated_at",
-  "published_at",
-  "is_pinned",
-  "is_live",
-]);
-
-function isSystemFieldKey(key: string): boolean {
-  return SYSTEM_FIELD_KEYS.has(key.replace(/^custom_fields\./, "").toLowerCase());
-}
-
-function friendlyFieldName(key: string): string {
-  const normalized = key.replace(/^custom_fields\./, "").toLowerCase();
-  const inferred = normalized.match(
-    /(?:^|_)((?:rich[_-]?text|multi[_-]?select|file[_-]?upload|media[_-]?upload|textarea|radio|select|number|date|time|url|text))(?:_|$)/
-  )?.[1];
-  const labels: Record<string, string> = {
-    url: "Reference URL",
-    date: "Date",
-    text: "Short Text",
-    time: "Time",
-    radio: "Radio Button",
-    number: "Number",
-    select: "Dropdown",
-    textarea: "Long Text",
-    rich_text: "Rich Text Field",
-    richtext: "Rich Text Field",
-    file_upload: "Supporting Document",
-    fileupload: "Supporting Document",
-    media_upload: "Additional Images",
-    mediaupload: "Additional Images",
-    multi_select: "Checkbox / Multi-select",
-    multiselect: "Checkbox / Multi-select",
-  };
-  if (inferred && labels[inferred]) return labels[inferred];
-  return key
-    .replace(/^custom_fields\./, "")
-    .replace(/_\d+$/, "")
-    .replace(/[_-]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
-function inferCustomFieldType(key: string): BlogFormField["type"] {
-  const normalized = key.replace(/^custom_fields\./, "").toLowerCase();
-  if (normalized.includes("media_upload") || normalized.includes("image")) return "media_upload";
-  if (normalized.includes("file_upload") || normalized.includes("document")) return "file_upload";
-  return "text";
-}
-
-function serializeConfiguredCustomFields(
-  values: Record<string, string>,
-  fields: BlogFormField[],
-): Record<string, BlogCustomFieldValue> {
-  const fieldByKey = new Map(fields.map((field) => [field.key, field]));
-  return Object.fromEntries(
-    Object.entries(values).filter(([key]) => key !== "supporting_documents" && key !== "supporting_document").map(([key, value]) => {
-      const fieldType = fieldByKey.get(key)?.type;
-      const isMedia = fieldType === "media_upload" || fieldType === "image" || fieldType === "image_list";
-      if (!isMedia) return [key, value];
-      const urls = value.split(",").map((item) => item.trim()).filter(Boolean);
-      return [key, urls.length > 1 ? urls : urls[0] ?? ""];
-    }),
-  );
+function toBlogKind(type: PostType): BlogKind {
+  return type === "News" ? "news" : type === "Blog & News" ? "both" : "blog";
 }
 
 function serializeSupportingDocuments(
-  values: Record<string, string>,
+  values: Record<string, BlogCustomFieldValue>,
   fields: BlogFormField[],
 ): Array<{ url: string; name: string }> | undefined {
   const field = fields.find((item) => item.key === "supporting_documents" || item.key === "supporting_document");
   if (!field) return undefined;
   const raw = values[field.key] ?? values.supporting_documents ?? values.supporting_document ?? "";
-  const urls = raw.split(",").map((item) => item.trim()).filter(Boolean);
+  const urls = blogMediaUrls(raw);
   return urls.length ? urls.map((url) => ({ url, name: url.split("/").pop() || "Supporting document" })) : undefined;
 }
 
-function sanitizeRichText(value: string): string {
-  return sanitizeBlogPostHtml(value);
+function serializeConfiguredCustomFields(
+  values: Record<string, BlogCustomFieldValue>,
+  fields: BlogFormField[],
+): Record<string, BlogCustomFieldValue> {
+  return Object.fromEntries(
+    Object.entries(serializeBlogCustomFieldValues(values, fields)).filter(
+      ([key]) => key !== "supporting_documents" && key !== "supporting_document",
+    ),
+  );
 }
 
-function renderContentHtml(value: string): string {
-  if (!value) return "<p class='italic text-slate-400'>No body content provided.</p>";
-  const hasHtml = /<[a-z][\s\S]*>/i.test(value);
-  if (!hasHtml) {
-    return value
-      .split(/\n{2,}/)
-      .map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`)
-      .join("");
-  }
-  return sanitizeRichText(value);
+function PostArticleBody({ content, className }: { content: string; className?: string }) {
+  return (
+    <SafeRichText
+      html={content}
+      className={className}
+      fallback={<span className="italic text-slate-400">No body content provided.</span>}
+    />
+  );
 }
 
 /**
@@ -251,18 +195,7 @@ function renderContentHtml(value: string): string {
  * Navigation: Content Management → Blogs & News → All Posts
  */
 function resolveImagePreviewUrl(url: string | null | undefined): string {
-  if (!url) return "";
-  if (url.startsWith("data:") || url.startsWith("blob:")) return url;
-  // Blog uploads are protected files: fetch them through the Blogs bridge, which allows only `cms/blogs/...` paths on the
-  // trusted API origin. (The Event media proxy accepts only `/api/v1/events/media/<asset>` and would refuse them.)
-  const blogFile = /^(?:https?:\/\/[^/?#]+)?\/api\/v1\/(cms\/blogs\/files\/[^?#]+)$/i.exec(url);
-  if (blogFile?.[1]) {
-    return `/api/platform-super-admin/blogs/${blogFile[1]}`;
-  }
-  if (/^(?:https?:\/\/[^/?#]+)?\/api\/v1\/events\/media\//i.test(url)) {
-    return `/api/platform-super-admin/event-media?url=${encodeURIComponent(url)}`;
-  }
-  return url;
+  return resolvePlatformReviewAssetUrl(url);
 }
 
 export default function PlatformAllPostsScreen() {
@@ -286,8 +219,13 @@ export default function PlatformAllPostsScreen() {
   // Search and Filters
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | PostType>("all");
+  const [sourceFilter, setSourceFilter] = useState<BlogPostSourceFilter>("all");
   const [enterpriseFilter, setEnterpriseFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | PostStatus>("all");
+  const [moduleFilter, setModuleFilter] = useState<"all" | BlogModuleKey>("all");
+  const [inspectorTab, setInspectorTab] = useState<"content" | "history">("content");
+  const [inspectorHistory, setInspectorHistory] = useState<BlogHistoryItem[]>([]);
+  const [inspectorHistoryLoading, setInspectorHistoryLoading] = useState(false);
 
   // Modals & Active Selections
   const [viewingPost, setViewingPost] = useState<Post | null>(null);
@@ -301,6 +239,7 @@ export default function PlatformAllPostsScreen() {
   const [createErrors, setCreateErrors] = useState<Record<string, string>>({});
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [isUploadingCover, setIsUploadingCover] = useState(false);
+  const [createUploadingFieldKeys, setCreateUploadingFieldKeys] = useState<ReadonlySet<string>>(new Set());
   const [isCoverPreviewOpen, setIsCoverPreviewOpen] = useState(false);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>("");
   const [previewViewport, setPreviewViewport] = useState<"desktop" | "mobile">("desktop");
@@ -313,6 +252,7 @@ export default function PlatformAllPostsScreen() {
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   const [editCoverPreviewUrl, setEditCoverPreviewUrl] = useState<string>("");
   const [isUploadingEditCover, setIsUploadingEditCover] = useState(false);
+  const [editUploadingFieldKeys, setEditUploadingFieldKeys] = useState<ReadonlySet<string>>(new Set());
 
   // History & Actions Modals
   const [historyPost, setHistoryPost] = useState<Post | null>(null);
@@ -474,38 +414,27 @@ export default function PlatformAllPostsScreen() {
     return [...combined].sort();
   }, [posts, registeredEnterprises]);
 
-  // Client-side filtering for enterprise filter
+  // Client-side filtering for enterprise & module filters
   const filteredPosts = useMemo(() => {
     return posts.filter((post) => {
+      const matchesSource = matchesBlogPostSourceFilter(post, sourceFilter);
       const matchEnterprise =
-        enterpriseFilter === "all" || post.enterprise === enterpriseFilter;
-      return matchEnterprise;
+        sourceFilter !== "enterprise" ||
+        enterpriseFilter === "all" ||
+        post.enterprise === enterpriseFilter;
+      const postModule = post.linkedEntity?.type
+        ? (`${post.linkedEntity.type}s` as BlogModuleKey)
+        : post.module ?? "general";
+      const matchModule = moduleFilter === "all" || postModule === moduleFilter;
+      return matchesSource && matchEnterprise && matchModule;
     });
-  }, [posts, enterpriseFilter]);
+  }, [posts, enterpriseFilter, sourceFilter, moduleFilter]);
 
-  // Resolve applicable form for Section 14 Create Post based on selected PostType
-  const applicableForm = useMemo(() => {
-    const postKind: BlogKind =
-      createDraft.type === "News"
-        ? "news"
-        : createDraft.type === "Blog & News"
-        ? "both"
-        : "blog";
-    return (
-      activeForms.find(
-        (f) =>
-          (f.status === "active" || f.status === "published") &&
-          f.type === postKind &&
-          f.scope === "global",
-      ) ||
-      activeForms.find(
-        (f) =>
-          (f.status === "active" || f.status === "published") &&
-          f.type === postKind,
-      ) ||
-      null
-    );
-  }, [activeForms, createDraft.type]);
+  // Resolve applicable form for Section 14 Create Post using the shared precedence.
+  const applicableForm = useMemo(
+    () => resolveActiveBlogForm(activeForms, toBlogKind(createDraft.type)),
+    [activeForms, createDraft.type],
+  );
 
   // Custom fields in applicable form (excluding standard core fields already in form UI)
   const formCustomFields: BlogFormField[] = useMemo(() => {
@@ -516,33 +445,16 @@ export default function PlatformAllPostsScreen() {
       .filter((f) => !coreKeys.has(f.key));
   }, [applicableForm]);
 
-  // Resolve applicable form schema for Edit Mode
+  // Edit keeps the post's form only while it still matches the selected post type.
   const editApplicableForm = useMemo(() => {
     if (!editingPost) return null;
-    if (editingPost.formId) {
-      const match = activeForms.find((f) => f.id === editingPost.formId);
-      if (match) return match;
-    }
-    const postKind: BlogKind =
-      editDraft.type === "News"
-        ? "news"
-        : editDraft.type === "Blog & News"
-        ? "both"
-        : "blog";
-    return (
-      activeForms.find(
-        (f) =>
-          (f.status === "active" || f.status === "published") &&
-          f.type === postKind &&
-          f.scope === "global",
-      ) ||
-      activeForms.find(
-        (f) =>
-          (f.status === "active" || f.status === "published") &&
-          f.type === postKind,
-      ) ||
-      null
-    );
+    const postKind = toBlogKind(editDraft.type);
+    const preferredForm = editingPost.formId
+      ? activeForms.find(
+          (form) => form.id === editingPost.formId && isBlogFormTypeCompatible(form.type, postKind),
+        )
+      : undefined;
+    return resolveActiveBlogForm(activeForms, postKind, { preferredFormId: preferredForm?.id });
   }, [activeForms, editingPost, editDraft.type]);
 
   const editFormCustomFields: BlogFormField[] = useMemo(() => {
@@ -553,41 +465,14 @@ export default function PlatformAllPostsScreen() {
       .filter((f) => !coreKeys.has(f.key));
   }, [editApplicableForm]);
 
-  // Resolve applicable form schema for Viewing Mode
+  // Viewing preserves the historical form binding, then falls back to the shared resolver.
   const viewingApplicableForm = useMemo(() => {
     if (!viewingPost) return null;
-    if (viewingPost.formId) {
-      const match = activeForms.find((f) => f.id === viewingPost.formId);
-      if (match) return match;
-    }
-    const postKind: BlogKind =
-      viewingPost.type === "News"
-        ? "news"
-        : viewingPost.type === "Blog & News"
-        ? "both"
-        : "blog";
-    return (
-      activeForms.find(
-        (f) =>
-          (f.status === "active" || f.status === "published") &&
-          f.type === postKind &&
-          f.scope === "global",
-      ) ||
-      activeForms.find(
-        (f) =>
-          (f.status === "active" || f.status === "published") &&
-          f.type === postKind,
-      ) ||
-      null
-    );
+    if (viewingPost.form) return viewingPost.form;
+    return resolveActiveBlogForm(activeForms, toBlogKind(viewingPost.type), {
+      preferredFormId: viewingPost.formId,
+    });
   }, [activeForms, viewingPost]);
-
-  const viewingFieldMap = useMemo(() => {
-    if (!viewingApplicableForm) return new Map<string, BlogFormField>();
-    return new Map<string, BlogFormField>(
-      viewingApplicableForm.sections.flatMap((s) => s.fields).map((f) => [f.key, f]),
-    );
-  }, [viewingApplicableForm]);
 
   // Escape key handler for open modals
   useEffect(() => {
@@ -647,6 +532,11 @@ export default function PlatformAllPostsScreen() {
                   categoryId: detail.category_id ?? current.categoryId,
                   coverImageUrl: detail.cover_image_url ?? current.coverImageUrl,
                   customFields: detail.custom_fields ?? current.customFields,
+                  formId: detail.form_id ?? current.formId,
+                  formVersion: detail.form_version ?? current.formVersion,
+                  form: detail.form ?? current.form,
+                  module: detail.module ?? current.module,
+                  linkedEntity: detail.linked_entity ?? current.linkedEntity,
                 }
               : current,
           );
@@ -659,6 +549,31 @@ export default function PlatformAllPostsScreen() {
     return () => {
       cancelled = true;
     };
+  }, [viewingPost?.id]);
+
+  // Load inline inspector history when switching to History Timeline tab
+  useEffect(() => {
+    if (!viewingPost?.id || inspectorTab !== "history") return;
+    let cancelled = false;
+    setInspectorHistoryLoading(true);
+    void getAdminBlogHistory(viewingPost.id)
+      .then((res) => {
+        if (!cancelled) setInspectorHistory(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setInspectorHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setInspectorHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewingPost?.id, inspectorTab]);
+
+  useEffect(() => {
+    setInspectorTab("content");
+    setInspectorHistory([]);
   }, [viewingPost?.id]);
 
   // Load audit history when historyPost is selected
@@ -713,15 +628,8 @@ export default function PlatformAllPostsScreen() {
       errors.content = "Content must be at least 10 characters long.";
     }
 
-    // Validate applicable form custom fields marked as required
-    formCustomFields.forEach((field) => {
-      if (field.required) {
-        const val = createDraft.customFields[field.key];
-        if (!val || !String(val).trim()) {
-          errors[field.key] = `${field.label} is required.`;
-        }
-      }
-    });
+    // The same field-type validator runs in Enterprise and Platform authoring.
+    Object.assign(errors, validateBlogCustomFieldValues(applicableForm?.sections, createDraft.customFields));
 
     setCreateErrors(errors);
     return Object.keys(errors).length === 0;
@@ -765,41 +673,67 @@ export default function PlatformAllPostsScreen() {
     }
   };
 
+  const setCustomFieldUploading = (target: "create" | "edit", fieldKey: string, isUploading: boolean) => {
+    const setter = target === "create" ? setCreateUploadingFieldKeys : setEditUploadingFieldKeys;
+    setter((current) => {
+      const next = new Set(current);
+      if (isUploading) next.add(fieldKey);
+      else next.delete(fieldKey);
+      return next;
+    });
+  };
+
   const handleCustomFieldUpload = async (
-    event: React.ChangeEvent<HTMLInputElement>,
     field: BlogFormField,
+    files: FileList | null,
     target: "create" | "edit",
   ) => {
-    const files = Array.from(event.target.files ?? []);
-    if (files.length === 0) return;
-    const isImage = field.type === "media_upload" || field.type === "image" || field.type === "image_list";
+    const selectedFiles = Array.from(files ?? []);
+    if (selectedFiles.length === 0) return;
+    const isImage = normalizeBlogFieldType(field.type) === "media_upload";
     setError("");
+    setCustomFieldUploading(target, field.key, true);
     try {
-      const uploads = await Promise.all(files.map((file) => uploadBlogAsset(file, isImage ? "image" : "document")));
+      const uploads = await Promise.all(selectedFiles.map((file) => uploadBlogAsset(file, isImage ? "image" : "document")));
       const urls = uploads.map((upload) => upload.url).filter(Boolean);
       if (urls.length === 0) throw new Error(`Unable to upload ${field.label.toLowerCase()}.`);
-      if (target === "create") {
-        setCreateDraft((current) => ({
+      const updateDraft = (current: CreatePostFormState): CreatePostFormState => {
+        const existing = blogMediaUrls(current.customFields[field.key]);
+        const combined = [...existing, ...urls];
+        return {
           ...current,
           customFields: {
             ...current.customFields,
-            [field.key]: [...String(current.customFields[field.key] ?? "").split(",").map((url) => url.trim()).filter(Boolean), ...urls].join(","),
+            [field.key]: combined.length > 1 ? combined : combined[0] ?? "",
           },
-        }));
-      } else {
-        setEditDraft((current) => ({
-          ...current,
-          customFields: {
-            ...current.customFields,
-            [field.key]: [...String(current.customFields[field.key] ?? "").split(",").map((url) => url.trim()).filter(Boolean), ...urls].join(","),
-          },
-        }));
-      }
+        };
+      };
+      if (target === "create") setCreateDraft(updateDraft);
+      else setEditDraft(updateDraft);
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : `Unable to upload ${field.label.toLowerCase()}.`);
     } finally {
-      event.target.value = "";
+      setCustomFieldUploading(target, field.key, false);
     }
+  };
+
+  const handleCustomFieldMediaRemove = (
+    fieldKey: string,
+    urlToRemove: string,
+    target: "create" | "edit",
+  ) => {
+    const removeValue = (current: CreatePostFormState): CreatePostFormState => {
+      const remaining = blogMediaUrls(current.customFields[fieldKey]).filter((url) => url !== urlToRemove);
+      return {
+        ...current,
+        customFields: {
+          ...current.customFields,
+          [fieldKey]: remaining.length > 1 ? remaining : remaining[0] ?? "",
+        },
+      };
+    };
+    if (target === "create") setCreateDraft(removeValue);
+    else setEditDraft(removeValue);
   };
 
   const handleSaveDraft = async () => {
@@ -930,7 +864,7 @@ export default function PlatformAllPostsScreen() {
   // ---------------------------------------------------------------------------
 
   const handlePinToggle = async (post: Post) => {
-    if (actionId) return;
+    if (actionId || !canSuperAdminMutatePost(post)) return;
     setActionId(post.id);
     setError("");
     try {
@@ -949,7 +883,7 @@ export default function PlatformAllPostsScreen() {
   };
 
   const handlePublishExisting = async (post: Post) => {
-    if (actionId) return;
+    if (actionId || !canSuperAdminMutatePost(post)) return;
     setActionId(post.id);
     setError("");
     try {
@@ -968,7 +902,7 @@ export default function PlatformAllPostsScreen() {
   };
 
   const handleConfirmUnpublish = async () => {
-    if (!unpublishTargetPost || actionId) return;
+    if (!unpublishTargetPost || actionId || !canSuperAdminMutatePost(unpublishTargetPost)) return;
     const trimmedReason = unpublishReason.trim();
     if (!trimmedReason || trimmedReason.length < 3 || trimmedReason.length > 500) {
       setError("A reason between 3 and 500 characters is required to take down this post.");
@@ -997,7 +931,7 @@ export default function PlatformAllPostsScreen() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTargetPost || actionId) return;
+    if (!deleteTargetPost || actionId || !canSuperAdminMutatePost(deleteTargetPost)) return;
     setActionId(deleteTargetPost.id);
     setError("");
     try {
@@ -1017,6 +951,7 @@ export default function PlatformAllPostsScreen() {
   };
 
   const handleOpenEdit = async (post: Post) => {
+    if (!canSuperAdminMutatePost(post)) return;
     setError("");
     setEditErrors({});
     setEditTab("editor");
@@ -1118,21 +1053,14 @@ export default function PlatformAllPostsScreen() {
       errors.content = "Content must be at least 10 characters long.";
     }
 
-    editFormCustomFields.forEach((field) => {
-      if (field.required) {
-        const val = editDraft.customFields[field.key];
-        if (!val || !String(val).trim()) {
-          errors[field.key] = `${field.label} is required.`;
-        }
-      }
-    });
+    Object.assign(errors, validateBlogCustomFieldValues(editApplicableForm?.sections, editDraft.customFields));
 
     setEditErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
   const handleEditSubmit = async (publishImmediately: boolean) => {
-    if (!editingPost || actionId) return;
+    if (!editingPost || actionId || !canSuperAdminMutatePost(editingPost)) return;
 
     if (!validateEditForm()) {
       setEditTab("editor");
@@ -1193,8 +1121,10 @@ export default function PlatformAllPostsScreen() {
     const clearFilters = () => {
     setSearch("");
     setTypeFilter("all");
+    setSourceFilter("all");
     setEnterpriseFilter("all");
     setStatusFilter("all");
+    setModuleFilter("all");
   };
 
   const selectedCategoryName = categories.find((c) => c.id === createDraft.category)?.name || "Uncategorized";
@@ -1292,6 +1222,36 @@ export default function PlatformAllPostsScreen() {
 
         {/* Filter and Search Bar */}
         <section className="rounded-2xl border border-[#e1ebe6] bg-white shadow-xs">
+          <div className="flex flex-wrap items-center gap-2 border-b border-[#edf3f0] px-5 pt-4 pb-3" role="tablist" aria-label="Post status views">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "Published", label: "Published" },
+                { id: "Pending Approval", label: "Pending Approval" },
+                { id: "Draft", label: "Drafts" },
+                { id: "Rejected", label: "Rejected" },
+                { id: "Unpublished", label: "Unpublished" },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    active
+                      ? "bg-[#1f6a58] text-white shadow-xs"
+                      : "bg-[#f4f8f6] text-[#52736a] hover:bg-[#e8f6ee] hover:text-[#175245]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
           <div className="flex flex-wrap items-end gap-3 border-b border-[#edf3f0] p-5">
             <label className="min-w-[240px] flex-1">
               <span className="mb-1 block text-xs font-bold uppercase tracking-wider text-[#52736a]">
@@ -1323,12 +1283,32 @@ export default function PlatformAllPostsScreen() {
 
             <label className="text-sm">
               <span className="mb-1 block text-xs font-bold uppercase tracking-wider text-[#52736a]">
+                Source
+              </span>
+              <select
+                value={sourceFilter}
+                onChange={(event) => {
+                  const nextSource = event.target.value as BlogPostSourceFilter;
+                  setSourceFilter(nextSource);
+                  setEnterpriseFilter("all");
+                }}
+                className="rounded-xl border border-[#d7e5df] bg-white px-3 py-2.5 text-sm"
+              >
+                <option value="all">All Posts</option>
+                <option value="platform">Platform Super Admin Posts</option>
+                <option value="enterprise">Enterprise Posts</option>
+              </select>
+            </label>
+
+            <label className="text-sm">
+              <span className="mb-1 block text-xs font-bold uppercase tracking-wider text-[#52736a]">
                 Enterprise
               </span>
               <select
                 value={enterpriseFilter}
+                disabled={sourceFilter !== "enterprise"}
                 onChange={(event) => setEnterpriseFilter(event.target.value)}
-                className="min-w-44 rounded-xl border border-[#d7e5df] bg-white px-3 py-2.5 text-sm"
+                className="min-w-44 rounded-xl border border-[#d7e5df] bg-white px-3 py-2.5 text-sm disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
               >
                 <option value="all">All Enterprises</option>
                 {availableEnterprises.map((enterprise) => (
@@ -1336,6 +1316,24 @@ export default function PlatformAllPostsScreen() {
                     {enterprise}
                   </option>
                 ))}
+              </select>
+            </label>
+
+            <label className="text-sm">
+              <span className="mb-1 block text-xs font-bold uppercase tracking-wider text-[#52736a]">
+                Module
+              </span>
+              <select
+                value={moduleFilter}
+                onChange={(event) => setModuleFilter(event.target.value as typeof moduleFilter)}
+                className="rounded-xl border border-[#d7e5df] bg-white px-3 py-2.5 text-sm"
+              >
+                <option value="all">All Modules</option>
+                <option value="general">General</option>
+                <option value="events">Events</option>
+                <option value="trainings">Trainings</option>
+                <option value="products">Products</option>
+                <option value="services">Services</option>
               </select>
             </label>
 
@@ -1359,7 +1357,9 @@ export default function PlatformAllPostsScreen() {
 
             {(search ||
               typeFilter !== "all" ||
+              sourceFilter !== "all" ||
               enterpriseFilter !== "all" ||
+              moduleFilter !== "all" ||
               statusFilter !== "all") && (
               <button
                 type="button"
@@ -1402,7 +1402,11 @@ export default function PlatformAllPostsScreen() {
                 </thead>
                 <tbody className="divide-y divide-[#edf3f0]">
                   {filteredPosts.map((post) => (
-                    <tr key={post.id} className="hover:bg-[#fbfdfc] transition-colors">
+                    <tr
+                      key={post.id}
+                      onClick={() => setViewingPost(post)}
+                      className="cursor-pointer hover:bg-[#f4faf7]/60 transition-colors"
+                    >
                       {/* Title column */}
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-2">
@@ -1555,7 +1559,7 @@ export default function PlatformAllPostsScreen() {
                               </button>
 
                               {/* 2. Edit - Only for Platform Super Admin's own posts */}
-                              {isPlatformPost(post) && (
+                              {canSuperAdminMutatePost(post) && (
                                 <button
                                   type="button"
                                   role="menuitem"
@@ -1573,8 +1577,8 @@ export default function PlatformAllPostsScreen() {
                                 </button>
                               )}
 
-                              {/* 3. Unpublish / Publish */}
-                              {post.status === "Published" ? (
+                              {/* 3. Unpublish / Publish - platform posts only */}
+                              {canSuperAdminMutatePost(post) && (post.status === "Published" ? (
                                 <button
                                   type="button"
                                   role="menuitem"
@@ -1608,9 +1612,10 @@ export default function PlatformAllPostsScreen() {
                                   </svg>
                                   <span>Publish</span>
                                 </button>
-                              )}
+                              ))}
 
-                              {/* 4. Pin / Unpin */}
+                              {/* 4. Pin / Unpin - platform posts only */}
+                              {canSuperAdminMutatePost(post) && (
                               <button
                                 type="button"
                                 role="menuitem"
@@ -1627,6 +1632,7 @@ export default function PlatformAllPostsScreen() {
                                 </svg>
                                 <span>{post.pinned ? "Unpin" : "Pin"}</span>
                               </button>
+                              )}
 
                               {/* 5. History */}
                               <button
@@ -1647,7 +1653,8 @@ export default function PlatformAllPostsScreen() {
 
                               <div className="my-1 border-t border-[#edf3f0]" />
 
-                              {/* 6. Delete */}
+                              {/* 6. Delete - platform posts only */}
+                              {canSuperAdminMutatePost(post) && (
                               <button
                                 type="button"
                                 role="menuitem"
@@ -1664,6 +1671,7 @@ export default function PlatformAllPostsScreen() {
                                 </svg>
                                 <span>Delete</span>
                               </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2227,6 +2235,11 @@ export default function PlatformAllPostsScreen() {
                 ) : null}
 
                 {/* 5. CUSTOM FIELDS FROM APPLICABLE ACTIVE FORM */}
+                {!activeFormsLoading && !applicableForm && (
+                  <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+                    No active form configuration found for this post type. Please contact your platform administrator.
+                  </div>
+                )}
                 {formCustomFields.length > 0 && (
                   <div className="space-y-4 rounded-xl border border-teal-100 bg-teal-50/30 p-4">
                     <div className="flex items-center justify-between">
@@ -2237,95 +2250,20 @@ export default function PlatformAllPostsScreen() {
                         Configured Form Schema
                       </span>
                     </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {formCustomFields.map((field) => (
-                        <label key={field.id} className="block">
-                          <span className="block text-xs font-bold uppercase tracking-wider text-[#52736a]">
-                            {field.label} {field.required && <span className="text-red-600">*</span>}
-                          </span>
-                          {field.type === "media_upload" || field.type === "image" || field.type === "image_list" || field.type === "file_upload" || field.type === "document" ? (
-                            <div className="mt-1 rounded-xl border border-dashed border-[#b6dfce] bg-white p-3">
-                              <input
-                                type="file"
-                                multiple={field.type === "media_upload" || field.type === "image" || field.type === "image_list"}
-                                accept={field.type === "media_upload" || field.type === "image" || field.type === "image_list" ? "image/jpeg,image/png,image/webp,image/gif" : ".pdf,.doc,.docx,.zip"}
-                                onChange={(event) => void handleCustomFieldUpload(event, field, "create")}
-                                className="block w-full text-xs text-[#52736a]"
-                              />
-                              {createDraft.customFields[field.key] ? <p className="mt-2 truncate text-[11px] text-[#52736a]">{field.type === "file_upload" || field.type === "document" ? "Document attached" : "Image attached"}</p> : null}
-                            </div>
-                          ) : field.type === "textarea" ? (
-                            <textarea
-                              value={createDraft.customFields[field.key] || ""}
-                              onChange={(e) =>
-                                setCreateDraft({
-                                  ...createDraft,
-                                  customFields: {
-                                    ...createDraft.customFields,
-                                    [field.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              rows={2}
-                              placeholder={field.placeholder || `Enter ${field.label}...`}
-                              className={`mt-1 w-full rounded-xl border bg-white px-3 py-2 text-xs ${
-                                createErrors[field.key] ? "border-red-400 bg-red-50/30" : "border-[#d7e5df]"
-                              }`}
-                            />
-                          ) : field.type === "dropdown" && typeof field.validation?.options === "string" ? (
-                            <select
-                              value={createDraft.customFields[field.key] || ""}
-                              onChange={(e) =>
-                                setCreateDraft({
-                                  ...createDraft,
-                                  customFields: {
-                                    ...createDraft.customFields,
-                                    [field.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              className={`mt-1 w-full rounded-xl border bg-white px-3 py-2 text-xs ${
-                                createErrors[field.key] ? "border-red-400 bg-red-50/30" : "border-[#d7e5df]"
-                              }`}
-                            >
-                              <option value="">Select an option</option>
-                              {field.validation.options.split(",").map((opt: string) => {
-                                const trimmed = opt.trim();
-                                return (
-                                  <option key={trimmed} value={trimmed}>
-                                    {trimmed}
-                                  </option>
-                                );
-                              })}
-                            </select>
-                          ) : (
-                            <input
-                              type={field.type === "number" ? "number" : "text"}
-                              value={createDraft.customFields[field.key] || ""}
-                              onChange={(e) =>
-                                setCreateDraft({
-                                  ...createDraft,
-                                  customFields: {
-                                    ...createDraft.customFields,
-                                    [field.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              placeholder={field.placeholder || `Enter ${field.label}...`}
-                              className={`mt-1 w-full rounded-xl border bg-white px-3 py-2 text-xs ${
-                                createErrors[field.key] ? "border-red-400 bg-red-50/30" : "border-[#d7e5df]"
-                              }`}
-                            />
-                          )}
-                          {createErrors[field.key] && (
-                            <p className="mt-1 text-xs text-red-600 font-medium">
-                              {createErrors[field.key]}
-                            </p>
-                          )}
-                        </label>
-                      ))}
-                    </div>
+                    <BlogCustomFieldsRenderer
+                      sections={applicableForm?.sections ?? []}
+                      customFields={createDraft.customFields}
+                      onChange={(key, value) =>
+                        setCreateDraft((current) => ({
+                          ...current,
+                          customFields: { ...current.customFields, [key]: value },
+                        }))
+                      }
+                      onUploadMedia={(field, files) => handleCustomFieldUpload(field, files, "create")}
+                      onRemoveMedia={(key, url) => handleCustomFieldMediaRemove(key, url, "create")}
+                      uploadingKeys={createUploadingFieldKeys}
+                      submittedErrors={createErrors}
+                    />
                   </div>
                 )}
               </div>
@@ -2522,11 +2460,9 @@ export default function PlatformAllPostsScreen() {
 
                   {/* Main Content Body */}
                   {createDraft.content ? (
-                    <div
+                    <PostArticleBody
+                      content={createDraft.content}
                       className="mt-6 text-sm sm:text-base leading-relaxed text-[#243c36] prose prose-sm max-w-none [&_p]:mb-3 [&_p:last-child]:mb-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_li]:mb-1 [&_strong]:font-semibold [&_b]:font-semibold [&_i]:italic [&_em]:italic [&_u]:underline"
-                      dangerouslySetInnerHTML={{
-                        __html: renderContentHtml(createDraft.content),
-                      }}
                     />
                   ) : (
                     <div className="mt-6 rounded-2xl border border-dashed border-[#d7e5df] bg-[#fbfdfc] p-8 text-center text-xs text-[#7f9d94] space-y-2">
@@ -2546,67 +2482,24 @@ export default function PlatformAllPostsScreen() {
 
                   {/* Customer-Visible Custom Fields & References */}
                   {(() => {
-                    const customerVisibleEntries = Object.entries(createDraft.customFields).filter(
-                      ([k, v]) =>
-                        v !== "" &&
-                        v !== null &&
-                        v !== undefined &&
-                        !isSystemFieldKey(k) &&
-                        !k.startsWith("internal_") &&
-                        !k.includes("admin") &&
-                        !k.includes("private_"),
+                    const customerVisibleValues = filterBlogCustomFieldValuesForAudience(
+                      applicableForm?.sections,
+                      createDraft.customFields,
+                      "customer",
                     );
-                    if (customerVisibleEntries.length === 0) return null;
+                    if (Object.keys(customerVisibleValues).length === 0) return null;
 
                     return (
                       <div className="mt-8 border-t border-[#edf3f0] pt-6">
                         <h4 className="text-xs font-bold uppercase tracking-wider text-[#175245] mb-3">
                           Article Information &amp; References
                         </h4>
-                        <dl className="grid gap-3 sm:grid-cols-2 text-xs">
-                          {customerVisibleEntries.map(([k, v]) => {
-                            const strVal = String(v);
-                            const isUrl = strVal.startsWith("http://") || strVal.startsWith("https://");
-                            return (
-                              <div
-                                key={k}
-                                className="rounded-xl bg-[#f8fbf9] p-3 border border-[#edf3f0]"
-                              >
-                                <dt className="text-[10px] uppercase font-bold text-[#7f9d94]">
-                                  {k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-                                </dt>
-                                <dd className="mt-1 font-semibold text-[#06201c] break-all">
-                                  {isUrl ? (
-                                    <a
-                                      href={strVal}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-[#1f6a58] hover:underline inline-flex items-center gap-1 font-semibold"
-                                    >
-                                      <span>{strVal}</span>
-                                      <svg
-                                        className="h-3 w-3 shrink-0"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                        aria-hidden="true"
-                                      >
-                                        <path
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          strokeWidth={2}
-                                          d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                                        />
-                                      </svg>
-                                    </a>
-                                  ) : (
-                                    strVal
-                                  )}
-                                </dd>
-                              </div>
-                            );
-                          })}
-                        </dl>
+                        <BlogFormFieldsDisplay
+                          sections={applicableForm?.sections}
+                          values={customerVisibleValues}
+                          resolveMediaUrl={resolveImagePreviewUrl}
+                          audience="customer"
+                        />
                       </div>
                     );
                   })()}
@@ -2732,10 +2625,10 @@ export default function PlatformAllPostsScreen() {
         </div>
       )}
 
-      {/* VIEW POST MODAL / REDIRECT TO DETAILS */}
+      {/* SLIDE-OVER POST INSPECTOR DRAWER */}
       {viewingPost && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#06201c]/40 p-4"
+          className="fixed inset-0 z-50 flex justify-end bg-[#06201c]/40 backdrop-blur-xs"
           onClick={() => {
             setViewingPost(null);
             router.replace("/blog-posts");
@@ -2746,7 +2639,7 @@ export default function PlatformAllPostsScreen() {
         >
           <section
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl"
+            className="flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl"
           >
             <header className="flex items-start justify-between border-b border-[#edf3f0] p-6">
               <div>
@@ -2782,6 +2675,11 @@ export default function PlatformAllPostsScreen() {
                       Pinned
                     </span>
                   )}
+                  {((viewingPost.module && viewingPost.module !== "general") || viewingPost.linkedEntity) && (
+                    <span className="rounded bg-[#eff8f3] px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-[#175245] border border-[#b6dfce]">
+                      Linked {(viewingPost.linkedEntity?.type ?? viewingPost.module ?? "item").replace(/s$/, "")}
+                    </span>
+                  )}
                 </div>
                 <h2 className="mt-2 text-xl font-bold text-[#06201c]">{viewingPost.title}</h2>
               </div>
@@ -2797,7 +2695,68 @@ export default function PlatformAllPostsScreen() {
               </button>
             </header>
 
+            <div className="flex gap-2 border-b border-[#edf3f0] bg-[#fbfdfc] px-6 py-2.5" role="tablist" aria-label="Post inspector tabs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "content"}
+                onClick={() => setInspectorTab("content")}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                  inspectorTab === "content"
+                    ? "bg-[#1f6a58] text-white shadow-xs"
+                    : "text-[#52736a] hover:bg-[#edf3f0] hover:text-[#06201c]"
+                }`}
+              >
+                Content &amp; Form Data
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "history"}
+                onClick={() => setInspectorTab("history")}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                  inspectorTab === "history"
+                    ? "bg-[#1f6a58] text-white shadow-xs"
+                    : "text-[#52736a] hover:bg-[#edf3f0] hover:text-[#06201c]"
+                }`}
+              >
+                History Timeline
+              </button>
+            </div>
+
             <div className="flex-1 space-y-4 overflow-y-auto p-6 text-sm">
+              {inspectorTab === "history" ? (
+                inspectorHistoryLoading ? (
+                  <div className="py-8 text-center text-xs text-[#52736a]">Loading timeline...</div>
+                ) : inspectorHistory.length === 0 ? (
+                  <div className="rounded-xl border border-[#edf3f0] bg-[#f8fbf9] p-6 text-center text-xs text-[#52736a]">
+                    No lifecycle events recorded for this post yet.
+                  </div>
+                ) : (
+                  <ol className="space-y-3">
+                    {inspectorHistory.map((item) => (
+                      <li key={item.id} className="rounded-xl border border-[#edf3f0] bg-[#fbfdfc] p-4 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold capitalize text-[#06201c]">{item.action.replace(/[_-]+/g, " ")}</span>
+                          <span className="text-[#7f9d94]">{formatDate(item.created_at)}</span>
+                        </div>
+                        {(item.from_status || item.to_status) && (
+                          <p className="mt-1 font-semibold text-[#1f6a58]">
+                            {item.from_status ? `${item.from_status} → ` : ""}{item.to_status ?? ""}
+                          </p>
+                        )}
+                        {item.reason && <p className="mt-1 text-[#35544b]">{item.reason}</p>}
+                        {item.actor_name && (
+                          <p className="mt-1 text-[11px] text-[#7f9d94]">
+                            By {item.actor_name}{item.actor_role ? ` (${item.actor_role})` : ""}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )
+              ) : (
+              <>
               <dl className="grid gap-3 sm:grid-cols-2 rounded-xl bg-[#f8fbf9] p-4 text-xs">
                 <div>
                   <dt className="font-semibold uppercase tracking-wider text-[#7f9d94]">Enterprise</dt>
@@ -2849,191 +2808,105 @@ export default function PlatformAllPostsScreen() {
 
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#7f9d94]">Content</h3>
-                    <div
+                    <PostArticleBody
+                      content={viewingPost.content}
                       className="mt-1.5 rounded-xl border border-[#edf3f0] bg-[#fbfdfc] p-4 text-xs leading-relaxed text-slate-800 prose prose-sm max-w-none [&_p]:mb-2.5 [&_p:last-child]:mb-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_li]:mb-1 [&_strong]:font-semibold [&_b]:font-semibold [&_i]:italic [&_em]:italic [&_u]:underline"
-                      dangerouslySetInnerHTML={{
-                        __html: renderContentHtml(viewingPost.content),
-                      }}
                     />
                   </div>
 
                   {(() => {
                     if (!viewingPost.customFields) return null;
-                    const customEntries = Object.entries(viewingPost.customFields).filter(
-                      ([k, v]) =>
-                        v !== "" &&
-                        v !== null &&
-                        v !== undefined &&
-                        !isSystemFieldKey(k) &&
-                        !k.startsWith("internal_") &&
-                        !k.includes("admin_only") &&
-                        !k.includes("private_"),
+                    const customValues = filterBlogCustomFieldValuesForAudience(
+                      viewingApplicableForm?.sections,
+                      viewingPost.customFields,
+                      "admin",
                     );
-
-                    if (customEntries.length === 0) return null;
-
+                  
+                    if (Object.keys(customValues).length === 0) return null;
+                  
                     return (
                       <div className="pt-2">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#7f9d94]">
-                          Additional Attributes
-                        </h3>
-                        <div className="mt-2 space-y-3">
-                          {customEntries.map(([k, v]) => {
-                            const fieldDef = viewingFieldMap.get(k);
-                            const label = fieldDef?.label || friendlyFieldName(k);
-                            const strVal = String(v ?? "");
-                            const fieldType = fieldDef?.type ?? inferCustomFieldType(k);
-                            const isHtml =
-                              /<[a-z][\s\S]*>/i.test(strVal) ||
-                              fieldType === "rich_text" ||
-                              fieldType === "richtext";
-                            const isImage = fieldType === "media_upload" || fieldType === "image" || fieldType === "image_list";
-                            const isUrl =
-                              !isHtml &&
-                              !isImage &&
-                              (strVal.startsWith("http://") || strVal.startsWith("https://"));
-
-                            if (isHtml) {
+                        <div className="mt-2">
+                          <BlogFormFieldsDisplay
+                            sections={viewingApplicableForm?.sections}
+                            values={customValues}
+                            resolveMediaUrl={resolveImagePreviewUrl}
+                            renderImage={(url, label) => {
+                              const imageUrl = resolveImagePreviewUrl(url);
                               return (
-                                <div
-                                  key={k}
-                                  className="rounded-xl border border-[#edf3f0] bg-[#f8fbf9] p-3.5"
+                                <button
+                                  type="button"
+                                  onClick={() => setInPageMediaPreview({ url: imageUrl, title: label, isPdf: false })}
+                                  className="group relative overflow-hidden rounded-lg border border-[#d7e5df] transition-all hover:border-[#1f6a58] focus:outline-none"
                                 >
-                                  <dt className="text-[10px] font-bold uppercase tracking-wider text-[#175245]">
-                                    {label}
-                                  </dt>
-                                  <dd
-                                    className="mt-1.5 text-xs leading-relaxed text-[#243c36] prose prose-sm max-w-none [&_p]:mb-1.5 [&_p:last-child]:mb-0 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:mb-0.5 [&_strong]:font-semibold [&_b]:font-semibold [&_i]:italic [&_u]:underline"
-                                    dangerouslySetInnerHTML={{
-                                      __html: sanitizeRichText(strVal),
-                                    }}
+                                  <img
+                                    src={imageUrl}
+                                    alt={label}
+                                    className="h-20 w-20 object-cover transition-transform group-hover:scale-105"
                                   />
-                                </div>
+                                  <span className="absolute inset-0 flex items-center justify-center bg-[#06201c]/30 opacity-0 group-hover:opacity-100 transition-opacity text-white text-[10px] font-semibold">
+                                    View
+                                  </span>
+                                </button>
                               );
-                            }
-
-                            if (isImage) {
-                              const imageValues = Array.isArray(v) ? v : [v];
-                              return (
-                                <div key={k} className="rounded-xl border border-[#edf3f0] bg-[#f8fbf9] p-3">
-                                  <dt className="text-[10px] font-bold uppercase tracking-wider text-[#175245]">{label}</dt>
-                                  <dd className="mt-2 flex flex-wrap gap-2">
-                                    {imageValues.map((item) => {
-                                      const imageUrl = resolveImagePreviewUrl(String(item));
-                                      return (
-                                         <button key={imageUrl} type="button" onClick={() => setInPageMediaPreview({ url: imageUrl, title: label, isPdf: false })} className="group relative overflow-hidden rounded-lg border border-[#d7e5df] transition-all hover:border-[#1f6a58] focus:outline-none">
-                                           <img src={imageUrl} alt={label} className="h-20 w-20 object-cover transition-transform group-hover:scale-105" />
-                                           <span className="absolute inset-0 flex items-center justify-center bg-[#06201c]/30 opacity-0 group-hover:opacity-100 transition-opacity text-white text-[10px] font-semibold">View</span>
-                                         </button>
-                                       );
-                                    })}
-                                  </dd>
-                                </div>
-                              );
-                            }
-
-                            if (isUrl) {
-                              return (
-                                <div
-                                  key={k}
-                                  className="rounded-xl border border-[#edf3f0] bg-[#f8fbf9] p-3"
-                                >
-                                  <dt className="text-[10px] font-bold uppercase tracking-wider text-[#175245]">
-                                    {label}
-                                  </dt>
-                                  <dd className="mt-1 text-xs font-semibold text-[#1f6a58] truncate">
-                                    <a
-                                      href={strVal}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="hover:underline inline-flex items-center gap-1"
-                                    >
-                                      <span>{strVal}</span>
-                                      <svg
-                                        className="h-3 w-3 inline shrink-0"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                        aria-hidden="true"
-                                      >
-                                        <path
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          strokeWidth={2}
-                                          d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                                        />
-                                      </svg>
-                                    </a>
-                                  </dd>
-                                </div>
-                              );
-                            }
-
-                            return (
-                              <div
-                                key={k}
-                                className="rounded-xl border border-[#edf3f0] bg-[#f8fbf9] p-3"
-                              >
-                                <dt className="text-[10px] font-bold uppercase tracking-wider text-[#175245]">
-                                  {label}
-                                </dt>
-                                <dd className="mt-1 text-xs font-medium text-slate-800 break-words whitespace-pre-wrap">
-                                  {strVal}
-                                </dd>
-                              </div>
-                            );
-                          })}
+                            }}
+                            audience="admin"
+                          />
                         </div>
                       </div>
                     );
                   })()}
                 </>
               )}
+              </>
+              )}
             </div>
 
             <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#edf3f0] p-4">
               <div className="flex items-center gap-2">
-                {isPlatformPost(viewingPost) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const post = viewingPost;
-                      setViewingPost(null);
-                      void handleOpenEdit(post);
-                    }}
-                    className="rounded-xl border border-[#1f6a58] px-3.5 py-2 text-xs font-semibold text-[#175245] hover:bg-[#f4faf7] transition-colors"
-                  >
-                    Edit Post
-                  </button>
+                {canSuperAdminMutatePost(viewingPost) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const post = viewingPost;
+                        setViewingPost(null);
+                        void handleOpenEdit(post);
+                      }}
+                      className="rounded-xl border border-[#1f6a58] px-3.5 py-2 text-xs font-semibold text-[#175245] hover:bg-[#f4faf7] transition-colors"
+                    >
+                      Edit Post
+                    </button>
+                    {viewingPost.status === "Published" ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const post = viewingPost;
+                          setViewingPost(null);
+                          setUnpublishTargetPost(post);
+                        }}
+                        className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors"
+                      >
+                        Unpublish
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handlePublishExisting(viewingPost)}
+                        className="rounded-xl bg-[#1f6a58] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#185345] transition-colors"
+                      >
+                        Publish
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handlePinToggle(viewingPost)}
+                      className="rounded-xl border border-[#d7e5df] px-3.5 py-2 text-xs font-semibold text-[#52736a] hover:bg-[#f4faf7] transition-colors"
+                    >
+                      {viewingPost.pinned ? "Unpin" : "Pin"}
+                    </button>
+                  </>
                 )}
-                {viewingPost.status === "Published" ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const post = viewingPost;
-                      setViewingPost(null);
-                      setUnpublishTargetPost(post);
-                    }}
-                    className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors"
-                  >
-                    Unpublish
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handlePublishExisting(viewingPost)}
-                    className="rounded-xl bg-[#1f6a58] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#185345] transition-colors"
-                  >
-                    Publish
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handlePinToggle(viewingPost)}
-                  className="rounded-xl border border-[#d7e5df] px-3.5 py-2 text-xs font-semibold text-[#52736a] hover:bg-[#f4faf7] transition-colors"
-                >
-                  {viewingPost.pinned ? "Unpin" : "Pin"}
-                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -3045,6 +2918,14 @@ export default function PlatformAllPostsScreen() {
                 >
                   View History
                 </button>
+                {viewingPost.type === "Blog" && viewingPost.status === "Published" && (
+                  <Link
+                    href={`/blog-engagement?tab=overview&blog_id=${encodeURIComponent(viewingPost.id)}`}
+                    className="rounded-xl border border-[#b6dfce] bg-[#eff8f3] px-3.5 py-2 text-xs font-semibold text-[#175245] hover:bg-[#e1f3ea] transition-colors"
+                  >
+                    View Engagement →
+                  </Link>
+                )}
               </div>
 
               <button
@@ -3599,95 +3480,20 @@ export default function PlatformAllPostsScreen() {
                         Configured Form Schema
                       </span>
                     </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {editFormCustomFields.map((field) => (
-                        <label key={field.id} className="block">
-                          <span className="block text-xs font-bold uppercase tracking-wider text-[#52736a]">
-                            {field.label} {field.required && <span className="text-red-600">*</span>}
-                          </span>
-                          {field.type === "media_upload" || field.type === "image" || field.type === "image_list" || field.type === "file_upload" || field.type === "document" ? (
-                            <div className="mt-1 rounded-xl border border-dashed border-[#b6dfce] bg-white p-3">
-                              <input
-                                type="file"
-                                multiple={field.type === "media_upload" || field.type === "image" || field.type === "image_list"}
-                                accept={field.type === "media_upload" || field.type === "image" || field.type === "image_list" ? "image/jpeg,image/png,image/webp,image/gif" : ".pdf,.doc,.docx,.zip"}
-                                onChange={(event) => void handleCustomFieldUpload(event, field, "edit")}
-                                className="block w-full text-xs text-[#52736a]"
-                              />
-                              {editDraft.customFields[field.key] ? <p className="mt-2 truncate text-[11px] text-[#52736a]">{field.type === "file_upload" || field.type === "document" ? "Document attached" : "Image attached"}</p> : null}
-                            </div>
-                          ) : field.type === "textarea" ? (
-                            <textarea
-                              value={editDraft.customFields[field.key] || ""}
-                              onChange={(e) =>
-                                setEditDraft({
-                                  ...editDraft,
-                                  customFields: {
-                                    ...editDraft.customFields,
-                                    [field.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              rows={2}
-                              placeholder={field.placeholder || `Enter ${field.label}...`}
-                              className={`mt-1 w-full rounded-xl border bg-white px-3 py-2 text-xs ${
-                                editErrors[field.key] ? "border-red-400 bg-red-50/30" : "border-[#d7e5df]"
-                              }`}
-                            />
-                          ) : field.type === "dropdown" && typeof field.validation?.options === "string" ? (
-                            <select
-                              value={editDraft.customFields[field.key] || ""}
-                              onChange={(e) =>
-                                setEditDraft({
-                                  ...editDraft,
-                                  customFields: {
-                                    ...editDraft.customFields,
-                                    [field.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              className={`mt-1 w-full rounded-xl border bg-white px-3 py-2 text-xs ${
-                                editErrors[field.key] ? "border-red-400 bg-red-50/30" : "border-[#d7e5df]"
-                              }`}
-                            >
-                              <option value="">Select an option</option>
-                              {field.validation.options.split(",").map((opt: string) => {
-                                const trimmed = opt.trim();
-                                return (
-                                  <option key={trimmed} value={trimmed}>
-                                    {trimmed}
-                                  </option>
-                                );
-                              })}
-                            </select>
-                          ) : (
-                            <input
-                              type={field.type === "number" ? "number" : "text"}
-                              value={editDraft.customFields[field.key] || ""}
-                              onChange={(e) =>
-                                setEditDraft({
-                                  ...editDraft,
-                                  customFields: {
-                                    ...editDraft.customFields,
-                                    [field.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              placeholder={field.placeholder || `Enter ${field.label}...`}
-                              className={`mt-1 w-full rounded-xl border bg-white px-3 py-2 text-xs ${
-                                editErrors[field.key] ? "border-red-400 bg-red-50/30" : "border-[#d7e5df]"
-                              }`}
-                            />
-                          )}
-                          {editErrors[field.key] && (
-                            <p className="mt-1 text-xs text-red-600 font-medium">
-                              {editErrors[field.key]}
-                            </p>
-                          )}
-                        </label>
-                      ))}
-                    </div>
+                    <BlogCustomFieldsRenderer
+                      sections={editApplicableForm?.sections ?? []}
+                      customFields={editDraft.customFields}
+                      onChange={(key, value) =>
+                        setEditDraft((current) => ({
+                          ...current,
+                          customFields: { ...current.customFields, [key]: value },
+                        }))
+                      }
+                      onUploadMedia={(field, files) => handleCustomFieldUpload(field, files, "edit")}
+                      onRemoveMedia={(key, url) => handleCustomFieldMediaRemove(key, url, "edit")}
+                      uploadingKeys={editUploadingFieldKeys}
+                      submittedErrors={editErrors}
+                    />
                   </div>
                 )}
               </div>
@@ -3868,11 +3674,9 @@ export default function PlatformAllPostsScreen() {
 
                   {/* Content Body */}
                   {editDraft.content ? (
-                    <div
+                    <PostArticleBody
+                      content={editDraft.content}
                       className="mt-6 text-sm sm:text-base leading-relaxed text-[#243c36] prose prose-sm max-w-none [&_p]:mb-3 [&_p:last-child]:mb-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_li]:mb-1 [&_strong]:font-semibold [&_b]:font-semibold [&_i]:italic [&_em]:italic [&_u]:underline"
-                      dangerouslySetInnerHTML={{
-                        __html: renderContentHtml(editDraft.content),
-                      }}
                     />
                   ) : (
                     <div className="mt-6 rounded-2xl border border-dashed border-[#d7e5df] bg-[#fbfdfc] p-8 text-center text-xs text-[#7f9d94]">
@@ -3882,53 +3686,24 @@ export default function PlatformAllPostsScreen() {
 
                   {/* Customer-Visible Custom Fields */}
                   {(() => {
-                    const customerVisibleEntries = Object.entries(editDraft.customFields).filter(
-                      ([k, v]) =>
-                        v !== "" &&
-                        v !== null &&
-                        v !== undefined &&
-                        !isSystemFieldKey(k) &&
-                        !k.startsWith("internal_") &&
-                        !k.includes("admin") &&
-                        !k.includes("private_"),
+                    const customerVisibleValues = filterBlogCustomFieldValuesForAudience(
+                      editApplicableForm?.sections,
+                      editDraft.customFields,
+                      "customer",
                     );
-                    if (customerVisibleEntries.length === 0) return null;
-
+                    if (Object.keys(customerVisibleValues).length === 0) return null;
+                  
                     return (
                       <div className="mt-8 border-t border-[#edf3f0] pt-6">
                         <h4 className="text-xs font-bold uppercase tracking-wider text-[#175245] mb-3">
                           Article Information &amp; References
                         </h4>
-                        <dl className="grid gap-3 sm:grid-cols-2 text-xs">
-                          {customerVisibleEntries.map(([k, v]) => {
-                            const strVal = String(v);
-                            const isUrl = strVal.startsWith("http://") || strVal.startsWith("https://");
-                            return (
-                              <div
-                                key={k}
-                                className="rounded-xl bg-[#f8fbf9] p-3 border border-[#edf3f0]"
-                              >
-                                <dt className="text-[10px] uppercase font-bold text-[#7f9d94]">
-                                  {k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-                                </dt>
-                                <dd className="mt-1 font-semibold text-[#06201c] break-all">
-                                  {isUrl ? (
-                                    <a
-                                      href={strVal}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-[#1f6a58] hover:underline inline-flex items-center gap-1 font-semibold"
-                                    >
-                                      <span>{strVal}</span>
-                                    </a>
-                                  ) : (
-                                    strVal
-                                  )}
-                                </dd>
-                              </div>
-                            );
-                          })}
-                        </dl>
+                        <BlogFormFieldsDisplay
+                          sections={editApplicableForm?.sections}
+                          values={customerVisibleValues}
+                          resolveMediaUrl={resolveImagePreviewUrl}
+                          audience="customer"
+                        />
                       </div>
                     );
                   })()}

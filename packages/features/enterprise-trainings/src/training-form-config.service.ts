@@ -410,6 +410,14 @@ export interface TrainingFormConfig {
   updated_at?: string | null;
 }
 
+/** Resolves the form version a Training payload must be validated against, including historical fallbacks. */
+export function resolveTrainingFormVersionId(
+  formConfig: Pick<TrainingFormConfig, "id" | "version_id"> | null | undefined,
+  fallbackVersionId?: string | null,
+): string | undefined {
+  return formConfig?.version_id ?? formConfig?.id ?? fallbackVersionId ?? undefined;
+}
+
 export interface CreateTrainingFormConfigPayload {
   title: string;
   description?: string | null;

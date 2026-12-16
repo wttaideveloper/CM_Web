@@ -11,6 +11,7 @@ import {
 } from "./blogs-governance";
 import { authenticatedFetch } from "@ihp/auth";
 import { deepNormalizeMediaUrls, normalizeMediaOrigin } from "./protected-media";
+import { resolveActiveBlogForm } from "./blog-form-resolution";
 import {
   buildBlogsApiQuery,
   buildBlogsApiUrl,
@@ -90,6 +91,7 @@ export interface BlogLiveVersion {
   category: string | null;
   category_id: string | null;
   tags: string[];
+  custom_fields?: Record<string, BlogCustomFieldValue>;
 }
 export interface BlogPendingRevision extends BlogLiveVersion {
   custom_fields?: Record<string, BlogCustomFieldValue>;
@@ -128,6 +130,8 @@ export interface BlogManageDetail extends BlogManageItem {
   custom_fields?: Record<string, BlogCustomFieldValue>;
   form_id?: string | null;
   form_version?: number | null;
+  /** Form version embedded by the My Posts detail endpoint, already projected for Enterprise Admins. */
+  form?: BlogForm | null;
 }
 export interface BlogHistoryItem {
   id: string;
@@ -236,6 +240,111 @@ export interface PublicBlogDetail extends PublicBlogItem {
   reference_urls?: string[];
   supporting_documents?: Array<string | BlogDocumentValue>;
   custom_fields?: Record<string, BlogCustomFieldValue>;
+}
+
+export interface BlogEngagementSummary {
+  likes_count: number;
+  comments_count: number;
+  wishlist_count: number;
+  is_liked_by_me?: boolean;
+  is_wishlisted_by_me?: boolean;
+}
+
+export type BlogCommentStatus =
+  | "published"
+  | "pending_moderation"
+  | "held_for_review"
+  | "removed_by_ai"
+  | "removed_by_enterprise_admin"
+  | "removed_by_super_admin"
+  | "deleted_by_user";
+
+export type BlogAiModerationStatus = "safe" | "removed" | "needs_review" | "failed";
+
+export interface BlogComment {
+  id: string;
+  post_id: string;
+  post_title: string;
+  enterprise_id: string;
+  enterprise_name?: string;
+  user_id: string;
+  user_display_name: string;
+  content: string;
+  status: BlogCommentStatus;
+  ai_status: BlogAiModerationStatus;
+  ai_reason?: string | null;
+  ai_category?: string | null;
+  ai_confidence_score?: number | null;
+  reports_count?: number;
+  moderation_notes?: string | null;
+  review_requested_by_ea?: boolean;
+  review_requested_at?: string | null;
+  ea_review_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BlogCommentReport {
+  id: string;
+  comment_id: string;
+  reporter_user_id: string;
+  reason: "offensive" | "harassment" | "spam" | "unsafe_medical" | "other";
+  details?: string;
+  created_at: string;
+}
+
+export interface BlogModerationAuditLog {
+  id: string;
+  comment_id: string;
+  post_id: string;
+  action: "ai_auto_remove" | "ea_delete" | "sa_remove" | "sa_restore" | "sa_confirm_removal" | "sa_approve_held" | "ea_request_review";
+  actor_id: string;
+  actor_name: string;
+  actor_role: "system" | "enterprise_admin" | "super_admin";
+  reason: string;
+  created_at: string;
+}
+
+export interface MyBlogCommentsParams {
+  filter?: "all" | "active" | "removed_by_ai";
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminBlogEngagementOverviewParams {
+  enterprise_id?: string;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+  comment_status?: string;
+}
+
+export interface AdminBlogCommentsParams {
+  search?: string;
+  enterprise_id?: string;
+  blog_id?: string;
+  status?: BlogCommentStatus;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminAiModerationQueueParams {
+  tab?: "auto_removed" | "awaiting_review" | "customer_reports" | "ea_requests" | "manually_removed" | "ai_failures";
+  blog_id?: string;
+  enterprise_id?: string;
+  date_from?: string;
+  date_to?: string;
+  reason?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminModerationHistoryParams {
+  comment_id?: string;
+  post_id?: string;
+  actor_role?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 // No built-in backend host: an unset NEXT_PUBLIC_API_BASE_URL resolves to the same-origin `/api/v1` rewrite
@@ -418,10 +527,11 @@ function normalizeCustomFields(value: unknown): Record<string, BlogCustomFieldVa
   return Object.keys(fields).length > 0 ? fields : undefined;
 }
 
-function normalizeBlogPostFields<T extends { custom_fields?: Record<string, BlogCustomFieldValue> }>(post: T): T {
+function normalizeBlogPostFields<T extends { custom_fields?: Record<string, BlogCustomFieldValue>; form?: unknown }>(post: T): T {
   return deepNormalizeMediaUrls({
     ...post,
     custom_fields: normalizeCustomFields(post.custom_fields),
+    form: normalizeEmbeddedBlogForm(post.form),
   });
 }
 
@@ -625,11 +735,53 @@ function normalizeForm(value: unknown): BlogForm {
   };
 }
 
+/**
+ * Converts the form summary embedded in a Blog post detail into the shared builder schema.
+ * The embedded summary uses `form_id` instead of `id`; preserving that value keeps built-in
+ * forms (null id) from being submitted as a generated placeholder id.
+ */
+export function normalizeEmbeddedBlogForm(value: unknown): BlogForm | null {
+  if (!isRecord(value)) return null;
+  const formId = stringValue(value.form_id ?? value.id);
+  const normalized = normalizeForm({ ...value, id: formId || "builtin-form" });
+  // A null form_id is the built-in form; an empty id keeps save payloads from
+  // submitting the placeholder id generated by normalizeForm.
+  return { ...normalized, id: formId };
+}
+
+function enforceSingleActiveFormInvariant(forms: BlogForm[]): BlogForm[] {
+  const activeFormsByType = new Map<string, BlogForm>();
+  for (const form of forms) {
+    if (form.status === "active" && form.scope === "global") {
+      const existing = activeFormsByType.get(form.type);
+      if (!existing) {
+        activeFormsByType.set(form.type, form);
+      } else {
+        const existingTime = new Date(existing.updated_at || existing.created_at || 0).getTime();
+        const currentTime = new Date(form.updated_at || form.created_at || 0).getTime();
+        if (currentTime > existingTime || (currentTime === existingTime && form.version > existing.version)) {
+          activeFormsByType.set(form.type, form);
+        }
+      }
+    }
+  }
+
+  return forms.map((form) => {
+    if (form.status === "active" && form.scope === "global") {
+      const activeForType = activeFormsByType.get(form.type);
+      if (activeForType && activeForType.id !== form.id) {
+        return { ...form, status: "inactive" };
+      }
+    }
+    return form;
+  });
+}
+
 function normalizeFormList(value: unknown, page = 1, pageSize = 20): PaginatedResponse<BlogForm> {
-  if (Array.isArray(value)) return paginate(value.map(normalizeForm), page, pageSize);
+  if (Array.isArray(value)) return paginate(enforceSingleActiveFormInvariant(value.map(normalizeForm)), page, pageSize);
   const raw = isRecord(value) ? value : {};
   const source = Array.isArray(raw.items) ? raw.items : Array.isArray(raw.data) ? raw.data : [];
-  const items = source.map(normalizeForm);
+  const items = enforceSingleActiveFormInvariant(source.map(normalizeForm));
   const pagination = isRecord(raw.pagination) ? raw.pagination : {};
   return { items, pagination: { total: numberValue(pagination.total, items.length), page: numberValue(pagination.page, page), page_size: numberValue(pagination.page_size, pageSize), total_pages: numberValue(pagination.total_pages, items.length ? 1 : 0) } };
 }
@@ -688,6 +840,7 @@ function serializeFormDefinition(sections: BlogFormSection[] | undefined) {
           serializedField.options = [
             { value: "blog", label: "Blog" },
             { value: "news", label: "News" },
+            { value: "both", label: "Blog & News" },
           ];
         } else if (!isProtectedBlogFormFieldKey(canonicalKey)) {
           serializedField.type = backendType;
@@ -1428,20 +1581,23 @@ const SEED_POSTS: BlogManageDetail[] = [
   },
 ];
 
+let memoryForms: BlogForm[] = JSON.parse(JSON.stringify(SEED_FORMS));
+
 function getStoredForms(): BlogForm[] {
-  return SEED_FORMS;
+  memoryForms = enforceSingleActiveFormInvariant(memoryForms);
+  return memoryForms;
 }
 
-function saveStoredForms(_forms: BlogForm[]): void {
-  // No-op: client-side form shadow storage removed.
+function saveStoredForms(forms: BlogForm[]): void {
+  memoryForms = forms;
 }
 
 function getStoredFormVersions(): BlogForm[] {
-  return SEED_FORMS;
+  return memoryForms;
 }
 
-function saveStoredFormVersions(_versions: BlogForm[]): void {
-  // No-op: client-side form shadow storage removed.
+function saveStoredFormVersions(versions: BlogForm[]): void {
+  memoryForms = versions;
 }
 
 export const ESSENTIAL_FORM_FIELD_GROUPS: ReadonlyArray<{ name: string; keys: string[] }> = [
@@ -1478,6 +1634,88 @@ export function saveStoredPosts(posts: BlogManageDetail[]): void {
 
 export function resetStoredBlogs(): void {
   memoryPosts = JSON.parse(JSON.stringify(SEED_POSTS));
+  resetStoredBlogComments();
+}
+
+// -------------------------------------------------------------
+// In-memory seed comments for blog engagement / moderation
+// -------------------------------------------------------------
+const SEED_COMMENTS: BlogComment[] = [
+  {
+    id: "comment-1",
+    post_id: "post-habits-1",
+    post_title: "5 Simple Habits for a Healthier Life",
+    enterprise_id: "ent-greenlife",
+    enterprise_name: "GreenLife Wellness Center",
+    user_id: "user-1",
+    user_display_name: "Alice",
+    content: "Great article!",
+    status: "published",
+    ai_status: "safe",
+    created_at: "2026-10-27T10:00:00.000Z",
+    updated_at: "2026-10-27T10:00:00.000Z",
+  },
+  {
+    id: "comment-2",
+    post_id: "post-habits-1",
+    post_title: "5 Simple Habits for a Healthier Life",
+    enterprise_id: "ent-greenlife",
+    enterprise_name: "GreenLife Wellness Center",
+    user_id: "user-2",
+    user_display_name: "Bob",
+    content: "Needs review",
+    status: "removed_by_ai",
+    ai_status: "removed",
+    ai_reason: "toxic",
+    reports_count: 0,
+    created_at: "2026-10-27T11:00:00.000Z",
+    updated_at: "2026-10-27T11:00:00.000Z",
+  },
+  {
+    id: "comment-3",
+    post_id: "post-preventive-2",
+    post_title: "Why Preventive Healthcare Matters",
+    enterprise_id: "ent-careplus",
+    enterprise_name: "CarePlus Health Services",
+    user_id: "user-3",
+    user_display_name: "Carol",
+    content: "Held",
+    status: "held_for_review",
+    ai_status: "needs_review",
+    review_requested_by_ea: true,
+    review_requested_at: "2026-10-27T12:00:00.000Z",
+    ea_review_reason: "Please review",
+    created_at: "2026-10-27T12:00:00.000Z",
+    updated_at: "2026-10-27T12:00:00.000Z",
+  },
+];
+
+let memoryComments: BlogComment[] = JSON.parse(JSON.stringify(SEED_COMMENTS));
+let memoryAuditLogs: BlogModerationAuditLog[] = [];
+
+export function getStoredComments(): BlogComment[] {
+  return memoryComments;
+}
+
+export function saveStoredComments(comments: BlogComment[]): void {
+  memoryComments = comments;
+}
+
+export function resetStoredBlogComments(): void {
+  memoryComments = JSON.parse(JSON.stringify(SEED_COMMENTS));
+  memoryAuditLogs = [];
+}
+
+export function resetStoredComments(): void {
+  resetStoredBlogComments();
+}
+
+export function getStoredAuditLogs(): BlogModerationAuditLog[] {
+  return memoryAuditLogs;
+}
+
+export function saveStoredAuditLogs(logs: BlogModerationAuditLog[]): void {
+  memoryAuditLogs = logs;
 }
 
 function recordStoredBlogAudit(_input: {
@@ -1560,6 +1798,27 @@ async function safeRequest<T>(
         ? err.message
         : "Blogs API request failed.";
     throw new BlogsApiError(message, 0);
+  }
+}
+
+async function safeEngagementRequest<T>(
+  apiFn: () => Promise<T>,
+  fallbackFn: () => T | Promise<T>,
+): Promise<T> {
+  const allowLocalFallback =
+    typeof process !== "undefined" &&
+    (process.env.NODE_ENV === "test" ||
+      process.env.NEXT_PUBLIC_ENABLE_BLOGS_LOCAL_FALLBACK === "true");
+  try {
+    return await apiFn();
+  } catch (err: unknown) {
+    if (!allowLocalFallback) {
+      throw err instanceof Error ? err : new BlogsApiError("Blogs API request failed.", 0);
+    }
+    if (err instanceof BlogsApiError && (err.status === 409 || err.status === 422)) {
+      throw err;
+    }
+    return await fallbackFn();
   }
 }
 
@@ -1843,6 +2102,7 @@ export function createMyBlogPost(
         custom_fields: payload.custom_fields ?? undefined,
         form_id: payload.form_id ?? null,
         form_version: payload.form_version ?? null,
+        form: payload.form_id ? getStoredForms().find((f) => f.id === payload.form_id) ?? null : null,
         module: payload.module ?? "general",
         linked_entity: payload.linked_entity ?? null,
       };
@@ -1988,6 +2248,10 @@ export function updateMyBlogPost(
           payload.form_version !== undefined
             ? payload.form_version
             : current.form_version,
+        form:
+          payload.form_id !== undefined
+            ? getStoredForms().find((f) => f.id === payload.form_id) ?? current.form ?? null
+            : current.form ?? null,
         module: payload.module !== undefined ? payload.module : current.module,
         linked_entity: payload.linked_entity !== undefined ? payload.linked_entity : current.linked_entity,
         updated_at: new Date().toISOString(),
@@ -2329,6 +2593,7 @@ export function createAdminBlogPost(
         custom_fields: payload.custom_fields ?? undefined,
         form_id: payload.form_id ?? null,
         form_version: payload.form_version ?? null,
+        form: payload.form_id ? getStoredForms().find((f) => f.id === payload.form_id) ?? null : null,
       };
       posts.unshift(newPost);
       saveStoredPosts(posts);
@@ -2393,6 +2658,10 @@ export function updateAdminBlogPost(
           payload.form_version !== undefined
             ? payload.form_version
             : posts[index].form_version,
+        form:
+          payload.form_id !== undefined
+            ? getStoredForms().find((f) => f.id === payload.form_id) ?? posts[index].form ?? null
+            : posts[index].form ?? null,
         updated_at: new Date().toISOString(),
       };
       posts[index] = updated;
@@ -3055,7 +3324,7 @@ export function publishAdminBlogForm(id: string, baseRevision?: number): Promise
     async () =>
       normalizeForm(await request(`/cms/blogs/admin/forms/${encodeURIComponent(id)}/publish`, {
         method: "POST",
-        body: JSON.stringify(baseRevision === undefined ? {} : { base_revision: baseRevision }),
+        body: JSON.stringify(typeof baseRevision === "number" ? { base_revision: baseRevision } : {}),
       })),
     () => {
       const forms = getStoredForms();
@@ -3149,7 +3418,6 @@ export function activateAdminBlogForm(
 ): Promise<BlogForm> {
   return safeRequest(
     async () => {
-      await assertNoActiveBlogFormConflict(id);
       const res = normalizeForm(await request(`/cms/blogs/admin/forms/${encodeURIComponent(id)}/activate`, {
         method: "POST",
         // The activation API promotes a published form; it does not accept
@@ -3173,7 +3441,6 @@ export function activateAdminBlogForm(
       const forms = getStoredForms();
       const index = forms.findIndex((f) => f.id === id);
       if (index === -1) throw new BlogsApiError("Form not found", 404);
-      assertNoLocalActiveBlogFormConflict(forms, index);
       applyLocalFormAssignment(forms, index, scope, tenantIds);
       const updated: BlogForm = {
         ...forms[index],
@@ -3347,22 +3614,11 @@ function applyLocalFormAssignment(
 
 export function getMyBlogForm(kind: BlogKind, enterpriseId?: string): Promise<BlogForm> {
   const resolveLocalActiveForm = (): BlogForm => {
-    // Only active forms are eligible.
-    const activeForms = getStoredForms().filter((f) => f.status === "active");
-
-    // Priority 1: Specific tenant custom form with exact post type match
-    if (enterpriseId) {
-      const specificExact = activeForms.find(
-        (f) => f.scope === "selected" && f.type === kind && f.tenant_ids?.includes(enterpriseId),
-      );
-      if (specificExact) return specificExact;
-    }
-
-    // Priority 2: Global default form with exact post type match
-    const globalExact = activeForms.find(
-      (f) => f.scope === "global" && f.type === kind,
-    );
-    if (globalExact) return globalExact;
+    const resolved = resolveActiveBlogForm(getStoredForms(), kind, {
+      enterpriseId,
+      acceptedStatuses: ["active"],
+    });
+    if (resolved) return resolved;
 
     const postTypeName = kind === "blog" ? "Blog" : kind === "news" ? "News" : "Blog & News";
     throw new BlogsApiError(
@@ -3378,17 +3634,15 @@ export function getMyBlogForm(kind: BlogKind, enterpriseId?: string): Promise<Bl
         const remoteForm = normalizeForm(
           await request(`/cms/blogs/my/form${query({ kind: queryKind, enterprise_id: enterpriseId })}`),
         );
-        const typeMatches =
-          String(remoteForm.type) === String(kind) ||
-          remoteForm.type === "both" ||
-          (kind === "both" && remoteForm.type === "blog");
-        if (
-          remoteForm &&
-          typeMatches &&
-          (remoteForm.status === "active" || (remoteForm.sections?.length ?? 0) > 0)
-        ) {
-          return { ...remoteForm, status: "active" };
-        }
+        const candidate: BlogForm =
+          remoteForm.status === "active" || (remoteForm.sections?.length ?? 0) > 0
+            ? { ...remoteForm, status: "active" }
+            : remoteForm;
+        const resolved = resolveActiveBlogForm([candidate], kind, {
+          enterpriseId,
+          acceptedStatuses: ["active", "published"],
+        });
+        if (resolved) return resolved;
         return resolveLocalActiveForm();
       } catch {
         return resolveLocalActiveForm();
@@ -3405,7 +3659,6 @@ export function assignAdminBlogForm(
 ): Promise<BlogForm> {
   return safeRequest(
     async () => {
-      await assertNoActiveBlogFormConflict(id);
       const res = normalizeForm(await request(`/cms/blogs/admin/forms/${encodeURIComponent(id)}/assignments`, {
         method: "PUT",
         body: JSON.stringify({ status: "published", scope, tenant_ids: tenantIds }),
@@ -3427,7 +3680,6 @@ export function assignAdminBlogForm(
       const forms = getStoredForms();
       const index = forms.findIndex((f) => f.id === id);
       if (index === -1) throw new BlogsApiError("Form not found", 404);
-      assertNoLocalActiveBlogFormConflict(forms, index);
       applyLocalFormAssignment(forms, index, scope, tenantIds);
       const updated: BlogForm = {
         ...forms[index],
@@ -3647,6 +3899,26 @@ export function deleteAdminBlogCategory(
   );
 }
 
+/** Extracts a Blog upload file id from an absolute or relative `/cms/blogs/files/{id}` URL. */
+export function extractBlogFileId(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const match = /\/cms\/blogs\/files\/([0-9a-fA-F-]{36})/i.exec(url);
+  return match?.[1] ?? null;
+}
+
+/** Short-lived, signed download URL issued by the Blogs API for a protected upload. */
+export interface BlogSignedUrlResponse {
+  url: string;
+  expires_at: string;
+}
+
+/** Requests a signed URL so protected Blog assets can be rendered by an ordinary `<img>`. */
+export function getBlogUploadSignedUrl(fileId: string): Promise<BlogSignedUrlResponse> {
+  return request<BlogSignedUrlResponse>(`/cms/blogs/uploads/${encodeURIComponent(fileId)}/signed-url`, {
+    method: "POST",
+  });
+}
+
 export function uploadBlogAsset(
   file: File,
   purpose: "cover_image" | "image" | "document" = "image",
@@ -3783,6 +4055,404 @@ export function getAdminBlogGovernanceAudit(): Promise<BlogGovernanceAuditRespon
     () => {
       const items = getStoredGovernanceAudit();
       return { items, total: items.length };
+    },
+  );
+}
+
+// -------------------------------------------------------------
+// Blog Engagement & Moderation API Functions
+// -------------------------------------------------------------
+export function validateRestoreReason(
+  comment: { status?: BlogCommentStatus } | null | undefined,
+  reason: string,
+): void {
+  if (comment?.status === "removed_by_ai" && !(reason ?? "").trim()) {
+    throw new BlogsApiError("A non-empty reason is required to restore an AI-removed comment", 400);
+  }
+}
+
+function isActiveCommentStatus(status: BlogCommentStatus): boolean {
+  return status === "published" || status === "pending_moderation" || status === "held_for_review";
+}
+
+function normalizeBlogComment(raw: any): BlogComment {
+  const authorName =
+    raw?.user_display_name ??
+    raw?.author_name ??
+    (typeof raw?.author === "object" ? raw.author?.name : raw?.author) ??
+    "User";
+  return {
+    id: String(raw?.id ?? raw?.comment_id ?? ""),
+    post_id: String(raw?.post_id ?? raw?.blog_id ?? ""),
+    post_title: String(raw?.post_title ?? raw?.blog_title ?? raw?.title ?? ""),
+    enterprise_id: String(raw?.enterprise_id ?? ""),
+    enterprise_name: raw?.enterprise_name ?? undefined,
+    user_id: String(raw?.user_id ?? raw?.author_id ?? ""),
+    user_display_name: String(authorName),
+    content: String(raw?.content ?? raw?.body ?? raw?.comment ?? ""),
+    status: (raw?.status ?? "published") as BlogCommentStatus,
+    ai_status: (raw?.ai_status ?? "safe") as BlogAiModerationStatus,
+    ai_reason: raw?.ai_reason ?? null,
+    ai_category: raw?.ai_category ?? null,
+    ai_confidence_score: raw?.ai_confidence_score ?? null,
+    reports_count: raw?.reports_count ?? 0,
+    moderation_notes: raw?.moderation_notes ?? null,
+    review_requested_by_ea: Boolean(raw?.review_requested_by_ea),
+    review_requested_at: raw?.review_requested_at ?? null,
+    ea_review_reason: raw?.ea_review_reason ?? null,
+    created_at: String(raw?.created_at ?? new Date().toISOString()),
+    updated_at: String(raw?.updated_at ?? raw?.created_at ?? new Date().toISOString()),
+  };
+}
+
+function computeBlogEngagement(postId: string): BlogEngagementSummary {
+  const comments = memoryComments.filter((c) => c.post_id === postId);
+  return {
+    likes_count: 0,
+    comments_count: comments.filter((c) => isActiveCommentStatus(c.status)).length,
+    wishlist_count: 0,
+    is_liked_by_me: false,
+    is_wishlisted_by_me: false,
+  };
+}
+
+export function getMyBlogEngagement(postId: string): Promise<BlogEngagementSummary> {
+  return safeEngagementRequest(
+    () => request<BlogEngagementSummary>(`/cms/blogs/my/posts/${encodeURIComponent(postId)}/engagement`),
+    () => computeBlogEngagement(postId),
+  );
+}
+
+export function getMyBlogComments(
+  postId: string,
+  params?: MyBlogCommentsParams,
+): Promise<PaginatedResponse<BlogComment>> {
+  return safeEngagementRequest(
+    async () => {
+      const statusFilter =
+        params?.filter === "active"
+          ? "published,pending_review"
+          : params?.filter === "removed_by_ai"
+            ? "removed_by_ai"
+            : undefined;
+      const raw = await request<any>(
+        `/cms/blogs/my/posts/${encodeURIComponent(postId)}/comments${query({
+          page: params?.page ?? 1,
+          page_size: params?.pageSize ?? 20,
+          status: statusFilter,
+        })}`,
+      );
+      const items = (raw?.items ?? raw?.comments ?? raw?.data ?? []).map(normalizeBlogComment);
+      const pagination = raw?.pagination ?? { total: items.length, page: params?.page ?? 1, page_size: params?.pageSize ?? 20, total_pages: 1 };
+      return { items, pagination };
+    },
+    () => {
+      let items = memoryComments.filter((c) => c.post_id === postId);
+      if (params?.filter === "active") items = items.filter((c) => isActiveCommentStatus(c.status));
+      if (params?.filter === "removed_by_ai") items = items.filter((c) => c.status === "removed_by_ai");
+      return paginate(items, params?.page ?? 1, params?.pageSize ?? 20);
+    },
+  );
+}
+
+export function deleteMyBlogComment(
+  commentId: string,
+): Promise<{ success: boolean; message: string }> {
+  return safeEngagementRequest(
+    () =>
+      request<{ success: boolean; message: string }>(`/cms/blogs/my/comments/${encodeURIComponent(commentId)}`, {
+        method: "DELETE",
+      }),
+    () => {
+      const comment = memoryComments.find((c) => c.id === commentId);
+      if (comment) {
+        comment.status = "removed_by_enterprise_admin";
+        comment.updated_at = new Date().toISOString();
+        memoryAuditLogs.unshift({
+          id: `audit-${Date.now()}`,
+          comment_id: commentId,
+          post_id: comment.post_id,
+          action: "ea_delete",
+          actor_id: "enterprise-admin",
+          actor_name: "Enterprise Admin",
+          actor_role: "enterprise_admin",
+          reason: "Deleted by enterprise admin",
+          created_at: new Date().toISOString(),
+        });
+      }
+      return { success: true, message: "Comment deleted" };
+    },
+  );
+}
+
+export async function requestBlogCommentReview(
+  commentId: string,
+  reason: string,
+): Promise<{ success: boolean; message: string }> {
+  if (!(reason ?? "").trim()) {
+    throw new BlogsApiError("A non-empty reason is required", 400);
+  }
+  return safeEngagementRequest(
+    () =>
+      request<{ success: boolean; message: string }>(`/cms/blogs/my/comments/${encodeURIComponent(commentId)}/request-review`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+    () => {
+      const comment = memoryComments.find((c) => c.id === commentId);
+      if (comment) {
+        comment.review_requested_by_ea = true;
+        comment.review_requested_at = new Date().toISOString();
+        comment.ea_review_reason = reason;
+        comment.updated_at = new Date().toISOString();
+        memoryAuditLogs.unshift({
+          id: `audit-${Date.now()}`,
+          comment_id: commentId,
+          post_id: comment.post_id,
+          action: "ea_request_review",
+          actor_id: "enterprise-admin",
+          actor_name: "Enterprise Admin",
+          actor_role: "enterprise_admin",
+          reason,
+          created_at: new Date().toISOString(),
+        });
+      }
+      return { success: true, message: "Review requested" };
+    },
+  );
+}
+
+export function getAdminBlogEngagementOverview(
+  params?: AdminBlogEngagementOverviewParams,
+): Promise<{ totals: Record<string, number>; top_blogs: any[]; items: any[]; pagination?: any }> {
+  return safeEngagementRequest(
+    async () => {
+      const raw = await request<any>(
+        `/cms/blogs/admin/engagement${query({
+          enterprise_id: params?.enterprise_id,
+          search: params?.search,
+          date_from: params?.date_from,
+          date_to: params?.date_to,
+          comment_status: params?.comment_status,
+        })}`,
+      );
+      const totals = raw?.totals ?? raw?.summary ?? raw?.stats ?? {};
+      const top_blogs = raw?.top_blogs ?? raw?.blogs ?? [];
+      const items = raw?.items ?? raw?.data ?? top_blogs ?? [];
+      const pagination = raw?.pagination;
+      return { totals, top_blogs, items, pagination };
+    },
+    () => {
+      const totals: Record<string, number> = {
+        total_comments: memoryComments.length,
+        removed_by_ai: memoryComments.filter((c) => c.status === "removed_by_ai").length,
+      };
+      const top_blogs = getStoredPosts().slice(0, 5).map((p) => ({ id: p.id, title: p.title }));
+      const items = top_blogs;
+      return { totals, top_blogs, items, pagination: undefined };
+    },
+  );
+}
+
+export function getAdminBlogEngagementDetails(
+  postId: string,
+): Promise<{ post: any; engagement: BlogEngagementSummary; recent_comments: BlogComment[] }> {
+  return safeEngagementRequest(
+    async () => {
+      const raw = await request<any>(`/cms/blogs/admin/engagement/${encodeURIComponent(postId)}`);
+      const engagement = {
+        likes_count: raw?.likes_count ?? raw?.engagement?.likes_count ?? 0,
+        comments_count: raw?.comments_count ?? raw?.engagement?.comments_count ?? 0,
+        wishlist_count: raw?.wishlist_count ?? raw?.engagement?.wishlist_count ?? 0,
+        is_liked_by_me: raw?.is_liked_by_me ?? raw?.engagement?.is_liked_by_me,
+        is_wishlisted_by_me: raw?.is_wishlisted_by_me ?? raw?.engagement?.is_wishlisted_by_me,
+      };
+      const post = {
+        id: raw?.post?.id ?? raw?.post?.post_id ?? raw?.post_id ?? raw?.id,
+        title: raw?.post?.title ?? raw?.title ?? raw?.post_title,
+        slug: raw?.post?.slug ?? raw?.slug,
+        kind: raw?.post?.kind ?? raw?.kind,
+        status: raw?.post?.status ?? raw?.status,
+        is_live: raw?.post?.is_live ?? raw?.is_live,
+        business_name: raw?.post?.business_name ?? raw?.business_name ?? raw?.enterprise_name,
+        enterprise_name: raw?.post?.enterprise_name ?? raw?.enterprise_name ?? raw?.business_name,
+        tenant_id: raw?.post?.tenant_id ?? raw?.tenant_id,
+        published_at: raw?.post?.published_at ?? raw?.published_at,
+      };
+      const recent_comments = (raw?.recent_comments ?? raw?.comments ?? []).map(normalizeBlogComment);
+      return { post, engagement, recent_comments } as any;
+    },
+    () => {
+      const post = (getStoredPosts().find((p) => p.id === postId) ?? null) as any;
+      const recent_comments = memoryComments.filter((c) => c.post_id === postId).slice(0, 10);
+      return { post, engagement: computeBlogEngagement(postId), recent_comments };
+    },
+  );
+}
+
+export function listAdminBlogComments(
+  params?: AdminBlogCommentsParams,
+): Promise<PaginatedResponse<BlogComment>> {
+  return safeEngagementRequest(
+    async () => {
+      const raw = await request<any>(
+        `/cms/blogs/admin/engagement/comments${query({
+          search: params?.search,
+          tenant_id: params?.enterprise_id,
+          post_id: params?.blog_id,
+          status: params?.status,
+          page: params?.page ?? 1,
+          page_size: params?.pageSize ?? 20,
+        })}`,
+      );
+      const items = (raw?.items ?? raw?.comments ?? raw?.data ?? []).map(normalizeBlogComment);
+      const pagination = raw?.pagination ?? { total: items.length, page: params?.page ?? 1, page_size: params?.pageSize ?? 20, total_pages: 1 };
+      return { items, pagination };
+    },
+    () => {
+      let items = [...memoryComments];
+      if (params?.enterprise_id) items = items.filter((c) => c.enterprise_id === params.enterprise_id);
+      if (params?.blog_id) items = items.filter((c) => c.post_id === params.blog_id);
+      if (params?.status) items = items.filter((c) => c.status === params.status);
+      if (params?.search?.trim()) {
+        const s = params.search.trim().toLowerCase();
+        items = items.filter(
+          (c) =>
+            c.content.toLowerCase().includes(s) ||
+            c.user_display_name.toLowerCase().includes(s) ||
+            c.post_title.toLowerCase().includes(s),
+        );
+      }
+      return paginate(items, params?.page ?? 1, params?.pageSize ?? 20);
+    },
+  );
+}
+
+export function listAdminAiModerationQueue(
+  params?: AdminAiModerationQueueParams,
+): Promise<PaginatedResponse<BlogComment>> {
+  return safeEngagementRequest(
+    async () => {
+      const raw = await request<any>(
+        `/cms/blogs/admin/engagement/ai-moderation${query({
+          queue: params?.tab,
+          post_id: params?.blog_id,
+          enterprise_id: params?.enterprise_id,
+          date_from: params?.date_from,
+          date_to: params?.date_to,
+          reason: params?.reason,
+          page: params?.page ?? 1,
+          page_size: params?.pageSize ?? 20,
+        })}`,
+      );
+      const items = (raw?.items ?? raw?.comments ?? raw?.data ?? []).map(normalizeBlogComment);
+      const pagination = raw?.pagination ?? { total: items.length, page: params?.page ?? 1, page_size: params?.pageSize ?? 20, total_pages: 1 };
+      return { items, pagination };
+    },
+    () => {
+      let items = [...memoryComments];
+      const tab = params?.tab ?? "auto_removed";
+      if (tab === "auto_removed") items = items.filter((c) => c.status === "removed_by_ai");
+      else if (tab === "awaiting_review") items = items.filter((c) => c.status === "held_for_review");
+      else if (tab === "customer_reports") items = items.filter((c) => (c.reports_count ?? 0) > 0);
+      else if (tab === "ea_requests") items = items.filter((c) => c.review_requested_by_ea);
+      else if (tab === "manually_removed") items = items.filter((c) => c.status === "removed_by_enterprise_admin" || c.status === "removed_by_super_admin");
+      else if (tab === "ai_failures") items = items.filter((c) => c.ai_status === "failed");
+      if (params?.blog_id) items = items.filter((c) => c.post_id === params.blog_id);
+      if (params?.enterprise_id) items = items.filter((c) => c.enterprise_id === params.enterprise_id);
+      return paginate(items, params?.page ?? 1, params?.pageSize ?? 20);
+    },
+  );
+}
+
+export function removeAdminBlogComment(
+  commentId: string,
+  reason: string,
+): Promise<{ success: boolean; message: string }> {
+  return safeEngagementRequest(
+    () =>
+      request<{ success: boolean; message: string }>(`/cms/blogs/admin/engagement/comments/${encodeURIComponent(commentId)}/remove`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+    () => {
+      const comment = memoryComments.find((c) => c.id === commentId);
+      if (comment) {
+        comment.status = "removed_by_super_admin";
+        comment.moderation_notes = reason;
+        comment.updated_at = new Date().toISOString();
+        memoryAuditLogs.unshift({
+          id: `audit-${Date.now()}`,
+          comment_id: commentId,
+          post_id: comment.post_id,
+          action: "sa_remove",
+          actor_id: "super-admin",
+          actor_name: "Super Admin",
+          actor_role: "super_admin",
+          reason,
+          created_at: new Date().toISOString(),
+        });
+      }
+      return { success: true, message: "Comment removed" };
+    },
+  );
+}
+
+export async function restoreAdminBlogComment(
+  commentId: string,
+  reason: string,
+  currentStatus?: BlogCommentStatus,
+): Promise<{ success: boolean; message: string }> {
+  const comment = memoryComments.find((c) => c.id === commentId);
+  const status = currentStatus ?? comment?.status;
+  validateRestoreReason({ status }, reason);
+  return safeEngagementRequest(
+    () =>
+      request<{ success: boolean; message: string }>(`/cms/blogs/admin/engagement/comments/${encodeURIComponent(commentId)}/restore`, {
+        method: "POST",
+        body: JSON.stringify({ reason, currentStatus: status }),
+      }),
+    () => {
+      if (comment) {
+        comment.status = "published";
+        comment.updated_at = new Date().toISOString();
+        memoryAuditLogs.unshift({
+          id: `audit-${Date.now()}`,
+          comment_id: commentId,
+          post_id: comment.post_id,
+          action: "sa_restore",
+          actor_id: "super-admin",
+          actor_name: "Super Admin",
+          actor_role: "super_admin",
+          reason: reason.trim() ? reason : "Restored",
+          created_at: new Date().toISOString(),
+        });
+      }
+      return { success: true, message: "Comment restored" };
+    },
+  );
+}
+
+export function getAdminBlogModerationHistory(
+  params?: AdminModerationHistoryParams,
+): Promise<PaginatedResponse<BlogModerationAuditLog>> {
+  return safeEngagementRequest(
+    () =>
+      request<PaginatedResponse<BlogModerationAuditLog>>(
+        `/cms/blogs/admin/engagement/moderation-history${query({
+          comment_id: params?.comment_id,
+          post_id: params?.post_id,
+          actor_role: params?.actor_role,
+          page: params?.page ?? 1,
+          page_size: params?.pageSize ?? 20,
+        })}`,
+      ),
+    () => {
+      let items = [...memoryAuditLogs];
+      if (params?.comment_id) items = items.filter((l) => l.comment_id === params.comment_id);
+      if (params?.post_id) items = items.filter((l) => l.post_id === params.post_id);
+      if (params?.actor_role) items = items.filter((l) => l.actor_role === params.actor_role);
+      return paginate(items, params?.page ?? 1, params?.pageSize ?? 20);
     },
   );
 }

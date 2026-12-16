@@ -18,6 +18,19 @@ export interface CurrencyListResponse {
   total: number;
 }
 
+export interface EnterpriseCurrencySettings {
+  enterprise_id: string;
+  tenant_id: string;
+  allowed_currencies: readonly string[] | null;
+  settlement_currency: string;
+  base_currency: string;
+}
+
+export interface EnterpriseCurrencySettingsUpdate {
+  allowed_currencies?: readonly string[] | null;
+  settlement_currency?: string;
+}
+
 export interface RateResponse {
   base_currency: string;
   quote_currency: string;

@@ -17,6 +17,21 @@ test("refund list omits unsupported or unselected filters", async () => {
   });
 });
 
+test("refund filters load status and overdue values from attention drill-down links", async () => {
+  const { refundFiltersFromQuery, buildRefundListParams } = await import(new URL("./platform-refunds-live.ts", import.meta.url).href);
+  const query = new URLSearchParams("status=failed&overdue=true&tenant_id=tenant-7&from=2026-10-01&to=2026-10-31");
+  const filters = refundFiltersFromQuery(query);
+  assert.deepEqual(filters, {
+    status: "failed",
+    paymentId: "",
+    tenantId: "tenant-7",
+    overdue: "true",
+    from: "2026-10-01",
+    to: "2026-10-31",
+  });
+  assert.equal(buildRefundListParams(filters, 1, 20).overdue, true);
+});
+
 test("refund pagination never produces NaN when response metadata is absent", async () => {
   const { getRefundPagination } = await import(new URL("./platform-refunds-live.ts", import.meta.url).href);
   assert.deepEqual(getRefundPagination({ items: [], total: 41 }, 3, 20), { page: 3, pageSize: 20, total: 41, pageCount: 3 });
