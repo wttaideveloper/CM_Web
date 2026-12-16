@@ -25,3 +25,14 @@ test("Finance navigation retains Enterprise Blogs & News navigation", () => {
     { label: "My Posts", href: "/admin/my-blogs" },
   ]);
 });
+
+test("Unified Calendar follows My Trainings in the listing navigation", () => {
+  const listings = enterpriseNavigationGroups.find((group) => group.title === "MY LISTINGS");
+  assert.deepEqual(listings?.items.map(({ label, href }) => ({ label, href })), [
+    { label: "My Products", href: "/admin/products" },
+    { label: "My Services", href: "/admin/services" },
+    { label: "My Events", href: "/admin/events" },
+    { label: "My Trainings", href: "/admin/trainings" },
+    { label: "Calendar", href: "/admin/calendar" },
+  ]);
+});

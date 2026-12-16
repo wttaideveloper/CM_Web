@@ -17,6 +17,7 @@ export interface SessionDraft {
   title: string;
   description: string;
   speaker: string;
+  speaker_user_id?: string | null;
   speaker_bio: string;
   start_time: string;
   end_time: string;
@@ -113,8 +114,10 @@ export default function SessionTableEditor({
     const date = event?.dates[0] ?? "";
     onSessionsChange([...sessions, blankSession(date)]);
   };
-  const updateLocal = (index: number, field: SessionField, value: string) => {
-    onSessionsChange(sessions.map((session, current) => current === index ? { ...session, [field]: value } : session));
+  const updateLocal = (index: number, field: SessionField, value: string, speakerUserId?: string | null) => {
+    onSessionsChange(sessions.map((session, current) => current === index
+      ? { ...session, [field]: value, ...(field === "speaker" ? { speaker_user_id: speakerUserId } : {}) }
+      : session));
   };
   const generate = () => {
     setGeneratorError(null);
@@ -191,7 +194,7 @@ export default function SessionTableEditor({
       <table className="w-full min-w-[980px] border-collapse text-left text-sm"><thead className="bg-[#f4faf7] text-xs uppercase tracking-wide text-[#52736a]"><tr>{availableFields.map((field) => <th key={field.key} className="whitespace-nowrap px-3 py-3">{field.label}{required(field.key) ? " *" : ""}</th>)}<th className="whitespace-nowrap px-3 py-3">Status</th><th className="whitespace-nowrap px-3 py-3">Actions</th></tr></thead><tbody>
         {rows.map(({ session, persisted, source }, rowIndex) => {
           const localIndex = sessions.findIndex((item) => item === session);
-          return <tr key={session.id ?? `new-${rowIndex}`} className="border-t border-[#edf3f0] align-top">{availableFields.map((field) => <td key={field.key} className="px-3 py-3">{persisted ? renderPersistedValue(session, field.key) : <SessionCell field={field.key} session={session} eventStart={eventStart} eventEnd={eventEnd} required={required(field.key)} disabled={disabled} onChange={(value) => updateLocal(localIndex, field.key, value)} />}</td>)}<td className="px-3 py-3">{persisted ? <span className="text-xs font-semibold text-[#52736a]">Persisted</span> : <span className="rounded-full bg-[#fff4d6] px-2 py-1 text-xs font-bold text-[#735c1e]">New</span>}</td><td className="px-3 py-3">{persisted && source && "id" in source && source.id ? <div className="flex flex-wrap gap-2 text-xs font-semibold"><button type="button" disabled={disabled} onClick={() => onEditPersisted?.(source as EventSessionRecord & { id: string })} className="text-[#1f6a58] underline disabled:opacity-50">Edit</button><button type="button" disabled={disabled} onClick={() => onDeletePersisted?.(source as EventSessionRecord & { id: string })} className="text-[#b42318] underline disabled:opacity-50">Delete</button>{renderPersistedActions?.(source as EventSessionRecord & { id: string })}</div> : !persisted ? <button type="button" disabled={disabled} onClick={() => onSessionsChange(sessions.filter((_, index) => index !== localIndex))} className="text-xs font-semibold text-[#b42318] underline disabled:opacity-50">Remove</button> : null}</td></tr>;
+          return <tr key={session.id ?? `new-${rowIndex}`} className="border-t border-[#edf3f0] align-top">{availableFields.map((field) => <td key={field.key} className="px-3 py-3">{persisted ? renderPersistedValue(session, field.key) : <SessionCell field={field.key} session={session} eventStart={eventStart} eventEnd={eventEnd} required={required(field.key)} disabled={disabled} onChange={(value, speakerUserId) => updateLocal(localIndex, field.key, value, speakerUserId)} />}</td>)}<td className="px-3 py-3">{persisted ? <span className="text-xs font-semibold text-[#52736a]">Persisted</span> : <span className="rounded-full bg-[#fff4d6] px-2 py-1 text-xs font-bold text-[#735c1e]">New</span>}</td><td className="px-3 py-3">{persisted && source && "id" in source && source.id ? <div className="flex flex-wrap gap-2 text-xs font-semibold"><button type="button" disabled={disabled} onClick={() => onEditPersisted?.(source as EventSessionRecord & { id: string })} className="text-[#1f6a58] underline disabled:opacity-50">Edit</button><button type="button" disabled={disabled} onClick={() => onDeletePersisted?.(source as EventSessionRecord & { id: string })} className="text-[#b42318] underline disabled:opacity-50">Delete</button>{renderPersistedActions?.(source as EventSessionRecord & { id: string })}</div> : !persisted ? <button type="button" disabled={disabled} onClick={() => onSessionsChange(sessions.filter((_, index) => index !== localIndex))} className="text-xs font-semibold text-[#b42318] underline disabled:opacity-50">Remove</button> : null}</td></tr>;
         })}
         {rows.length === 0 ? <tr><td colSpan={availableFields.length + 2} className="px-3 py-8 text-center text-sm font-semibold text-[#52736a]">No sessions added.</td></tr> : null}
       </tbody></table>
@@ -214,14 +217,14 @@ export default function SessionTableEditor({
 
 function Summary({ label, value }: { label: string; value: string }) { return <div><p className="text-xs font-semibold uppercase tracking-wide text-[#7f9d94]">{label}</p><p className="mt-1 font-bold text-[#06201c]">{value}</p></div>; }
 
-function SessionCell({ field, session, eventStart, eventEnd, required, disabled, onChange }: { field: SessionField; session: SessionDraft; eventStart: string; eventEnd: string; required: boolean; disabled?: boolean; onChange: (value: string) => void }) {
+function SessionCell({ field, session, eventStart, eventEnd, required, disabled, onChange }: { field: SessionField; session: SessionDraft; eventStart: string; eventEnd: string; required: boolean; disabled?: boolean; onChange: (value: string, speakerUserId?: string | null) => void }) {
   const value = field === "meeting_link" && isProtectedMeetingLink(session[field]) ? "" : session[field] ?? "";
   if (field === "session_date") {
     return <DateLocalInput aria-label="Session date" value={value} disabled={disabled} required={required} min={getEventSessionDates(eventStart, eventEnd)[0]} max={getEventSessionDates(eventStart, eventEnd).at(-1)} onChange={onChange} className="h-9 w-44 rounded-lg border border-[#d7e5df] px-2" />;
   }
   const type = field === "start_time" || field === "end_time" ? "time" : field === "meeting_link" ? "url" : "text";
   const bounds = getSessionTimeBounds(session.session_date, eventStart, eventEnd);
-  if (field === "speaker") return <EventSpeakerSelect value={value} required={required} disabled={disabled} onChange={onChange} className="h-9 min-w-44 rounded-lg border border-[#d7e5df] bg-white px-2" />;
+  if (field === "speaker") return <EventSpeakerSelect value={value} speakerUserId={session.speaker_user_id} required={required} disabled={disabled} onChange={onChange} className="h-9 min-w-44 rounded-lg border border-[#d7e5df] bg-white px-2" />;
   if (field === "description" || field === "speaker_bio") return <textarea value={value} disabled={disabled} required={required} onChange={(event) => onChange(event.target.value)} className="min-h-20 min-w-40 rounded-lg border border-[#d7e5df] px-2 py-1" />;
   return <input type={type} value={value} disabled={disabled} required={required} min={type === "time" ? bounds.min : undefined} max={type === "time" ? bounds.max : undefined} onChange={(event) => onChange(event.target.value)} placeholder={field === "meeting_link" ? "https://" : undefined} className="h-9 min-w-28 rounded-lg border border-[#d7e5df] px-2" />;
 }
@@ -235,7 +238,7 @@ function renderPersistedValue(session: SessionDraft, field: SessionField) {
 }
 
 function blankSession(date: string): SessionDraft { return { session_date: date, title: "", description: "", speaker: "", speaker_bio: "", start_time: "", end_time: "", location: "", meeting_link: "" }; }
-function toDraft(session: EventSessionRecord): SessionDraft { return { ...(session.id ? { id: session.id } : {}), session_date: session.session_date ?? "", title: session.title, description: session.description ?? "", speaker: session.speaker ?? "", speaker_bio: session.speaker_bio ?? "", start_time: session.start_time ?? "", end_time: session.end_time ?? "", location: session.location ?? "", meeting_link: session.meeting_link ?? "" }; }
+function toDraft(session: EventSessionRecord): SessionDraft { return { ...(session.id ? { id: session.id } : {}), ...(session.speaker_user_id !== undefined ? { speaker_user_id: session.speaker_user_id } : {}), session_date: session.session_date ?? "", title: session.title, description: session.description ?? "", speaker: session.speaker ?? "", speaker_bio: session.speaker_bio ?? "", start_time: session.start_time ?? "", end_time: session.end_time ?? "", location: session.location ?? "", meeting_link: session.meeting_link ?? "" }; }
 function compareSessions(left: SessionDraft, right: SessionDraft): number { return `${left.session_date}T${left.start_time || "99:99"}`.localeCompare(`${right.session_date}T${right.start_time || "99:99"}`); }
 function formatDate(value: string): string { return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`)); }
 function formatMinutes(value: number): string { if (value < 60) return `${value}m`; const hours = Math.floor(value / 60); const minutes = value % 60; return minutes ? `${hours}h ${minutes}m` : `${hours}h`; }

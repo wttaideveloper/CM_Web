@@ -1,4 +1,9 @@
-import type { RealtimeNotification } from "./types";
+import type { RealtimeNotification } from "./types.ts";
+import {
+  buildProviderServiceBookingNotificationTarget,
+  buildServiceBookingNotificationTarget,
+  isServiceBookingNotification,
+} from "./service-booking-notification-formatting.ts";
 
 const enterpriseEventTypes = new Set(["event_approved", "event_rejected", "event_changes_requested"]);
 const platformEventTypes = new Set(["event_submitted"]);
@@ -222,6 +227,9 @@ type NotificationRouteInput = Pick<RealtimeNotification, "notification_type" | "
   metadata?: Record<string, unknown>;
   title?: string;
   body?: string;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  booking_id?: string | null;
 };
 
 function eventIdForRoute(notification: NotificationRouteInput): string | null {
@@ -472,7 +480,8 @@ const ENTERPRISE_COMMERCE_NOTIFICATION_ROUTES: Record<string, string> = {
   refund_requested: "/admin/finance/refunds",
 };
 
-function resolveCommerceNotificationTarget(eventName: string, scope: "enterprise" | "platform"): string | null {
+function resolveCommerceNotificationTarget(eventName: string, scope: "enterprise" | "provider" | "platform"): string | null {
+  if (scope === "provider") return null;
   const key = eventName.toLocaleLowerCase();
   const routes = scope === "platform" ? PLATFORM_COMMERCE_NOTIFICATION_ROUTES : ENTERPRISE_COMMERCE_NOTIFICATION_ROUTES;
   return routes[key] ?? null;
@@ -480,11 +489,16 @@ function resolveCommerceNotificationTarget(eventName: string, scope: "enterprise
 
 export function resolveNotificationTarget(
   notification: NotificationRouteInput,
-  scope: "enterprise" | "platform",
+  scope: "enterprise" | "provider" | "platform",
 ): string | null {
   const eventName = resolveNotificationEventName(notification);
   const commerceTarget = resolveCommerceNotificationTarget(eventName, scope);
   if (commerceTarget) return commerceTarget;
+  if (isServiceBookingNotification(notification)) {
+    if (scope === "provider") return buildProviderServiceBookingNotificationTarget(notification);
+    if (scope === "enterprise") return buildServiceBookingNotificationTarget(notification);
+    return null;
+  }
   if (orderNotificationTypes.has(eventName)) {
     const data = notificationData(notification);
     const orderId = data.order_id || data.orderId || data.item_id;

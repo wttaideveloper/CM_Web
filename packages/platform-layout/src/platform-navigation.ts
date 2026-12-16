@@ -63,6 +63,12 @@ export const platformNavigationGroups: readonly PlatformNavigationGroup[] = [
     ],
   },
   {
+    title: "MONITORING",
+    items: [
+      { label: "Calendar Sync", href: "/calendar-sync", icon: "integration" },
+    ],
+  },
+  {
     title: COMMERCE_MANAGEMENT_NAVIGATION_TITLE,
     icon: "chart",
     collapsible: true,

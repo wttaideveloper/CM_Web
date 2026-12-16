@@ -18,6 +18,8 @@ export type EnterpriseServiceSummary = {
   availabilityStatus: boolean;
   serviceStatus: boolean;
   currency?: string;
+  /** Resolver-approved persisted Service banner URL, when one exists. */
+  bannerImage?: string | null;
 };
 
 export type EnterpriseProductSummariesLoader = (

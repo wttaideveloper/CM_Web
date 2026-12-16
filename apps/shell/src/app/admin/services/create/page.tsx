@@ -1,6 +1,7 @@
 "use client";
 
 import CurrentEnterpriseGuard from "@/components/enterprise/CurrentEnterpriseGuard";
+import EnterpriseListingManagementGuard from "@/components/enterprise/EnterpriseListingManagementGuard";
 import { useTenant } from "@/contexts/TenantContext";
 import AppShell from "@/components/layout/AppShell";
 import { loadEnterpriseServiceProviderOptions } from "@/services/service-provider-options.service";
@@ -10,7 +11,8 @@ export default function AdminCreateServicePage() {
   const { tenantId } = useTenant();
 
   return (
-    <CurrentEnterpriseGuard>
+    <EnterpriseListingManagementGuard redirectTo="/admin/services">
+      <CurrentEnterpriseGuard>
       {({ enterpriseId, enterpriseName }) => (
         <AppShell>
           <ServiceCreateScreen
@@ -23,6 +25,7 @@ export default function AdminCreateServicePage() {
           />
         </AppShell>
       )}
-    </CurrentEnterpriseGuard>
+      </CurrentEnterpriseGuard>
+    </EnterpriseListingManagementGuard>
   );
 }

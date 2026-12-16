@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCreateGroupPayload, buildGroupChatAuditPath, buildGroupChatAuditQuery, buildGroupChatOriginalMessagePath, buildGroupChatOriginalMessageReviewTarget, buildGroupChatProviderVerificationCandidateQuery, buildGroupMemberInvitePayload, buildReassignGroupOwnerPayload, buildTransferGroupOwnershipPayload, canShowGroupChatOriginalMessageReview, canSubmitGroupChatOriginalMessageReview, canSubmitGroupChatOwnerReassignment, canViewGroupChatAudit, changeGroupChatAuditPageSize, clearGroupChatAuditFilters, getGroupChatAuditActionLabel, getGroupChatAuditKnownDetails, getGroupChatAuditTotalPages, getGroupChatOwnerReassignmentRefreshKeys, GROUP_CHAT_AUDIT_ACTION_OPTIONS, hasNonDefaultGroupChatAuditFilters, buildVerifiedProviderPayload, formatGroupChatInvitationFeedback, isEligibleGroupChatOwnerReassignmentCandidate, isGroupChatLearnerSelectable, isGroupChatProviderDirectoryCandidate, isGroupChatProviderRegistrationCandidate, isGroupChatProviderSelectable, isGroupChatProviderUnavailableInCurrentGroup, isGroupChatProviderVerificationCandidate, isGroupChatTrainingSearchResultStale, normalizeGroupChatAuditEntry, normalizeGroupChatAuditList, normalizeGroupChatInvitation, normalizeGroupChatInvitationDetails, normalizeGroupChatMemberEligibility, normalizeGroupChatOriginalMessage, normalizeGroupChatProviderVerificationCandidate, normalizeGroupChatVerifiedProvider, normalizeReassignGroupOwnerResponse, remainingGroupChatMemberSlots, resolveGroupChatAuditMemberName, resolveGroupChatOwnerDisplay, resolveGroupChatOwnerName, resolveGroupChatVerifiedProviderName } from "./group-chat-models.ts";
+import { buildCreateGroupPayload, buildGroupChatAuditPath, buildGroupChatAuditQuery, buildGroupChatOriginalMessagePath, buildGroupChatOriginalMessageReviewTarget, buildGroupChatProviderVerificationCandidateQuery, buildGroupMemberInvitePayload, buildReassignGroupOwnerPayload, buildTransferGroupOwnershipPayload, canShowGroupChatOriginalMessageReview, canSubmitGroupChatOriginalMessageReview, canSubmitGroupChatOwnerReassignment, canViewGroupChatAudit, changeGroupChatAuditPageSize, clearGroupChatAuditFilters, getGroupChatAuditActionLabel, getGroupChatAuditKnownDetails, getGroupChatAuditTotalPages, getGroupChatOwnerReassignmentRefreshKeys, GROUP_CHAT_AUDIT_ACTION_OPTIONS, hasNonDefaultGroupChatAuditFilters, buildVerifiedProviderPayload, formatGroupChatInvitationFeedback, isEligibleGroupChatOwnerReassignmentCandidate, isGroupChatLearnerSelectable, isGroupChatProviderDirectoryCandidate, isGroupChatProviderRegistrationCandidate, isGroupChatProviderSelectable, isGroupChatProviderUnavailableInCurrentGroup, isGroupChatProviderVerificationCandidate, isGroupChatTrainingSearchResultStale, normalizeGroupChatAuditEntry, normalizeGroupChatAuditList, normalizeGroupChatInvitation, normalizeGroupChatInvitationDetails, normalizeGroupChatMemberEligibility, normalizeGroupChatOriginalMessage, normalizeGroupChatProviderVerificationCandidate, normalizeGroupChatSentInvitation, normalizeGroupChatSentInvitationList, normalizeGroupChatVerifiedProvider, normalizeReassignGroupOwnerResponse, remainingGroupChatMemberSlots, resolveGroupChatAuditIdentityName, resolveGroupChatAuditMemberName, resolveGroupChatOwnerDisplay, resolveGroupChatOwnerName, resolveGroupChatVerifiedProviderName } from "./group-chat-models.ts";
 import type { GroupChatLearner, GroupChatProvider } from "./group-chat/group-chat.types";
+import { normalizeGroupChatSummary } from "./group-chat/group-chat.service";
+import { getGroupChatContextOptionLabel, normalizeGroupChatContextOptions } from "./group-chat-models.ts";
 
 const learner = (overrides: Partial<GroupChatLearner> = {}): GroupChatLearner => ({
   enrolment_id: "enrolment-1",
@@ -67,6 +69,61 @@ test("creation payload never invents an owner invitee", () => {
   assert.deepEqual(payload.invitees, [{ user_id: "member-1" }]);
 });
 
+test("Group list normalization prefers last_message_preview and preserves legacy message shapes", () => {
+  assert.equal(normalizeGroupChatSummary({ id: "created-group", name: "Created", created_at: "2026-11-12T13:35:00Z" })?.created_at, "2026-11-12T13:35:00Z");
+  assert.equal(normalizeGroupChatSummary({ id: "preview-group", name: "Preview", last_message_preview: "Latest text" })?.last_message_preview, "Latest text");
+  assert.equal(normalizeGroupChatSummary({ id: "legacy-group", name: "Legacy", last_message: { text: "Legacy text", created_at: "2026-11-22T08:00:00Z" } })?.last_message, "Legacy text");
+  assert.equal(normalizeGroupChatSummary({ id: "latest-group", name: "Latest", latest_message: { content: "Latest field" } })?.last_message, "Latest field");
+  assert.equal(normalizeGroupChatSummary({ id: "fallback-group", name: "Fallback", last_message_preview: null, last_message: "Fallback text" })?.last_message_preview, "Fallback text");
+});
+
+test("Group list normalization preserves the deployed membership and history contract", () => {
+  const group = normalizeGroupChatSummary({
+    id: "left-group",
+    name: "Historical Group",
+    membership_status: "left",
+    consent_status: "withdrawn",
+    left_at: "2026-11-20T10:00:00Z",
+    withdrawn_at: "2026-11-20T10:01:00Z",
+    history_access: "none",
+    has_pending_invitation: false,
+    my_display_name: "Historical member",
+    permissions: { can_read_history: false, can_change_history_visibility: false },
+  });
+  assert.equal(group?.membership_status, "left");
+  assert.equal(group?.consent_status, "withdrawn");
+  assert.equal(group?.history_access, "none");
+  assert.equal(group?.left_at, "2026-11-20T10:00:00Z");
+  assert.equal(group?.withdrawn_at, "2026-11-20T10:01:00Z");
+  assert.equal(group?.has_pending_invitation, false);
+  assert.equal(group?.my_display_name, "Historical member");
+  assert.equal(group?.permissions.can_read_history, false);
+  assert.equal(group?.permissions.can_change_history_visibility, false);
+});
+
+test("context-options normalization preserves authorized names, counts, and neutral null-name fallbacks", () => {
+  const response = normalizeGroupChatContextOptions({
+    items: [
+      { context_type: "training", context_id: "11111111-1111-4111-8111-111111111111", context_name: "Mindful Movement", group_count: 2 },
+      { context_type: "event", context_id: "22222222-2222-4222-8222-222222222222", context_name: null, group_count: 1 },
+    ],
+    total: 2,
+  });
+  assert.deepEqual(response?.items[0], { context_type: "training", context_id: "11111111-1111-4111-8111-111111111111", context_name: "Mindful Movement", group_count: 2 });
+  assert.equal(getGroupChatContextOptionLabel(response!.items[1]), "Event context unavailable");
+  assert.equal(normalizeGroupChatContextOptions({ items: [{ context_type: "training", context_id: "not-a-uuid", context_name: null, group_count: 1 }], total: 1 }), null);
+  assert.equal(normalizeGroupChatContextOptions({ items: [], total: 0 })?.total, 0);
+});
+
+test("Group list preview normalization handles text, supported media, deleted previews, and empty Groups", () => {
+  assert.equal(normalizeGroupChatSummary({ id: "text-group", name: "Text", last_message_preview: "A text message" })?.last_message, "A text message");
+  assert.equal(normalizeGroupChatSummary({ id: "media-group", name: "Media", last_message_preview: { message_type: "image", attachment_id: "attachment-1" } })?.last_message, "Image attachment");
+  assert.equal(normalizeGroupChatSummary({ id: "deleted-group", name: "Deleted", last_message_preview: "This message was deleted" })?.last_message, "This message was deleted");
+  const empty = normalizeGroupChatSummary({ id: "empty-group", name: "Empty", last_message_preview: "" });
+  assert.equal(empty?.last_message, null);
+  assert.equal(empty?.last_message_preview, null);
+});
+
 test("additional member invitation matches the InviteMembers schema", () => {
   assert.deepEqual(buildGroupMemberInvitePayload([
     { user_id: " provider-1 ", display_name: " Verified Provider " },
@@ -119,6 +176,42 @@ test("preserves the invitation created_at timestamp for received-date display", 
   const result = normalizeGroupChatInvitation({ invitation_id: "invitation-with-date", group_id: "group-with-date", group_name: "Wellness cohort", invited_at: "2026-11-12T13:35:00Z" });
   assert.equal(result?.created_at, "2026-11-12T13:35:00Z");
   assert.equal(normalizeGroupChatInvitation({ invitation_id: "invitation-created-at", group_id: "group-created-at", created_at: "2026-11-12T13:36:00Z", invited_at: "2026-11-12T13:35:00Z" })?.created_at, "2026-11-12T13:36:00Z");
+});
+
+test("normalizes the deployed sent invitation contract and supported statuses", () => {
+  const invitation = normalizeGroupChatSentInvitation({
+    group_id: "11111111-1111-4111-8111-111111111111",
+    group_name: "Wellness cohort",
+    group_status: "open",
+    recipient_id: "22222222-2222-4222-8222-222222222222",
+    recipient_name: "Recipient One",
+    status: "accepted",
+    membership_status: "active",
+    invited_at: "2026-11-12T13:35:00Z",
+    responded_at: "2026-11-13T13:35:00+00:00",
+    withdrawn_at: null,
+  });
+  assert.equal(invitation?.group_name, "Wellness cohort");
+  assert.equal(invitation?.recipient_name, "Recipient One");
+  assert.equal(invitation?.status, "accepted");
+  assert.equal(invitation?.membership_status, "active");
+  assert.equal(invitation?.responded_at, "2026-11-13T13:35:00+00:00");
+  for (const status of ["pending", "accepted", "declined", "withdrawn"] as const) assert.equal(normalizeGroupChatSentInvitation({ group_id: "11111111-1111-4111-8111-111111111111", group_name: "Group", group_status: "open", recipient_id: "22222222-2222-4222-8222-222222222222", status, membership_status: status === "accepted" ? "active" : status === "declined" ? "declined" : "invited" })?.status, status);
+  assert.equal(normalizeGroupChatSentInvitation({ group_id: "group-1", group_name: "Group", group_status: "open", recipient_id: "recipient-1", status: "unknown", membership_status: "invited" }), null);
+  assert.equal(normalizeGroupChatSentInvitation({ group_id: "group-1", group_name: "Group", group_status: "open", recipient_id: "recipient-1", status: "pending", membership_status: "invited", recipient_name: null })?.recipient_name, null);
+});
+
+test("normalizes sent invitation pagination without inventing missing rows", () => {
+  const page = normalizeGroupChatSentInvitationList({
+    items: [{ group_id: "group-1", group_name: "Group", group_status: "open", recipient_id: "recipient-1", recipient_name: null, status: "pending", membership_status: "invited", invited_at: null, responded_at: null, withdrawn_at: null }],
+    total: 21,
+    page: 2,
+    page_size: 10,
+  });
+  assert.equal(page?.pagination.total, 21);
+  assert.equal(page?.pagination.page, 2);
+  assert.equal(page?.pagination.total_pages, 3);
+  assert.equal(normalizeGroupChatSentInvitationList({ items: [{ group_id: "group-1" }], total: 1, page: 1, page_size: 10 }), null);
 });
 
 test("nested invitation details can use the top-level group identifier", () => {
@@ -424,12 +517,12 @@ test("Group Audit Trail builds the deployed path and bounded page filters", () =
   assert.equal(buildGroupChatAuditQuery({ page: 1, pageSize: 10 })?.get("page_size"), "10");
 });
 
-test("Group Audit Trail normalization preserves nullable fields and structured details", () => {
+test("Group Audit Trail normalization preserves historical identity snapshots and structured details", () => {
   const groupId = "ebf4aaab-6d70-4aa1-8faa-bca7dfb9b867";
   const auditId = "7bf2bd3e-0d0c-4a5e-8f8a-1db24a9b4c11";
   const actorId = "24444513-e398-4d0c-9a6d-ee9da7fa19da";
   const messageId = "7bf2bd3e-0d0c-4a5e-8f8a-1db24a9b4c11";
-  const entry = { id: auditId, conversation_id: groupId, actor_id: actorId, actor_role: "owner", action: "owner-reassigned", target_user_id: null, message_id: messageId, reason: "Compliance review", details: { source: "manual", nested: { count: 1 }, tags: ["review"] }, created_at: "2026-10-25T10:00:00Z" };
+  const entry = { id: auditId, conversation_id: groupId, actor_id: actorId, actor_name: "Actor Snapshot", actor_role: "owner", action: "owner-reassigned", target_user_id: null, target_user_name: null, message_id: messageId, reason: "Compliance review", details: { source: "manual", nested: { count: 1 }, tags: ["review"] }, report_description: null, created_at: "2026-10-25T10:00:00Z" };
   assert.deepEqual(normalizeGroupChatAuditEntry(entry, groupId), entry);
   assert.deepEqual(normalizeGroupChatAuditList({ items: [], total: 0 }, groupId), { items: [], total: 0 });
   assert.equal(normalizeGroupChatAuditList({ items: [entry], total: 0 }, groupId), null);
@@ -437,6 +530,12 @@ test("Group Audit Trail normalization preserves nullable fields and structured d
   assert.equal(normalizeGroupChatAuditEntry({ ...entry, details: "raw metadata" }, groupId), null);
   assert.equal(normalizeGroupChatAuditEntry({ ...entry, actor_id: "not-a-uuid" }, groupId), null);
   assert.equal(normalizeGroupChatAuditEntry({ ...entry, reason: undefined }, groupId), null);
+  assert.deepEqual(normalizeGroupChatAuditEntry({ ...entry, actor_name: null, target_user_name: null }, groupId), { ...entry, actor_name: null, target_user_name: null });
+  assert.equal(normalizeGroupChatAuditEntry({ ...entry, actor_name: 42 }, groupId), null);
+  const entryWithoutDescription = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "report_description"));
+  assert.equal(normalizeGroupChatAuditEntry(entryWithoutDescription, groupId)?.report_description, null);
+  assert.deepEqual(normalizeGroupChatAuditEntry({ ...entry, report_description: "  " }, groupId)?.report_description, null);
+  assert.equal(normalizeGroupChatAuditEntry({ ...entry, report_description: 42 }, groupId), null);
   assert.equal(normalizeGroupChatAuditList({ items: "not-an-array", total: 0 }, groupId), null);
 });
 
@@ -486,8 +585,12 @@ test("Group Audit Trail access follows the selected Group permission only", () =
 
 test("Group Audit Trail action options use backend values and preserve unknown actions", () => {
   assert.deepEqual(GROUP_CHAT_AUDIT_ACTION_OPTIONS.map((option) => option.value), [
-    "group_created", "group_updated", "member_invited", "consent_granted", "ownership_transferred", "owner_reassigned", "message_edited", "message_retracted", "message_hidden", "message_pinned", "message_unpinned", "posting_muted", "posting_unmuted", "report_filed",
+    "group_created", "group_updated", "member_joined", "member_left", "member_removed", "member_invited", "consent_granted", "ownership_transferred", "owner_reassigned", "message_edited", "message_retracted", "message_hidden", "message_pinned", "message_unpinned", "posting_muted", "posting_unmuted", "report_filed",
   ]);
+  assert.equal(getGroupChatAuditActionLabel("member_joined"), "Joined member");
+  assert.equal(getGroupChatAuditActionLabel("member_left"), "Left member");
+  assert.equal(getGroupChatAuditActionLabel("member_removed"), "Removed member");
+  assert.equal(getGroupChatAuditActionLabel("member_invited"), "Invited member");
   assert.equal(getGroupChatAuditActionLabel("owner_reassigned"), "Owner reassigned");
   assert.equal(getGroupChatAuditActionLabel("future_action_code"), "Future Action Code");
   assert.equal(buildGroupChatAuditQuery({}).has("action"), false);
@@ -511,20 +614,29 @@ test("Group Audit Trail clears filters and pagination without changing the selec
   assert.equal(getGroupChatAuditTotalPages(201, 200), 2);
 });
 
-test("Group Audit Trail resolves only active authorized member names", () => {
+test("Group Audit Trail prefers Backend identity snapshots and falls back to authorized historical roster names", () => {
   const userId = "24444513-e398-4d0c-9a6d-ee9da7fa19da";
   const members = [
     { user_id: userId, name: "Provider One", membership_status: "active" },
-    { user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Pending Person", membership_status: "pending" },
+    { user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Departed Person", membership_status: "left" },
     { user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", name: " ", membership_status: "active" },
   ] as const;
-  assert.equal(resolveGroupChatAuditMemberName(userId, members), "Provider One");
-  assert.equal(resolveGroupChatAuditMemberName(members[1].user_id, members), null);
-  assert.equal(resolveGroupChatAuditMemberName(members[2].user_id, members), null);
-  assert.equal(resolveGroupChatAuditMemberName("not-a-uuid", members), null);
+  assert.equal(resolveGroupChatAuditIdentityName("Backend Provider", userId, members), "Backend Provider");
+  assert.equal(resolveGroupChatAuditIdentityName("Backend Target", members[1].user_id, members), "Backend Target");
+  assert.equal(resolveGroupChatAuditIdentityName(null, userId, members), "Provider One");
+  assert.equal(resolveGroupChatAuditIdentityName(null, members[1].user_id, members), "Departed Person");
+  assert.equal(resolveGroupChatAuditIdentityName(null, members[2].user_id, members), null);
+  assert.equal(resolveGroupChatAuditIdentityName("  ", "not-a-uuid", members), null);
 });
 
-test("Group Audit Trail formats known metadata without exposing arbitrary details", () => {
+test("Group Audit Trail formats report descriptions and known metadata without exposing arbitrary details", () => {
+  const longMultilineDescription = `${"x".repeat(1000)}\nwith more detail`;
+  assert.deepEqual(getGroupChatAuditKnownDetails({ action: "report_filed", details: { reason: "privacy", report_id: "report-1" }, report_description: ` see this is desc\n${longMultilineDescription} ` }), [
+    { label: "Report reason", value: "privacy" },
+    { label: "Report description", value: `see this is desc\n${longMultilineDescription}` },
+  ]);
+  assert.deepEqual(getGroupChatAuditKnownDetails({ action: "report_filed", details: { reason: "privacy" }, report_description: "  " }), [{ label: "Report reason", value: "privacy" }]);
+  assert.deepEqual(getGroupChatAuditKnownDetails({ action: "group_updated", details: { reason: "privacy" }, report_description: "Do not display" }), []);
   assert.deepEqual(getGroupChatAuditKnownDetails({ action: "owner_reassigned", details: { from: "old-owner", to: "new-owner", unsafe: { nested: true } } }), [{ label: "From", value: "old-owner" }, { label: "To", value: "new-owner" }]);
   assert.deepEqual(getGroupChatAuditKnownDetails({ action: "message_edited", details: { version: 2 } }), [{ label: "Version", value: "2" }]);
   assert.deepEqual(getGroupChatAuditKnownDetails({ action: "future_action", details: { unsafe: "not rendered" } }), []);

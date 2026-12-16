@@ -48,6 +48,7 @@ export const enterpriseNavigationGroups: readonly EnterpriseNavigationGroup[] = 
       { label: "My Services", href: "/admin/services", icon: "service", owner: "enterprise-admin" },
       { label: "My Events", href: "/admin/events", icon: "calendar", owner: "enterprise-admin" },
       { label: "My Trainings", href: "/admin/trainings", icon: "training", owner: "enterprise-admin" },
+      { label: "Calendar", href: "/admin/calendar", icon: "calendar", owner: "enterprise-admin" },
     ],
   },
   {

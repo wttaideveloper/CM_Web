@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
+import { useAuth } from "@ihp/auth";
 import {
   isBlogModuleEnabled,
   subscribeToBlogGovernance,
@@ -11,6 +12,7 @@ import {
   type BlogCategory,
   type BlogManageItem,
 } from "@ihp/shared";
+import { canManageEnterpriseArticles } from "./article-permissions";
 import { useAdminLinkedEntityBlogPostsQuery } from "./useAdminLinkedEntityBlogPostsQuery";
 import { useLinkedEntityBlogPostsQuery, type LinkedEntityBlogPostsResult } from "./useBlogQueries";
 
@@ -154,6 +156,8 @@ function EnterpriseLinkedArticlesTab({
 }: LinkedArticlesTabProps) {
   const router = useRouter();
   const { enterpriseId, isLoadingEnterprise, enterpriseError } = useCurrentEnterprise();
+  const { roles, isLoading: isLoadingAuth } = useAuth();
+  const canCreateArticle = canManageEnterpriseArticles(roles, isLoadingAuth);
   const isModuleActive = useBlogModuleAvailability(module);
   const linkedPosts = useLinkedEntityBlogPostsQuery(
     module,
@@ -173,7 +177,7 @@ function EnterpriseLinkedArticlesTab({
       entityTitle={entityTitle}
       entityCategory={entityCategory}
       linkedPosts={linkedPosts}
-      readOnly={false}
+      readOnly={!canCreateArticle}
       contextError={enterpriseError ?? (enterpriseId ? linkedPosts.error : "")}
       addDisabled={isLoadingEnterprise || !enterpriseId}
       onAddArticle={() => router.push(createHref)}

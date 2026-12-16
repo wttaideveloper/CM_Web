@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { HeaderFrame } from "@ihp/ui";
-import { getEnterpriseHeaderRoleLabel, resolveEnterprisePortalRole } from "@ihp/auth";
+import { getEnterpriseHeaderRoleLabel, isInternalUserRole, resolveEnterprisePortalRole } from "@ihp/auth";
 import {
   formatEventDiscussionNotificationDetails,
   formatGroupChatNotificationDetails,
@@ -212,6 +212,9 @@ function AppHeaderContent({
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const notificationsRoute = header.notificationsHref;
   const messagesRoute = header.messagesHref;
+  const notificationScope = header.portal === "enterprise" && isInternalUserRole(user?.membership?.tenantRole ?? user?.roles?.tenantRole)
+    ? "provider" as const
+    : header.portal === "platform" ? "platform" as const : "enterprise" as const;
   const unreadNotificationCount = realtime?.unreadNotificationCount ?? 0;
   const unreadMessageCount = realtime?.unreadMessageCount ?? 0;
   const isLoadingNotifications = realtime?.isLoadingNotifications ?? false;
@@ -296,7 +299,7 @@ function AppHeaderContent({
     void markNotificationAsRead(notification.id).catch(() => undefined);
 
     const target = (messagesRoute ? getGroupChatNotificationTarget(notification, messagesRoute) : null)
-      ?? resolveNotificationTarget(notification, "enterprise");
+      ?? resolveNotificationTarget(notification, notificationScope);
     if (target) {
       router.push(target);
       return;

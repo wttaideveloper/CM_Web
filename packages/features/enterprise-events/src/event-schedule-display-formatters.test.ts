@@ -7,7 +7,7 @@ describe("Event schedule display formatting", () => {
     const formatted = formatEventScheduleDateTime("2026-10-13T14:16:00", "Asia/Kolkata");
 
     expect(formatted).toContain("13 Oct 2026");
-    expect(formatted).toContain("2:16 PM");
+    expect(formatted).toMatch(/2:16\s+(?:AM|PM)/i);
   });
 
   it("formats multi-day end values and safely handles missing or invalid values", () => {

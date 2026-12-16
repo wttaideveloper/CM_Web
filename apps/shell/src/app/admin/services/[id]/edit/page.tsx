@@ -1,13 +1,15 @@
 "use client";
 
 import CurrentEnterpriseGuard from "@/components/enterprise/CurrentEnterpriseGuard";
+import EnterpriseListingManagementGuard from "@/components/enterprise/EnterpriseListingManagementGuard";
 import AppShell from "@/components/layout/AppShell";
 import { loadEnterpriseServiceProviderOptions } from "@/services/service-provider-options.service";
 import { ServiceEditScreen } from "@ihp/services";
 
 export default function AdminEditServicePage() {
   return (
-    <CurrentEnterpriseGuard>
+    <EnterpriseListingManagementGuard redirectTo="/admin/services">
+      <CurrentEnterpriseGuard>
       {({ enterpriseId }) => (
         <AppShell>
           <ServiceEditScreen
@@ -18,6 +20,7 @@ export default function AdminEditServicePage() {
           />
         </AppShell>
       )}
-    </CurrentEnterpriseGuard>
+      </CurrentEnterpriseGuard>
+    </EnterpriseListingManagementGuard>
   );
 }

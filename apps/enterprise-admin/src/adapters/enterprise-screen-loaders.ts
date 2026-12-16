@@ -3,7 +3,27 @@ import type {
   EnterpriseServiceSummariesLoader,
 } from "@ihp/enterprises";
 import { getProducts } from "@ihp/products";
-import { getServices } from "@ihp/services";
+import {
+  getServices,
+  resolveServiceBannerImageUrl,
+  type ServiceDto,
+} from "@ihp/services";
+
+/** Maps a Service DTO to the compact Enterprise catalog summary contract. */
+export function mapEnterpriseServiceSummary(service: ServiceDto) {
+  return {
+    id: service.id,
+    serviceName: service.service_name,
+    serviceDescription: service.service_description,
+    serviceCategory: service.service_category,
+    servicePrice: service.service_price,
+    duration: service.duration,
+    availabilityStatus: service.availability_status,
+    serviceStatus: service.service_status,
+    bannerImage: resolveServiceBannerImageUrl(service.banner_image),
+    ...(service.currency ? { currency: service.currency } : {}),
+  };
+}
 
 export const loadEnterpriseProductSummaries: EnterpriseProductSummariesLoader = async (enterpriseId) => {
   try {
@@ -31,17 +51,7 @@ export const loadEnterpriseServiceSummaries: EnterpriseServiceSummariesLoader = 
 
     return services
       .filter((service) => service.enterprise_id === enterpriseId)
-      .map((service) => ({
-        id: service.id,
-        serviceName: service.service_name,
-        serviceDescription: service.service_description,
-        serviceCategory: service.service_category,
-        servicePrice: service.service_price,
-        duration: service.duration,
-        availabilityStatus: service.availability_status,
-        serviceStatus: service.service_status,
-        ...(service.currency ? { currency: service.currency } : {}),
-      }));
+      .map(mapEnterpriseServiceSummary);
   } catch {
     return [];
   }

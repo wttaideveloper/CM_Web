@@ -7,6 +7,12 @@ export type GroupChatMessageTimestampDisplay = {
   valid: boolean;
 };
 
+export type GroupChatManagementTimestampOptions = {
+  timeZone?: string;
+  missingLabel?: string;
+  locale?: string | string[];
+};
+
 function toDate(value: string | null | undefined): Date | null {
   if (typeof value !== "string" || !value.trim()) return null;
   const timestamp = parseGroupChatMessageTimestamp(value);
@@ -16,6 +22,18 @@ function toDate(value: string | null | undefined): Date | null {
 
 function localDateTimeOptions(timeZone?: string): Intl.DateTimeFormatOptions {
   return timeZone ? { timeZone } : {};
+}
+
+function dateOnlyToDate(value: string | null | undefined): Date | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day, 12));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date;
 }
 
 /** Returns a stable local-calendar key for consecutive Group Chat date grouping. */
@@ -61,4 +79,26 @@ export function formatGroupChatInvitationReceivedAt(value: string | null | undef
   const date = toDate(value);
   if (!date) return null;
   return new Intl.DateTimeFormat(undefined, { ...localDateTimeOptions(timeZone), dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+/** Formats an absolute Group Chat management timestamp in the viewer's local timezone. */
+export function formatGroupChatManagementTimestamp(value: string | null | undefined, options: GroupChatManagementTimestampOptions = {}): string {
+  const date = toDate(value);
+  if (!date) return options.missingLabel ?? "Date unavailable";
+  return new Intl.DateTimeFormat(options.locale, { ...localDateTimeOptions(options.timeZone), dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+/** Formats a calendar date without interpreting YYYY-MM-DD as UTC midnight. */
+export function formatGroupChatDateOnly(value: string | null | undefined, timeZone?: string): string | null {
+  const date = dateOnlyToDate(value);
+  if (!date) return null;
+  return new Intl.DateTimeFormat(undefined, { ...localDateTimeOptions(timeZone), dateStyle: "medium" }).format(date);
+}
+
+/** Formats a Group Chat calendar date, preserving date-only values and localizing instants. */
+export function formatGroupChatCalendarDate(value: string | null | undefined, timeZone?: string): string | null {
+  const dateOnly = formatGroupChatDateOnly(value, timeZone);
+  if (dateOnly) return dateOnly;
+  const date = toDate(value);
+  return date ? new Intl.DateTimeFormat(undefined, { ...localDateTimeOptions(timeZone), dateStyle: "medium" }).format(date) : null;
 }

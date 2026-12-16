@@ -273,6 +273,7 @@ export function RealtimeProvider({
     getCachedNotificationState,
   );
   const [runtimeToken, setRuntimeToken] = useState<string | null>(null);
+  const [latestNotification, setLatestNotification] = useState<RealtimeNotification | null>(null);
   const [latestConversationUpdate, setLatestConversationUpdate] = useState<unknown | null>(null);
   const notificationReconcileTimerRef = useRef<number | null>(null);
   const notificationReconcileInFlightRef = useRef(false);
@@ -554,6 +555,7 @@ export function RealtimeProvider({
         raw: payload,
         source: "socket",
       };
+      setLatestNotification(incoming);
 
       if (conversationId) {
         conversationNotificationReadGuardsRef.current.delete(conversationId);
@@ -1023,6 +1025,7 @@ export function RealtimeProvider({
       notificationPagination: notificationState.notificationPagination,
       isLoadingNotifications: notificationState.isLoadingNotifications,
       notificationError: notificationState.notificationError,
+      latestNotification,
       refreshNotifications,
       refreshUnreadCounts,
       loadMoreNotifications,
@@ -1033,6 +1036,7 @@ export function RealtimeProvider({
     }),
     [
       latestConversationUpdate,
+      latestNotification,
       loadMoreNotifications,
       markAllNotificationsAsRead,
       markConversationNotificationsAsRead,

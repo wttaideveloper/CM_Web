@@ -263,6 +263,55 @@ test("Event click routing reads metadata and navigates when the read request fai
   assert.deepEqual(calls, [`/admin/events/${resubmittedEventId}/edit`]);
 });
 
+test("Group invitation navigation still proceeds when marking the notification read fails", async () => {
+  const calls: string[] = [];
+  const target = "/admin/messages?tab=groups&mode=invitations&invitationTab=sent&sentStatus=declined";
+  handleNotificationClick(
+    { id: "group-invitation-declined", notification_type: "automatic", category: "group_invitation_declined", metadata: { action: "declined", entity_type: "group" }, data: {} },
+    "enterprise",
+    () => Promise.reject(new Error("read unavailable")),
+    (path) => calls.push(path),
+    target,
+  );
+  await Promise.resolve();
+  assert.deepEqual(calls, [target]);
+});
+
+test("Group lifecycle navigation preserves mark-as-read behavior", async () => {
+  const calls: string[] = [];
+  const target = "/admin/messages?tab=groups&groupId=11111111-1111-4111-8111-111111111111";
+  handleNotificationClick(
+    { id: "group-closed-notification", category: "group_closed", data: { conversation_id: "11111111-1111-4111-8111-111111111111" } },
+    "enterprise",
+    (id) => { calls.push(`read:${id}`); return Promise.resolve(); },
+    (path) => calls.push(`navigate:${path}`),
+    target,
+  );
+  await Promise.resolve();
+  assert.deepEqual(calls, ["read:group-closed-notification", `navigate:${target}`]);
+});
+
+test("Group report status navigation preserves mark-as-read behavior", async () => {
+  const calls: string[] = [];
+  const target = "/admin/messages?tab=groups&mode=submitted-reports&submittedReportStatus=resolved&submittedReportId=11111111-1111-4111-8111-111111111111";
+  handleNotificationClick(
+    {
+      id: "group-report-status-notification",
+      category: "group_report_status",
+      metadata: {
+        report_id: "11111111-1111-4111-8111-111111111111",
+        status: "resolved",
+      },
+    },
+    "enterprise",
+    (id) => { calls.push(`read:${id}`); return Promise.resolve(); },
+    (path) => calls.push(`navigate:${path}`),
+    target,
+  );
+  await Promise.resolve();
+  assert.deepEqual(calls, ["read:group-report-status-notification", `navigate:${target}`]);
+});
+
 test("training discussion and review notifications open the matching Enterprise tab", () => {
   assert.equal(
     resolveNotificationTarget({ notification_type: "automatic", category: "training_question_posted", metadata: { training_id: "training-1", discussion_id: "discussion-1" }, data: {} }, "enterprise"),

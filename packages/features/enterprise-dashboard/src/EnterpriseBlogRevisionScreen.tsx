@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
+import { useAuth } from "@ihp/auth";
 import { BlogConfirmationModal } from "./BlogConfirmationModal";
+import { canManageEnterpriseArticles } from "./article-permissions";
 import { BlogCoverImageField } from "./BlogCoverImageField";
 import { BlogCustomFieldsRenderer } from "./BlogCustomFieldsRenderer";
 import { BlogFormFieldsDisplay } from "./BlogFormFieldsDisplay";
@@ -75,6 +77,8 @@ export default function EnterpriseBlogRevisionScreen() {
   const searchParams = useSearchParams();
   const postId = searchParams.get("id");
   const { enterpriseId, isLoadingEnterprise } = useCurrentEnterprise();
+  const { roles, isLoading: isLoadingAuth } = useAuth();
+  const canManageArticles = canManageEnterpriseArticles(roles, isLoadingAuth);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
@@ -250,6 +254,7 @@ export default function EnterpriseBlogRevisionScreen() {
     }
   };
 
+  if (!isLoadingAuth && !canManageArticles) return <main className="min-h-screen bg-[#f8fafc] p-6 text-[#06201c]"><div role="alert" className="mx-auto max-w-3xl rounded-2xl border border-[#e1ebe6] bg-white p-5 text-sm text-[#52736a]">Article editing is unavailable for the current role.</div></main>;
   if (accessDenied) return <main className="min-h-screen bg-[#f8fafc] p-6 text-[#06201c]"><div role="alert" className="mx-auto max-w-3xl rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">Access Denied: This blog post belongs to another enterprise.</div></main>;
   if (loading) return <main className="min-h-screen bg-[#f8fafc] p-6 text-[#06201c]"><div className="mx-auto max-w-7xl animate-pulse space-y-4"><div className="h-8 w-48 rounded bg-[#edf3f0]" /><div className="h-4 w-72 rounded bg-[#edf3f0]" /><div className="h-64 rounded-xl bg-white p-6 shadow-sm" /></div></main>;
   const live = post?.live_version;

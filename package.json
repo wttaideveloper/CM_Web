@@ -19,7 +19,9 @@
     "lint": "npm run lint --workspace=@ihp/shell",
     "lint:enterprise": "npm run lint --workspace=@ihp/enterprise-admin",
     "lint:platform": "npm run lint --workspace=@ihp/platform-admin",
-    "test": "vitest run",
+    "test": "node scripts/run-tests.mjs",
+    "test:vitest": "vitest run",
+    "test:node": "node scripts/run-tests.mjs --node-only",
     "test:watch": "vitest"
   },
   "devDependencies": {

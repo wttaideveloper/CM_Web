@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { downloadGroupChatAttachment, sendGroupChatAttachmentMessage, uploadGroupChatAttachment } from "./group-chat/group-chat.service";
+import { getGroupChatMessageSendRefreshKeys } from "./group-chat-list-search";
 import { createGroupChatVoiceObjectUrl, createGroupChatVoiceRecorderController, formatGroupChatVoiceDuration, GROUP_CHAT_VOICE_MAX_SECONDS, isGroupChatVoiceFileWithinLimit, type GroupChatVoiceError, type GroupChatVoiceObjectUrl, type GroupChatVoiceRecording, type GroupChatVoiceState } from "./group-chat-voice";
 
 type GroupChatVoiceComposerProps = {
@@ -80,7 +81,7 @@ export function GroupChatVoiceComposer({ groupId, scopeToken, enabled, onRecordi
       setPreviewResource(null);
       setUploadedAttachmentId(null);
       setSendError(null);
-      await queryClient.invalidateQueries({ queryKey: ["group-chat", "messages", variables.targetGroupId] });
+      await Promise.all(getGroupChatMessageSendRefreshKeys(variables.targetGroupId).map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
     onSettled: () => { submissionInFlightRef.current = false; },
     onError: (error, variables) => {
@@ -203,5 +204,5 @@ export function GroupChatAudioPlayer({ attachmentId, label }: GroupChatAudioPlay
 
   if (error) return <div className="mt-2 text-xs text-[#8f3b2f]" role="alert"><p>{t("voice.playbackFailed")}</p><button type="button" onClick={() => { setAudioUrl(null); setError(false); setAttempt((value) => value + 1); }} className="mt-1 font-semibold underline">{t("voice.retryPlayback")}</button></div>;
   if (!audioUrl) return <p className="mt-2 text-xs text-[#52736a]" role="status">{t("voice.loadingAudio")}</p>;
-  return <audio ref={audioRef} controls preload="none" src={audioUrl} className="mt-2 w-full max-w-[280px]" aria-label={label} onError={() => setError(true)}>{t("voice.audioUnsupported")}</audio>;
+  return <audio ref={audioRef} controls preload="none" src={audioUrl} className="mt-2 block w-full min-w-0 max-w-full" aria-label={label} onError={() => setError(true)}>{t("voice.audioUnsupported")}</audio>;
 }

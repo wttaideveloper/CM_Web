@@ -15,6 +15,11 @@ vi.mock("@ihp/enterprise-runtime", () => ({
   useCurrentEnterprise: () => ({ enterpriseId: "ent-1", isLoadingEnterprise: false, enterpriseError: null }),
 }));
 
+vi.mock("@ihp/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@ihp/auth")>()),
+  useAuth: () => ({ roles: ["enterprise_admin"], isLoading: false }),
+}));
+
 vi.mock("./useBlogQueries", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./useBlogQueries")>();
   return {

@@ -28,6 +28,7 @@ import type {
   EnterpriseServiceSummary,
 } from "../types/enterprise-screen-config.types";
 import EnterpriseCatalogPanel from "../EnterpriseCatalogPanel";
+import { EnterpriseServiceBanner } from "./EnterpriseServiceBanner";
 
 const tabs = ["Overview", "Products", "Services", "Events", "Trainings"];
 
@@ -271,16 +272,7 @@ function ServiceCard({ service }: { service: EnterpriseServiceSummary }) {
   return (
     <article className="rounded-2xl border border-[#e1ebe6] bg-white p-4 shadow-sm">
       <div className="flex items-start gap-3">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#e8f6ee] text-[#1f6a58]">
-          <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none">
-            <path
-              d="M7 7h10M7 12h10M7 17h7"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </div>
+        <EnterpriseServiceBanner url={service.bannerImage} serviceName={service.serviceName} />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-3">

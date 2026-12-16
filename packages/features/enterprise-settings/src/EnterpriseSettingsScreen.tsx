@@ -1,11 +1,16 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 
-import { getEnterpriseSidebarRoleLabel, PasswordResetModal, ProfileEditModal, resolveEnterprisePortalRole, useAuth } from "@ihp/auth";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+
+import { getEnterpriseSidebarRoleLabel, isInternalUserRole, PasswordResetModal, ProfileEditModal, resolveEnterprisePortalRole, useAuth } from "@ihp/auth";
 import { useTenant } from "@ihp/enterprise-runtime";
 
 import TeamAndUsersCard from "./TeamAndUsersCard";
+import { CalendarSyncSettingsCard } from "./CalendarSyncSettingsCard";
+import { buildEnterpriseSettingsTabPath, getEnterpriseSettingsTab, type EnterpriseSettingsTab } from "./enterprise-settings-tabs";
+import { MeetingIntegrationsSettingsCard } from "./MeetingIntegrationsSettingsCard";
 
 function emptyToNotProvided(value: string | null | undefined) {
   return value?.trim() || "Not provided";
@@ -43,6 +48,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 export default function EnterpriseSettingsScreen() {
   const { user } = useAuth();
   const roleLabel = getEnterpriseSidebarRoleLabel(resolveEnterprisePortalRole(user?.membership?.tenantRole ?? user?.roles?.tenantRole ?? null));
+  const canManageCalendarSync = Boolean(user) && !isInternalUserRole(user?.membership?.tenantRole ?? user?.roles?.tenantRole ?? null);
   const { tenant, isLoadingTenant, tenantError } = useTenant();
   const [isEditing, setIsEditing] = useState(false);
   const [isResettingPassword, setIsResettingPassword] = useState(false);
@@ -59,7 +65,11 @@ export default function EnterpriseSettingsScreen() {
           <p className="mt-1 text-sm text-[#5f7a71]">Manage your account and organization settings</p>
         </div>
 
-        {profileSuccess ? (
+        <Suspense fallback={<SettingsTabFallback />}>
+          <EnterpriseSettingsTabs
+            general={(
+              <>
+                {profileSuccess ? (
           <div className="rounded-xl border border-[#bce8d1] bg-[#effaf4] px-4 py-3 text-sm font-medium text-[#167550]" role="status">
             {profileSuccess}
           </div>
@@ -69,13 +79,13 @@ export default function EnterpriseSettingsScreen() {
             {passwordSuccess}
           </div>
         ) : null}
-        {inviteSuccess ? (
+                {inviteSuccess ? (
           <div className="rounded-xl border border-[#bce8d1] bg-[#effaf4] px-4 py-3 text-sm font-medium text-[#167550]" role="status">
             {inviteSuccess}
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
+                <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
           <Card title="Personal Information">
             {user ? (
               <>
@@ -108,7 +118,7 @@ export default function EnterpriseSettingsScreen() {
           <TeamAndUsersCard onInviteSuccess={() => setInviteSuccess("Invitation sent successfully.")} />
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <Card title="Subscription &amp; Billing">
             {isLoadingTenant ? (
               <p className="py-2 text-sm text-[#52736a]">Loading subscription information...</p>
@@ -163,7 +173,13 @@ export default function EnterpriseSettingsScreen() {
               </button>
             </div>
           </Card>
-        </div>
+                </div>
+              </>
+            )}
+            calendar={<CalendarSyncSettingsCard canManage={canManageCalendarSync} />}
+            meetings={<MeetingIntegrationsSettingsCard canManage={canManageCalendarSync} />}
+          />
+        </Suspense>
       </div>
 
       {isEditing && user ? (
@@ -181,5 +197,59 @@ export default function EnterpriseSettingsScreen() {
         />
       ) : null}
     </>
+  );
+}
+
+function SettingsTabFallback() {
+  return <div className="rounded-2xl border border-[#e1ebe6] bg-white p-5 text-sm text-[#52736a]" role="status">Loading settings...</div>;
+}
+
+function EnterpriseSettingsTabs({ general, calendar, meetings }: { general: ReactNode; calendar: ReactNode; meetings: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const activeTab = getEnterpriseSettingsTab(searchParams.get("tab"));
+  const tabs: readonly { id: EnterpriseSettingsTab; label: string }[] = [
+    { id: "general", label: "General" },
+    { id: "calendar", label: "Calendar Sync" },
+    { id: "meetings", label: "Meeting Integrations" },
+  ];
+
+  const selectTab = (tab: EnterpriseSettingsTab) => {
+    if (tab === activeTab) return;
+    router.push(buildEnterpriseSettingsTabPath(pathname, searchParams.toString(), tab), { scroll: false });
+  };
+
+  return (
+    <div>
+      <div className="overflow-x-auto border-b border-[#dce9e3]" role="tablist" aria-label="Enterprise settings sections">
+        <div className="flex min-w-max gap-1">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              id={`enterprise-settings-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              aria-controls={`enterprise-settings-panel-${tab.id}`}
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              onClick={() => selectTab(tab.id)}
+              className={`border-b-2 px-4 py-3 text-sm font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1f6a58] ${activeTab === tab.id ? "border-[#1f6a58] text-[#1f6a58]" : "border-transparent text-[#52736a] hover:border-[#b8d8cc] hover:text-[#1f6a58]"}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div id="enterprise-settings-panel-general" role="tabpanel" aria-labelledby="enterprise-settings-tab-general" hidden={activeTab !== "general"} className="pt-5">
+        {general}
+      </div>
+      <div id="enterprise-settings-panel-calendar" role="tabpanel" aria-labelledby="enterprise-settings-tab-calendar" hidden={activeTab !== "calendar"} className="pt-5">
+        {calendar}
+      </div>
+      <div id="enterprise-settings-panel-meetings" role="tabpanel" aria-labelledby="enterprise-settings-tab-meetings" hidden={activeTab !== "meetings"} className="pt-5">
+        {meetings}
+      </div>
+    </div>
   );
 }

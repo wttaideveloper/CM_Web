@@ -96,6 +96,8 @@ export type RealtimeContextValue = {
   notificationPagination: NotificationPagination | null;
   isLoadingNotifications: boolean;
   notificationError: string | null;
+  /** Most recent generic Socket.IO notification, when one was received. */
+  latestNotification: RealtimeNotification | null;
   refreshNotifications: () => Promise<void>;
   refreshUnreadCounts: () => Promise<void>;
   loadMoreNotifications: () => Promise<void>;

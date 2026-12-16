@@ -15,6 +15,8 @@ const commerceResources = [
 ] as const;
 
 const enterpriseRewrittenResources = commerceResources.filter((resource) => resource !== "payments");
+const isolatedChatBaseUrl = "https://chat.test.invalid/api/v1";
+const isolatedAuthBaseUrl = "https://auth.test.invalid/api/v1";
 
 async function getRewrites(configPath: string): Promise<Rewrite[]> {
   const configModule = await import(new URL(configPath, import.meta.url).href) as {
@@ -38,12 +40,12 @@ function assertCommerceRoutes(rewrites: readonly Rewrite[], backendBase: string,
 
 test("Platform Admin forwards all Commerce resource roots and nested paths", async () => {
   const previous = { auth: process.env.AUTH_API_BASE_URL, chat: process.env.CHAT_API_BASE_URL };
-  process.env.AUTH_API_BASE_URL = "https://auth.example.test/api/v1";
-  process.env.CHAT_API_BASE_URL = "https://chat.example.test/api/v1";
+  process.env.AUTH_API_BASE_URL = isolatedAuthBaseUrl;
+  process.env.CHAT_API_BASE_URL = isolatedChatBaseUrl;
 
   try {
     const rewrites = await getRewrites("../../../../apps/platform-admin/next.config.ts");
-    assertCommerceRoutes(rewrites, "https://chat.example.test/api/v1");
+    assertCommerceRoutes(rewrites, isolatedChatBaseUrl);
   } finally {
     restoreEnv("AUTH_API_BASE_URL", previous.auth);
     restoreEnv("CHAT_API_BASE_URL", previous.chat);
@@ -52,8 +54,8 @@ test("Platform Admin forwards all Commerce resource roots and nested paths", asy
 
 test("Enterprise Admin keeps non-Payments rewrites and uses its BFF instead of rewriting Payments", async () => {
   const previous = { auth: process.env.AUTH_API_BASE_URL, chat: process.env.CHAT_API_BASE_URL };
-  process.env.AUTH_API_BASE_URL = "https://auth.example.test/api/v1";
   process.env.CHAT_API_BASE_URL = "https://chat.example.test/api/v1";
+  process.env.AUTH_API_BASE_URL = isolatedAuthBaseUrl;
 
   try {
     const rewrites = await getRewrites("../../../../apps/enterprise-admin/next.config.ts");

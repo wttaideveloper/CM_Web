@@ -9,6 +9,8 @@ export { default as EnterpriseGroupAuditTrailScreen } from "./EnterpriseGroupAud
 export { default as EnterpriseGroupLegalHoldScreen } from "./EnterpriseGroupLegalHoldScreen";
 export { default as EnterpriseGroupOriginalMessageReviewScreen } from "./EnterpriseGroupOriginalMessageReviewScreen";
 export { default as GroupChatWorkspace } from "./GroupChatWorkspace";
+export { default as GroupChatMySubmittedReports } from "./GroupChatMySubmittedReports";
+export * from "./group-chat-my-reports";
 export * from "./group-chat/group-chat.service";
 export * from "./group-chat/group-chat.types";
 export * from "./group-chat/group-chat-socket";

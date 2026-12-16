@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authenticatedFetch } from "@ihp/auth";
 import {
   createWorkflowNotificationClient,
+  useRealtime,
   type WorkflowNotificationHistoryResponse,
 } from "@ihp/realtime";
 
@@ -127,4 +129,22 @@ export function useEnterpriseWorkflowNotifications() {
     markRead: read.mutateAsync,
     markAllRead: readAll.mutateAsync,
   };
+}
+
+/** Bridges the existing generic realtime notification event to the Enterprise React Query cache once. */
+export function useEnterpriseWorkflowNotificationRealtimeBridge(): void {
+  const queryClient = useQueryClient();
+  const { latestNotification } = useRealtime();
+  const reconciledNotificationIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const notificationId = latestNotification?.id;
+    if (!notificationId || reconciledNotificationIdRef.current === notificationId) return;
+
+    reconciledNotificationIdRef.current = notificationId;
+    void Promise.all([
+      queryClient.invalidateQueries({ queryKey: enterpriseWorkflowNotificationsKey }),
+      queryClient.invalidateQueries({ queryKey: enterpriseWorkflowUnreadCountKey }),
+    ]);
+  }, [latestNotification, queryClient]);
 }

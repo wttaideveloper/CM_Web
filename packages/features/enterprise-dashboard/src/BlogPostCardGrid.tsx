@@ -93,6 +93,7 @@ interface BlogPostCardGridProps {
   onUnpublish: (post: Post) => void;
   onRemoveDraft: (post: Post) => void;
   onOpenCreate: () => void;
+  canManageArticles?: boolean;
 }
 
 export function BlogPostCardGrid({
@@ -108,6 +109,7 @@ export function BlogPostCardGrid({
   onUnpublish,
   onRemoveDraft,
   onOpenCreate,
+  canManageArticles = true,
 }: BlogPostCardGridProps) {
   const router = useRouter();
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
@@ -176,7 +178,7 @@ export function BlogPostCardGrid({
         <p className="mt-2 text-sm text-[#52736a]">
           Create a draft to get started. Submit it for review when it is ready.
         </p>
-        {!posts.length && (
+        {!posts.length && canManageArticles && (
           <button
             type="button"
             onClick={onOpenCreate}
@@ -331,7 +333,7 @@ export function BlogPostCardGrid({
                         >
                           View details
                         </button>
-                        {(post.status === "published" || post.status === "unpublished") && (
+                        {canManageArticles && (post.status === "published" || post.status === "unpublished") && (
                           <button
                             type="button"
                             role="menuitem"
@@ -347,7 +349,7 @@ export function BlogPostCardGrid({
                             {post.status === "published" ? "Edit & submit changes" : "Edit & resubmit"}
                           </button>
                         )}
-                        {(post.status === "draft" || post.status === "changes_requested" || post.status === "rejected") && (
+                        {canManageArticles && (post.status === "draft" || post.status === "changes_requested" || post.status === "rejected") && (
                           <button
                             type="button"
                             role="menuitem"
@@ -361,7 +363,7 @@ export function BlogPostCardGrid({
                             {post.status === "draft" ? "Edit" : "Edit & resubmit"}
                           </button>
                         )}
-                        {post.status === "published" && (
+                        {canManageArticles && post.status === "published" && (
                           <button
                             type="button"
                             role="menuitem"
@@ -375,7 +377,7 @@ export function BlogPostCardGrid({
                             Unpublish
                           </button>
                         )}
-                        {post.status === "draft" && (
+                        {canManageArticles && post.status === "draft" && (
                           <button
                             type="button"
                             role="menuitem"
@@ -464,7 +466,7 @@ export function BlogPostCardGrid({
                 >
                   View post details &rarr;
                 </button>
-                {(post.status === "changes_requested" || post.status === "rejected") && (
+                {canManageArticles && (post.status === "changes_requested" || post.status === "rejected") && (
                   <button
                     type="button"
                     onClick={() => void onOpenEdit(post)}
@@ -473,7 +475,7 @@ export function BlogPostCardGrid({
                     Edit &amp; resubmit
                   </button>
                 )}
-                {post.status === "draft" && (
+                {canManageArticles && post.status === "draft" && (
                   <button
                     type="button"
                     onClick={() => void onOpenEdit(post)}
@@ -482,7 +484,7 @@ export function BlogPostCardGrid({
                     Edit draft
                   </button>
                 )}
-                {post.status === "published" && (
+                {canManageArticles && post.status === "published" && (
                   <button
                     type="button"
                     onClick={() => router.push(`${detailsBasePath}/edit-revision?id=${encodeURIComponent(post.id)}`)}
