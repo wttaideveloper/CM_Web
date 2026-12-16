@@ -2,6 +2,7 @@
 
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ import ServiceCreateScreen from "./ServiceCreateScreen";
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+let queryClient: QueryClient | null = null;
 
 beforeEach(() => {
   mocks.getEnterprises.mockResolvedValue([]);
@@ -43,6 +45,7 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  queryClient = null;
   vi.clearAllMocks();
 });
 
@@ -50,15 +53,9 @@ async function renderScreen() {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
-    root?.render(
-      <ServiceCreateScreen
-        mode="enterprise-admin"
-        enterpriseId="enterprise-1"
-        enterpriseName="Enterprise One"
-        tenantId="tenant-1"
-      />,
-    );
+    root?.render(<QueryClientProvider client={queryClient!}><ServiceCreateScreen mode="enterprise-admin" enterpriseId="enterprise-1" enterpriseName="Enterprise One" tenantId="tenant-1" /></QueryClientProvider>);
   });
 }
 

@@ -2,6 +2,7 @@
 
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -102,6 +103,7 @@ const settings = {
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+let queryClient: QueryClient | null = null;
 
 async function waitForText(text: string) {
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -154,6 +156,7 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  queryClient = null;
   vi.clearAllMocks();
 });
 
@@ -161,8 +164,9 @@ async function renderScreen() {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
-    root?.render(<ServiceEditScreen />);
+    root?.render(<QueryClientProvider client={queryClient!}><ServiceEditScreen /></QueryClientProvider>);
   });
   await waitForText("Edit Service");
 }

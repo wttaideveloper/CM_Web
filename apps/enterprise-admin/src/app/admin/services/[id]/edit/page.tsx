@@ -1,6 +1,7 @@
 "use client";
 
 import { ServiceEditScreen } from "@ihp/services";
+import { getMeetingProviders } from "@ihp/enterprise-settings";
 import { loadEnterpriseServiceProviderOptions } from "@/adapters/service-provider-options";
 import CurrentEnterpriseGuard from "@/components/CurrentEnterpriseGuard";
 import EnterpriseListingManagementGuard from "@/components/EnterpriseListingManagementGuard";
@@ -15,6 +16,7 @@ export default function EnterpriseServiceEditPage() {
           listHref="/admin/services"
           detailHrefBase="/admin/services"
           providerOptionsLoader={loadEnterpriseServiceProviderOptions}
+          meetingProvidersLoader={getMeetingProviders}
         />
       )}
       </CurrentEnterpriseGuard>
