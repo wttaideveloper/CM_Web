@@ -4,7 +4,8 @@
   "private": true,
   "exports": {
     ".": "./src/index.ts",
-    "./book-style-ebook-viewer": "./src/BookStyleEbookViewer.tsx"
+    "./book-style-ebook-viewer": "./src/BookStyleEbookViewer.tsx",
+    "./locales/en": "./src/locales/en.ts"
   },
   "dependencies": {
     "@ihp/auth": "0.1.0",

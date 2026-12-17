@@ -24,12 +24,12 @@ export function formatEventDurationType(value: string | null | undefined): strin
 }
 
 /** Formats an IANA timezone identifier into a clean, human-readable label with UTC offset. */
-export function formatTimeZoneLabel(timeZone: string | null | undefined): string {
+export function formatTimeZoneLabel(timeZone: string | null | undefined, locale?: string): string {
   if (!timeZone || !timeZone.trim()) return "Not provided";
   const trimmed = timeZone.trim();
   try {
     const now = new Date();
-    const formatter = new Intl.DateTimeFormat("en-US", {
+    const formatter = new Intl.DateTimeFormat(locale, {
       timeZone: trimmed,
       timeZoneName: "shortOffset",
     });

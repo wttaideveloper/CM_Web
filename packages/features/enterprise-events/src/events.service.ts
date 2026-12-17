@@ -230,6 +230,7 @@ export interface EventAccommodationInput {
 
 /** An event returned by the Events list API. */
 export interface Event {
+  [key: string]: unknown;
   id: string;
   tenant_id: string;
   enterprise_id: string | null;
@@ -405,7 +406,7 @@ export interface ActiveEventFormCompositeConfig { enabled_fields?: string[]; req
 export interface ActiveEventFormField { id: string; source: "core" | "custom"; core_key: string | null; stable_key: string | null; label: string; renderer: string; value_type: string; required: boolean; position: number; is_enabled?: boolean; placeholder: string | null; help_text: string | null; options: ActiveEventFormFieldOption[]; validation: ActiveEventFormFieldValidation; composite_config: ActiveEventFormCompositeConfig | null; }
 
 /** One ordered section in a backend-resolved active Event form configuration. */
-export interface ActiveEventFormSection { id: string; stable_key: string; label: string; description: string | null; position: number; is_enabled: boolean; fields: ActiveEventFormField[]; }
+export interface ActiveEventFormSection { id: string; stable_key: string; label: string; description: string | null; position: number; is_enabled: boolean; content_visibility?: "published" | "admin_only"; fields: ActiveEventFormField[]; }
 
 /** The authenticated Enterprise Admin's resolved active Event form configuration. */
 export interface ActiveEventFormConfiguration { configuration_id: string; version_id: string; name: string; scope: "global" | "selective"; version: number; sections: ActiveEventFormSection[]; }
@@ -1399,6 +1400,17 @@ export async function getEventHistoricalFormConfiguration(eventId: string): Prom
   const value = normalizeEventFormContract((await response.json()) as unknown);
   if (value === null) return null;
   if (!isActiveEventFormConfiguration(value)) throw new EventsApiError("Events API returned an invalid historical Event form configuration.", response.status);
+  return value;
+}
+
+/** Loads the Event's public historical form definition without using admin-only form endpoints. */
+export async function getPublishedEventFormConfiguration(eventId: string): Promise<ActiveEventFormConfiguration | null> {
+  const response = await fetch(`${eventsBasePath}${encodeURIComponent(eventId)}/form/common`, { credentials: "include", cache: "no-store" });
+  if (response.status === 404 || response.status === 204) return null;
+  if (!response.ok) throw await createEventsApiError(response, "resolve this published Event's public form configuration");
+  const value = normalizeEventFormContract((await response.json()) as unknown);
+  if (value === null) return null;
+  if (!isActiveEventFormConfiguration(value)) throw new EventsApiError("Events API returned an invalid public Event form configuration.", response.status);
   return value;
 }
 

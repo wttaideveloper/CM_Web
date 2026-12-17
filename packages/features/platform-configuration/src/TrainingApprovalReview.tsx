@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { SafeRichText } from "@ihp/enterprise-dashboard";
 import { formatTrainingDateTime, formatTrainingDateTimeValue, formatTrainingDateTimeWithTime, formatTrainingScheduleRange, safeBlogExternalUrl } from "@ihp/shared";
 import TrainingApprovalDialog from "./TrainingApprovalDialog";
@@ -19,6 +20,10 @@ import {
   trainingModerationNote,
   type TrainingApprovalCustomField,
 } from "./training-approval-dossier";
+import {
+  resolveTrainingApprovalConfiguredSections,
+  type TrainingApprovalConfiguredSection,
+} from "./training-approval-configured-fields";
 import { EnterpriseDisplayName, TenantDisplayName } from "./EventOwnershipNames";
 import { approvalActorDisplayName } from "./approval-actor-display";
 
@@ -72,10 +77,30 @@ function mediaValues(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(mediaValues);
   if (typeof value === "string") return value.split(",").map((item) => item.trim()).filter(Boolean);
   if (value && typeof value === "object") {
-    const url = (value as Record<string, unknown>).url;
-    return typeof url === "string" && url.trim() ? [url.trim()] : [];
+    const record = value as Record<string, unknown>;
+    const url = [record.url, record.file_url, record.download_url, record.src, record.path, record.meeting_link, record.link]
+      .find((item): item is string => typeof item === "string" && item.trim().length > 0);
+    return url ? [url.trim()] : Object.values(record).flatMap(mediaValues);
   }
   return [];
+}
+
+function readableFieldValue(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.map(readableFieldValue).filter(Boolean).join(", ");
+  if (!value || typeof value !== "object") return "";
+  const record = value as Record<string, unknown>;
+  const preferred = ["label", "name", "title", "value", "description", "address", "city"]
+    .map((key) => record[key])
+    .map(readableFieldValue)
+    .filter(Boolean);
+  if (preferred.length) return [...new Set(preferred)].join(", ");
+  return Object.entries(record)
+    .filter(([key]) => !/^(?:id|uuid|.*_id)$/i.test(key))
+    .map(([, item]) => readableFieldValue(item))
+    .filter(Boolean)
+    .join(", ");
 }
 
 function documentFileName(value: string): string {
@@ -207,7 +232,7 @@ function CustomFieldValueRenderer({ value: rawValue, type }: { value: unknown; t
     return <span className="whitespace-pre-wrap break-words font-medium text-[#284940]">{wallClockDateTime(value)}</span>;
   }
 
-  return <span className="whitespace-pre-wrap break-words font-medium text-[#284940]">{String(value)}</span>;
+  return <span className="whitespace-pre-wrap break-words font-medium text-[#284940]">{readableFieldValue(value) || "Not provided"}</span>;
 }
 
 function DetailGrid({ rows }: { rows: DisplayRow[] }) {
@@ -258,6 +283,35 @@ function CustomFieldCards({ fields, className }: { fields: TrainingApprovalCusto
             <CustomFieldValueRenderer value={field.value} type={field.type} />
           </div>
         </article>
+      ))}
+    </div>
+  );
+}
+
+function ConfiguredTrainingForm({ sections }: { sections: TrainingApprovalConfiguredSection[] }) {
+  const { t } = useTranslation("platformConfiguration");
+  if (!sections.length) {
+    return <p className="rounded-xl bg-[#f9fcfa] p-4 text-sm text-[#52736a]">{t("trainingApproval.configuredFields.noValues")}</p>;
+  }
+  return (
+    <div className="space-y-6">
+      {sections.map((section, index) => (
+        <ReviewSection
+          key={section.id}
+          title={section.title || t("trainingApproval.configuredFields.sectionFallback", { number: index + 1 })}
+        >
+          {section.description ? <p className="mb-4 whitespace-pre-wrap text-sm text-[#52736a]">{section.description}</p> : null}
+          <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
+            {section.fields.map((field) => (
+              <div key={field.id} className="min-w-0">
+                <dt className="text-xs font-bold uppercase tracking-[.08em] text-[#7f9d94]">{field.label}</dt>
+                <dd className="mt-1 min-w-0 break-words">
+                  <CustomFieldValueRenderer value={field.value} type={field.type} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </ReviewSection>
       ))}
     </div>
   );
@@ -478,6 +532,7 @@ export default function TrainingApprovalReview({
   approvalError: string | null;
   onDecision: (action: TrainingApprovalDecision, reason?: string) => void;
 }) {
+  const { t } = useTranslation("platformConfiguration");
   const [decision, setDecision] = useState<TrainingApprovalDecision | null>(null);
   const approveButtonRef = useRef<HTMLButtonElement>(null);
   const closeConfirmation = () => {
@@ -505,7 +560,12 @@ export default function TrainingApprovalReview({
   });
   const history = historyQuery.data ?? [];
 
-  const rawCustomValues = (training as Record<string, unknown>).custom_values ?? (training as Record<string, unknown>).customValues;
+  const trainingRecord = training as Record<string, unknown>;
+  const configuredSections = useMemo(
+    () => resolveTrainingApprovalConfiguredSections(trainingRecord, historicalForm.data),
+    [trainingRecord, historicalForm.data],
+  );
+  const rawCustomValues = trainingRecord.custom_values ?? trainingRecord.customValues;
   const customFields = useMemo(
     () => resolveTrainingApprovalCustomFields(rawCustomValues, historicalForm.data),
     [rawCustomValues, historicalForm.data],
@@ -633,6 +693,31 @@ export default function TrainingApprovalReview({
 
   return (
     <div className="mt-5 space-y-6 text-sm text-[#52736a]">
+      {historicalForm.data ? (
+        <>
+          <ConfiguredTrainingForm sections={configuredSections} />
+          <ReviewSection title={t("trainingApproval.configuredFields.adminDetails")}>
+            <DetailGrid rows={[
+              { label: "Enterprise", value: <EnterpriseDisplayName enterpriseId={training.enterprise_id} eventEnterpriseName={training.enterprise_name} /> },
+              { label: "Tenant", value: <TenantDisplayName tenantId={training.tenant_id} /> },
+              { label: "Current status", value: enumLabel(training.status) },
+            ]} />
+          </ReviewSection>
+        </>
+      ) : (
+        <>
+          <div role={historicalForm.isLoading ? "status" : "alert"} className="rounded-xl border border-[#f2c7c2] bg-[#fff7f5] p-4">
+            <p>{t(historicalForm.isLoading ? "trainingApproval.configuredFields.loading" : historicalForm.isError ? "trainingApproval.configuredFields.loadError" : "trainingApproval.configuredFields.unavailable")}</p>
+            {!historicalForm.isLoading ? (
+              <button
+                type="button"
+                onClick={() => void historicalForm.refetch()}
+                className="mt-2 font-semibold text-[#1f6a58] underline"
+              >
+                {t("trainingApproval.configuredFields.retry")}
+              </button>
+            ) : null}
+          </div>
       {/* 1. Training Overview */}
       <ReviewSection title="Training Overview">
         <DetailGrid
@@ -888,6 +973,8 @@ export default function TrainingApprovalReview({
           </div>
         </ReviewSection>
       ) : null}
+        </>
+      )}
 
       {/* 10. Full Course Curriculum */}
       {(curriculum.length > 0 || sectionCount !== null || assessmentCount !== null) ? (

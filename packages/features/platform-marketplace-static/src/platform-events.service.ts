@@ -32,6 +32,12 @@ export type EventTicketType = { id?: string; name: string; price?: string | null
 export type EventSession = { id?: string; session_date?: string | null; title: string; description?: string | null; speaker?: string | null; speaker_bio?: string | null; start_time?: string | null; end_time?: string | null; location?: string | null; meeting_link?: string | null };
 export type EventModuleState = Record<string, boolean>;
 
+/** A saved configured-field value returned with a published Event. */
+export type PublishedEventCustomValue = {
+  field_id: string;
+  value: string | string[] | boolean | number | null;
+};
+
 export type PlatformEventFeedbackItem = {
   id: string;
   event_id: string;
@@ -81,6 +87,9 @@ export type PublishedEventDetails = {
   capacity?: string | null;
   min_participants?: string | null;
   max_participants?: string | null;
+  form_configuration_id?: string | null;
+  form_configuration_version_id?: string | null;
+  custom_values?: PublishedEventCustomValue[] | null;
   registration_open_at?: string | null;
   registration_close_at?: string | null;
   sessions?: EventSession[] | null;
@@ -180,6 +189,21 @@ function optionalModules(value: unknown): EventModuleState | null | undefined {
   return modules;
 }
 
+function isPublishedEventCustomValue(value: unknown): value is PublishedEventCustomValue {
+  return isRecord(value)
+    && typeof value.field_id === "string"
+    && (value.value === null
+      || typeof value.value === "string"
+      || typeof value.value === "number"
+      || typeof value.value === "boolean"
+      || (Array.isArray(value.value) && value.value.every((item) => typeof item === "string")));
+}
+
+function optionalCustomValues(value: unknown): PublishedEventCustomValue[] | null | undefined {
+  if (value === null || value === undefined) return value;
+  return Array.isArray(value) && value.every(isPublishedEventCustomValue) ? value : undefined;
+}
+
 /** Validates and normalizes the fields used by the read-only published Event dossier. */
 export function parsePublishedEventDetails(value: unknown): PublishedEventDetails {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string" || typeof value.category !== "string" || typeof value.status !== "string") throw new Error("The Event detail response is missing required fields.");
@@ -215,6 +239,9 @@ export function parsePublishedEventDetails(value: unknown): PublishedEventDetail
     capacity: optionalString(value.capacity),
     min_participants: optionalString(value.min_participants),
     max_participants: optionalString(value.max_participants),
+    form_configuration_id: optionalString(value.form_configuration_id),
+    form_configuration_version_id: optionalString(value.form_configuration_version_id),
+    custom_values: optionalCustomValues(value.custom_values),
     registration_open_at: optionalString(value.registration_open_at),
     registration_close_at: optionalString(value.registration_close_at),
     sessions: optionalSessions(value.sessions),

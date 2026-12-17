@@ -31,6 +31,7 @@ import { eventFieldMaxLength, EVENT_DESCRIPTION_MAX_LENGTH } from "./event-field
 import EventCreateLeaveDialog from "./EventCreateLeaveDialog";
 import { eventCurrencyForSource, findEventCurrencyChange, getEventCurrencyPolicy, hasEventMonetaryValues, isEventCurrencySource, resetEventMonetaryValues, resolveEventCurrencySource, synchronizeEventCurrencies, validateEventCurrencies, type EventCurrencyPolicy, type EventCurrencySource, type EventCurrencyUiState } from "./event-currency";
 import { clearEventCreateDraft, eventCreateDraftKey, getEventCreateDraft, saveEventCreateDraft } from "./event-create-draft-memory";
+import { serializeCustomFieldValue } from "./event-custom-field-values";
 import { isNumericEventFieldType } from "./event-form-field-type";
 
 const steps = ["Basic Information", "Schedule", "Venue & Host", "Pricing & Tickets", "Capacity & Registration", "Images & Media", "Additional Configuration", "Review & Submit"] as const;
@@ -75,7 +76,6 @@ function normalizeValidationErrors(rawErrors: Record<string, string[]>, availabl
   }, {});
 }
 type EventEditorProps = { mode?: "create" | "edit"; initialEvent?: Event };
-type CustomFieldValue = string | string[] | boolean | number | null;
 type NavigationEventLike = { destination?: { url?: string; sameDocument?: boolean }; preventDefault: () => void };
 type NavigationApiLike = { addEventListener: (type: "navigate", listener: (event: NavigationEventLike) => void) => void; removeEventListener: (type: "navigate", listener: (event: NavigationEventLike) => void) => void };
 const eventCreateHistoryIndexKey = "__ihpEventCreateHistoryIndex";
@@ -109,22 +109,6 @@ function getEventFormatError(
   if (pattern.includes("@") && pattern.includes("\\.")) return translate("formatValidation.email", { label });
   if (pattern.includes("[0-9() -]") || pattern.includes("[0-9()\\- ]")) return translate("formatValidation.phone", { label });
   return translate("formatValidation.custom", { label, pattern });
-}
-
-/** Applies the active field's backend-supported type before custom-value serialization. */
-function serializeCustomFieldValue(field: ActiveEventFormField, value: CustomFieldValue): CustomFieldValue {
-  if (value === null) return null;
-  if ([field.value_type, field.renderer].some((valueType) => valueType.trim().toLowerCase() === "boolean" || valueType.trim().toLowerCase() === "checkbox")) {
-    return value === true || value === "true";
-  }
-  if (isNumericEventField(field)) {
-    if (typeof value === "number") return value;
-    if (typeof value === "string" && value.trim()) {
-      const parsed = Number(value);
-      return Number.isFinite(parsed) ? parsed : value;
-    }
-  }
-  return value;
 }
 
 /** Renders the shared Enterprise Admin Event editor for create and edit workflows. */

@@ -91,6 +91,9 @@ export function normalizeEventFormContract(value: unknown): unknown {
       description: typeof section.description === "string" ? section.description : null,
       position: Number.isInteger(section.position) ? section.position : sectionIndex + 1,
       is_enabled: section.is_enabled !== false && section.enabled !== false,
+      content_visibility: ["admin_only", "enterprise_admin_only", "internal"].includes(String(section.content_visibility ?? section.visibility ?? ""))
+        ? "admin_only"
+        : "published",
       fields: Array.isArray(section.fields) ? section.fields.filter(isRecord).map((field, fieldIndex) => {
         const typeValue = typeof field.type === "string" ? field.type : field.field_type;
         const renderer = normalizeEventRenderer(typeValue, field.renderer, field.legacy_renderer);
@@ -107,7 +110,13 @@ export function normalizeEventFormContract(value: unknown): unknown {
             : [];
         }) : [];
         const rawValidation = isRecord(field.validation) ? field.validation : {};
-        const visibility = field.visibility === "enterprise_admin_only" || field.visibility === "internal" ? "admin_only" : "published";
+        const existingCompositeConfig = isRecord(field.composite_config) ? field.composite_config : {};
+        const existingFrontendSettings = isRecord(existingCompositeConfig.frontend_settings)
+          ? existingCompositeConfig.frontend_settings
+          : {};
+        const visibility = field.visibility === "enterprise_admin_only" || field.visibility === "internal" || field.visibility === "admin_only" || existingFrontendSettings.content_visibility === "admin_only"
+          ? "admin_only"
+          : "published";
         return {
           ...field,
           id: typeof field.id === "string" ? field.id : `field-${sectionIndex + 1}-${fieldIndex + 1}`,
@@ -125,9 +134,9 @@ export function normalizeEventFormContract(value: unknown): unknown {
           options,
           validation: rawValidation,
           composite_config: {
-            ...(isRecord(field.composite_config) ? field.composite_config : {}),
+            ...existingCompositeConfig,
             frontend_settings: {
-              ...(isRecord(field.composite_config) && isRecord(field.composite_config.frontend_settings) ? field.composite_config.frontend_settings : {}),
+              ...existingFrontendSettings,
               content_visibility: visibility,
             },
           },
@@ -141,7 +150,7 @@ function isActiveEventFormFieldOption(value: unknown): value is ActiveEventFormF
 function isActiveEventFormFieldValidation(value: unknown): value is ActiveEventFormFieldValidation { return isRecord(value) && isNullableFiniteNumber(value.min_length) && isNullableFiniteNumber(value.max_length) && isNullableFiniteNumber(value.min) && isNullableFiniteNumber(value.max) && (value.pattern === undefined || isNullableString(value.pattern)); }
 function isActiveEventFormCompositeConfig(value: unknown): value is ActiveEventFormCompositeConfig | null { return value === null || (isRecord(value) && (value.enabled_fields === undefined || isStringArray(value.enabled_fields)) && (value.required_fields === undefined || isStringArray(value.required_fields)) && (value.frontend_settings === undefined || value.frontend_settings === null || isRecord(value.frontend_settings))); }
 export function isActiveEventFormField(value: unknown): value is ActiveEventFormField { return isRecord(value) && typeof value.id === "string" && (value.source === "core" || value.source === "custom") && isNullableString(value.core_key) && isNullableString(value.stable_key) && typeof value.label === "string" && typeof value.renderer === "string" && typeof value.value_type === "string" && typeof value.required === "boolean" && Number.isInteger(value.position) && (value.is_enabled === undefined || typeof value.is_enabled === "boolean") && isNullableString(value.placeholder) && isNullableString(value.help_text) && Array.isArray(value.options) && value.options.every(isActiveEventFormFieldOption) && isActiveEventFormFieldValidation(value.validation) && isActiveEventFormCompositeConfig(value.composite_config ?? null); }
-function isActiveEventFormSection(value: unknown): value is ActiveEventFormSection { return isRecord(value) && typeof value.id === "string" && typeof value.stable_key === "string" && typeof value.label === "string" && isNullableString(value.description) && Number.isInteger(value.position) && typeof value.is_enabled === "boolean" && Array.isArray(value.fields) && value.fields.every(isActiveEventFormField); }
+function isActiveEventFormSection(value: unknown): value is ActiveEventFormSection { return isRecord(value) && typeof value.id === "string" && typeof value.stable_key === "string" && typeof value.label === "string" && isNullableString(value.description) && Number.isInteger(value.position) && typeof value.is_enabled === "boolean" && (value.content_visibility === undefined || value.content_visibility === "published" || value.content_visibility === "admin_only") && Array.isArray(value.fields) && value.fields.every(isActiveEventFormField); }
 
 export function isActiveEventFormConfiguration(value: unknown): value is ActiveEventFormConfiguration {
   return isRecord(value) && typeof value.configuration_id === "string" && typeof value.version_id === "string" && typeof value.name === "string" && (value.scope === "global" || value.scope === "selective") && Number.isInteger(value.version) && Array.isArray(value.sections) && value.sections.every(isActiveEventFormSection);

@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@ihp/enterprise-events": "0.1.0",
     "@ihp/enterprise-trainings": "0.1.0",
     "@ihp/platform-configuration": "0.1.0",
     "@ihp/platform-enterprises": "0.1.0",

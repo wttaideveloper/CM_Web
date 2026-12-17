@@ -5,6 +5,7 @@
  */
 
 export type TrainingApprovalReview = {
+  [key: string]: unknown;
   id: string;
   tenant_id?: string | null;
   enterprise_id: string | null;

@@ -196,6 +196,24 @@ export function normalizeDocumentEntries(value: unknown): EventDocumentEntry[] {
   return Array.isArray(value) ? value.map(normalizeDocumentEntry).filter((item): item is EventDocumentEntry => item !== null) : [];
 }
 
+/** Reads configured media values stored as a URL string or as a list of media entries. */
+export function configuredMediaItems(value: unknown): EventMediaItem[] {
+  if (typeof value === "string") {
+    return value.split(",").map((item) => item.trim()).filter(Boolean);
+  }
+  if (!Array.isArray(value)) return [];
+  const items: EventMediaItem[] = [];
+  for (const item of value) {
+    if (typeof item === "string") {
+      if (item.trim()) items.push(item.trim());
+      continue;
+    }
+    const document = normalizeDocumentEntry(item);
+    if (document) items.push(document);
+  }
+  return items;
+}
+
 export function mediaItemUrl(value: unknown): string {
   const raw = typeof value === "string" ? value.trim() : isRecord(value) && typeof value.url === "string" ? value.url.trim() : "";
   return normalizeMediaOrigin(raw);

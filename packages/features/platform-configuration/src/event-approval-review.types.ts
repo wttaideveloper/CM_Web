@@ -47,6 +47,7 @@ export type EventModuleState = Partial<Record<"registration" | "tickets" | "sess
 export type EventTypeReviewValue = string | { key?: string | null; name?: string | null };
 
 export type EventApprovalReview = {
+  [key: string]: unknown;
   id: string;
   tenant_id?: string | null;
   enterprise_id: string | null;
@@ -97,13 +98,25 @@ export type EventApprovalReview = {
 };
 
 /** Historical field metadata used to label submitted Event custom values. */
+export type HistoricalEventFormFieldOption = string | { value: string; label: string; position?: number };
+export type HistoricalEventFormCompositeConfig = {
+  enabled_fields?: string[];
+  frontend_settings?: { content_visibility?: "published" | "admin_only"; [key: string]: unknown } | null;
+};
+
 export type HistoricalEventFormField = {
   id: string;
+  source?: "core" | "custom";
+  core_key?: string | null;
   stable_key: string | null;
   label: string;
   value_type: string;
+  renderer?: string | null;
+  options?: HistoricalEventFormFieldOption[] | null;
+  composite_config?: HistoricalEventFormCompositeConfig | null;
+  visibility?: string | null;
   position: number;
-  section_position: number;
+  section_position?: number;
 };
 
 /** Exact immutable Event form version returned by the Platform form-config BFF. */
@@ -111,13 +124,26 @@ export type HistoricalEventFormConfigurationVersion = {
   id: string;
   configuration_id: string;
   sections: Array<{
+    id?: string;
+    stable_key?: string | null;
+    label?: string | null;
+    title?: string | null;
+    name?: string | null;
+    description?: string | null;
     position: number;
     is_enabled: boolean;
+    content_visibility?: "published" | "admin_only";
     fields: Array<{
       id: string;
+      source?: "core" | "custom";
+      core_key?: string | null;
       stable_key: string | null;
       label: string;
       value_type: string;
+      renderer?: string | null;
+      options?: HistoricalEventFormFieldOption[] | null;
+      composite_config?: HistoricalEventFormCompositeConfig | null;
+      visibility?: string | null;
       position: number;
       is_enabled: boolean;
     }>;
@@ -182,11 +208,59 @@ function isCustomValue(value: unknown): value is EventCustomValue {
 }
 
 function isHistoricalVersionField(value: unknown): boolean {
-  return isRecord(value) && typeof value.id === "string" && (value.stable_key === null || typeof value.stable_key === "string") && typeof value.label === "string" && typeof value.value_type === "string" && Number.isInteger(value.position) && typeof value.is_enabled === "boolean";
+  if (
+    !isRecord(value)
+    || typeof value.id !== "string"
+    || (value.source !== undefined && value.source !== "core" && value.source !== "custom")
+    || (value.core_key !== undefined && value.core_key !== null && typeof value.core_key !== "string")
+    || (value.stable_key !== null && typeof value.stable_key !== "string")
+    || typeof value.label !== "string"
+    || typeof value.value_type !== "string"
+    || (value.renderer !== undefined && value.renderer !== null && typeof value.renderer !== "string")
+    || (value.visibility !== undefined && value.visibility !== null && typeof value.visibility !== "string")
+    || (value.options !== undefined && value.options !== null && !isHistoricalFieldOptions(value.options))
+    || (value.composite_config !== undefined && value.composite_config !== null && !isHistoricalCompositeConfig(value.composite_config))
+    || !Number.isInteger(value.position)
+    || typeof value.is_enabled !== "boolean"
+  ) return false;
+  return true;
+}
+
+function isHistoricalFieldOptions(value: unknown): value is HistoricalEventFormFieldOption[] {
+  return Array.isArray(value) && value.every((option) =>
+    typeof option === "string"
+    || (isRecord(option)
+      && typeof option.value === "string"
+      && typeof option.label === "string"
+      && (option.position === undefined || Number.isInteger(option.position))),
+  );
+}
+
+function isHistoricalCompositeConfig(value: unknown): value is HistoricalEventFormCompositeConfig {
+  if (!isRecord(value)) return false;
+  if (value.enabled_fields !== undefined && (!Array.isArray(value.enabled_fields) || !value.enabled_fields.every((field) => typeof field === "string"))) return false;
+  const frontendSettings = value.frontend_settings;
+  return frontendSettings === undefined
+    || frontendSettings === null
+    || (isRecord(frontendSettings)
+      && (frontendSettings.content_visibility === undefined
+        || frontendSettings.content_visibility === "published"
+        || frontendSettings.content_visibility === "admin_only"));
 }
 
 function isHistoricalVersionSection(value: unknown): boolean {
-  return isRecord(value) && Number.isInteger(value.position) && typeof value.is_enabled === "boolean" && Array.isArray(value.fields) && value.fields.every(isHistoricalVersionField);
+  return isRecord(value)
+    && (value.id === undefined || typeof value.id === "string")
+    && (value.stable_key === undefined || value.stable_key === null || typeof value.stable_key === "string")
+    && (value.label === undefined || value.label === null || typeof value.label === "string")
+    && (value.title === undefined || value.title === null || typeof value.title === "string")
+    && (value.name === undefined || value.name === null || typeof value.name === "string")
+    && (value.description === undefined || value.description === null || typeof value.description === "string")
+    && Number.isInteger(value.position)
+    && typeof value.is_enabled === "boolean"
+    && (value.content_visibility === undefined || value.content_visibility === "published" || value.content_visibility === "admin_only")
+    && Array.isArray(value.fields)
+    && value.fields.every(isHistoricalVersionField);
 }
 
 /** Validates the historical version fields required for label resolution. */

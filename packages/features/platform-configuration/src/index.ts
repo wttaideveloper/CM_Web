@@ -39,3 +39,7 @@ export * from "./usePlatformBlogEngagementQueries";
 export { default as PlatformBlogGovernanceScreen } from "./PlatformBlogGovernanceScreen";
 export * from "./PlatformBlogGovernanceScreen";
 export * from "./BlogFormDialogs";
+export { platformConfigurationEnglish } from "./locales/en";
+export { default as EventApprovalCustomFieldValue } from "./EventApprovalCustomFieldValue";
+export { useHistoricalEventFormConfigurationVersion } from "./event-approval.service";
+export type { HistoricalEventFormConfigurationVersion } from "./event-approval-review.types";

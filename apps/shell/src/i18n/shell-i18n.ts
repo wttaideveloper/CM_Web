@@ -6,6 +6,7 @@ import { enterpriseEventsEnglish } from "@ihp/enterprise-events";
 import { enterpriseTrainingsEnglish } from "@ihp/enterprise-trainings";
 import { productTaxClassEnglish } from "@ihp/products";
 import { groupChatSpeechEnglish } from "@ihp/messaging/locales/en";
+import { platformConfigurationEnglish } from "@ihp/platform-configuration/locales/en";
 
 if (!i18n.isInitialized) {
   void i18n.use(initReactI18next).init({
@@ -16,6 +17,7 @@ if (!i18n.isInitialized) {
         enterpriseTrainings: enterpriseTrainingsEnglish,
         productTaxClass: productTaxClassEnglish,
         groupChatSpeech: groupChatSpeechEnglish,
+        platformConfiguration: platformConfigurationEnglish,
       },
     },
     lng: "en",
@@ -30,5 +32,6 @@ i18n.addResourceBundle("en", "enterpriseEvents", enterpriseEventsEnglish, true, 
 i18n.addResourceBundle("en", "enterpriseTrainings", enterpriseTrainingsEnglish, true, true);
 i18n.addResourceBundle("en", "productTaxClass", productTaxClassEnglish, true, true);
 i18n.addResourceBundle("en", "groupChatSpeech", groupChatSpeechEnglish, true, true);
+i18n.addResourceBundle("en", "platformConfiguration", platformConfigurationEnglish, true, true);
 
 export default i18n;

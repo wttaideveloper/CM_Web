@@ -5,6 +5,8 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { getPublishedEventDetails } from "./platform-events.service";
+import PublishedAttendeeEventPreview from "./PublishedAttendeeEventPreview";
+import { getPublishedEventFormConfiguration } from "@ihp/enterprise-events";
 import { PlatformModuleReviewsTab } from "./PlatformModuleReviewsTab";
 import { DiscussionFeed, DiscussionGatingGuard } from "@ihp/enterprise-events";
 
@@ -30,6 +32,16 @@ export default function PlatformEventDetailsScreen() {
     queryFn: () => getPublishedEventDetails(eventId),
     enabled: Boolean(eventId),
     staleTime: 30_000,
+    retry: 1,
+  });
+  const formConfigurationQuery = useQuery({
+    queryKey: ["events", "published-form-configuration", eventId, query.data?.form_configuration_version_id ?? ""],
+    queryFn: () => getPublishedEventFormConfiguration(eventId),
+    enabled: Boolean(
+      query.data?.form_configuration_id
+      && query.data?.form_configuration_version_id,
+    ),
+    staleTime: 5 * 60 * 1000,
     retry: 1,
   });
 
@@ -124,19 +136,15 @@ export default function PlatformEventDetailsScreen() {
         </div>
       </header>
 
-      {activeTab === "overview" && (
-        <section aria-labelledby="event-overview-heading" className="rounded-2xl border border-[#e1ebe6] bg-white p-6 shadow-sm space-y-4">
-          <h2 id="event-overview-heading" className="text-lg font-bold text-[#06201c]">About This Event</h2>
-          <p className="text-sm leading-6 text-[#183d32] whitespace-pre-wrap">
-            {event.description || "No description provided."}
-          </p>
-          {event.start_date && (
-            <p className="text-xs text-[#52736a]">
-              <span className="font-semibold text-[#06201c]">Starts:</span> {new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" }).format(new Date(event.start_date))}
-            </p>
-          )}
-        </section>
-      )}
+      {activeTab === "overview" ? (
+        <PublishedAttendeeEventPreview
+          event={event}
+          configuration={formConfigurationQuery.data}
+          configurationLoading={formConfigurationQuery.isLoading}
+          configurationError={formConfigurationQuery.isError}
+          onRetryConfiguration={() => void formConfigurationQuery.refetch()}
+        />
+      ) : null}
 
       {activeTab === "discussion" && (
         <DiscussionGatingGuard eventId={eventId}>

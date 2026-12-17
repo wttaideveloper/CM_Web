@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildEventMediaPayload, buildEventMediaUpdatePayload, documentName, mediaDocuments, mediaItemUrl, mediaUrls, mediaUrlsFromUnknown, normalizeDocumentEntries, parseEventMediaPolicy, protectedMediaPreviewUrl, validateEventMediaLink } from "./event-media.ts";
+import { buildEventMediaPayload, buildEventMediaUpdatePayload, configuredMediaItems, documentName, mediaDocuments, mediaItemUrl, mediaUrls, mediaUrlsFromUnknown, normalizeDocumentEntries, parseEventMediaPolicy, protectedMediaPreviewUrl, validateEventMediaLink } from "./event-media.ts";
 
 test("parses all live Event media policy fields and limits", () => {
   const policy = parseEventMediaPolicy({
@@ -64,6 +64,18 @@ test("normalizes legacy bare document strings and applies documented link rules"
   assert.equal(validateEventMediaLink("http://cdn.example.com/file.jpg?download=1").value, "https://cdn.example.com/file.jpg?download=1");
   assert.match(validateEventMediaLink("ftp://cdn.example.com/file.jpg").error ?? "", /http and https/);
   assert.match(validateEventMediaLink("https://localhost/file.jpg").error ?? "", /public hostname/);
+});
+
+test("reads configured media stored as a string or media-entry list", () => {
+  assert.deepEqual(configuredMediaItems(" https://docs.example.com/one.pdf, https://docs.example.com/two.pdf "), [
+    "https://docs.example.com/one.pdf",
+    "https://docs.example.com/two.pdf",
+  ]);
+  assert.deepEqual(configuredMediaItems([" https://docs.example.com/one.pdf ", { url: "https://docs.example.com/two.pdf", name: "two.pdf" }, ""]), [
+    "https://docs.example.com/one.pdf",
+    { url: "https://docs.example.com/two.pdf", name: "two.pdf" },
+  ]);
+  assert.deepEqual(configuredMediaItems(null), []);
 });
 
 const MEDIA_ORIGIN = "https://chat.wisdomtooth.tech";

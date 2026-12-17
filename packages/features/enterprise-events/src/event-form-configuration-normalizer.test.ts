@@ -70,6 +70,41 @@ test("does not accept an unrelated response without a sections envelope", () => 
   assert.equal(isActiveEventFormConfiguration(normalized), false);
 });
 
+test("preserves field and section visibility from builder configuration", () => {
+  const normalized = normalizeEventFormContract({
+    configuration_id: "configuration-1",
+    version_id: "version-1",
+    name: "Event form",
+    scope: "global",
+    version: 1,
+    definition: {
+      sections: [{
+        id: "section-private",
+        key: "internal",
+        title: "Internal",
+        content_visibility: "admin_only",
+        visibility: "admin_only",
+        fields: [{
+          id: "field-private",
+          key: "internal_notes",
+          label: "Internal notes",
+          type: "text",
+          renderer: "text_input",
+          options: [],
+          composite_config: { frontend_settings: { content_visibility: "admin_only" } },
+        }],
+      }],
+    },
+  });
+
+  assert.ok(isActiveEventFormConfiguration(normalized));
+  assert.equal(normalized.sections[0]?.content_visibility, "admin_only");
+  assert.equal(
+    normalized.sections[0]?.fields[0]?.composite_config?.frontend_settings?.content_visibility,
+    "admin_only",
+  );
+});
+
 test("canonicalizes the backend Event currency key for pricing validation", () => {
   const normalized = normalizeEventFormContract({
     configuration_id: "configuration-1",
