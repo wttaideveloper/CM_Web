@@ -32,7 +32,7 @@ export type PlatformCalendarSyncItem = {
   id: string;
   resource_type: string;
   resource_id: string;
-  scope: string;
+  scope: string | null;
   title: string;
   starts_at: string;
   provider: string;
@@ -53,7 +53,7 @@ export type PlatformCalendarSyncInvite = {
   sequence: number;
   resource_type: string;
   resource_id: string;
-  scope: string;
+  scope: string | null;
   status: string;
   attempts: number;
   last_error: string | null;
@@ -160,7 +160,7 @@ export function normalizePlatformCalendarSyncItems(value: unknown): PlatformCale
     items: page.items.map((item) => {
       if (!isRecord(item)) throw new Error("The Platform Calendar Sync item is malformed.");
       return {
-        id: requiredString(item.id, "item.id"), resource_type: requiredString(item.resource_type, "item.resource_type"), resource_id: requiredString(item.resource_id, "item.resource_id"), scope: requiredString(item.scope, "item.scope"), title: requiredString(item.title, "item.title"), starts_at: timestamp(item.starts_at, "item.starts_at"), provider: requiredString(item.provider, "item.provider"), external_id: nullableString(item.external_id, "item.external_id"), status: requiredString(item.status, "item.status"), attempts: nonNegativeInteger(item.attempts, "item.attempts"), last_error: nullableString(item.last_error, "item.last_error"), synced_at: nullableTimestamp(item.synced_at, "item.synced_at"), updated_at: nullableTimestamp(item.updated_at, "item.updated_at"),
+        id: requiredString(item.id, "item.id"), resource_type: requiredString(item.resource_type, "item.resource_type"), resource_id: requiredString(item.resource_id, "item.resource_id"), scope: nullableString(item.scope, "item.scope"), title: requiredString(item.title, "item.title"), starts_at: timestamp(item.starts_at, "item.starts_at"), provider: requiredString(item.provider, "item.provider"), external_id: nullableString(item.external_id, "item.external_id"), status: requiredString(item.status, "item.status"), attempts: nonNegativeInteger(item.attempts, "item.attempts"), last_error: nullableString(item.last_error, "item.last_error"), synced_at: nullableTimestamp(item.synced_at, "item.synced_at"), updated_at: nullableTimestamp(item.updated_at, "item.updated_at"),
       };
     }),
   };
@@ -174,7 +174,7 @@ export function normalizePlatformCalendarSyncInvites(value: unknown): PlatformCa
     items: page.items.map((invite) => {
       if (!isRecord(invite) || (invite.method !== "REQUEST" && invite.method !== "CANCEL")) throw new Error("The Platform Calendar Sync invitation is malformed.");
       return {
-        id: requiredString(invite.id, "invite.id"), recipient_email: requiredString(invite.recipient_email, "invite.recipient_email"), method: invite.method, sequence: nonNegativeInteger(invite.sequence, "invite.sequence"), resource_type: requiredString(invite.resource_type, "invite.resource_type"), resource_id: requiredString(invite.resource_id, "invite.resource_id"), scope: requiredString(invite.scope, "invite.scope"), status: requiredString(invite.status, "invite.status"), attempts: nonNegativeInteger(invite.attempts, "invite.attempts"), last_error: nullableString(invite.last_error, "invite.last_error"), sent_at: nullableTimestamp(invite.sent_at, "invite.sent_at"), created_at: timestamp(invite.created_at, "invite.created_at"),
+        id: requiredString(invite.id, "invite.id"), recipient_email: requiredString(invite.recipient_email, "invite.recipient_email"), method: invite.method, sequence: nonNegativeInteger(invite.sequence, "invite.sequence"), resource_type: requiredString(invite.resource_type, "invite.resource_type"), resource_id: requiredString(invite.resource_id, "invite.resource_id"), scope: nullableString(invite.scope, "invite.scope"), status: requiredString(invite.status, "invite.status"), attempts: nonNegativeInteger(invite.attempts, "invite.attempts"), last_error: nullableString(invite.last_error, "invite.last_error"), sent_at: nullableTimestamp(invite.sent_at, "invite.sent_at"), created_at: timestamp(invite.created_at, "invite.created_at"),
       };
     }),
   };

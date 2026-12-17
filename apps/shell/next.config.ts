@@ -83,6 +83,14 @@ const nextConfig: NextConfig = {
           destination: `${chatApiV1Base}/services/:path*`,
         },
         {
+          source: "/api/v1/enterprises",
+          destination: `${chatApiV1Base}/enterprises/`,
+        },
+        {
+          source: "/api/v1/enterprises/:path*",
+          destination: `${chatApiV1Base}/enterprises/:path*`,
+        },
+        {
           source: "/api/v1/service-bookings",
           destination: `${chatApiV1Base}/service-bookings`,
         },

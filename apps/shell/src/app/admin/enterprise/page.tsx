@@ -1,14 +1,19 @@
 "use client";
 
 import { EnterpriseDetailsScreen } from "@ihp/enterprises";
+import { resolveEnterprisePortalRole, useAuth } from "@ihp/auth";
+import { useTranslation } from "react-i18next";
 import {
   loadEnterpriseProductSummaries,
   loadEnterpriseServiceSummaries,
 } from "@/adapters/enterprise-screen-loaders";
 import AppShell from "@/components/layout/AppShell";
 import { useCurrentEnterprise } from "@/contexts/CurrentEnterpriseContext";
+import { buildEnterpriseProfileReminderCopy } from "@/components/enterprise/enterprise-onboarding-copy";
 
 export default function AdminEnterprisePage() {
+  const { user } = useAuth();
+  const { t } = useTranslation("enterpriseOnboarding");
   const { enterpriseId, enterpriseError, isLoadingEnterprise } = useCurrentEnterprise();
 
   if (isLoadingEnterprise) {
@@ -46,6 +51,7 @@ export default function AdminEnterprisePage() {
         allowEnterpriseSelector={false}
         enterpriseProductsLoader={loadEnterpriseProductSummaries}
         enterpriseServicesLoader={loadEnterpriseServiceSummaries}
+        profileReminder={{ canEdit: resolveEnterprisePortalRole(user?.membership?.tenantRole ?? user?.roles?.tenantRole) === "owner", copy: buildEnterpriseProfileReminderCopy(t) }}
         emptyValue="—"
       />
     </AppShell>

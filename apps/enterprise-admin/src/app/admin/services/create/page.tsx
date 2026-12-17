@@ -1,6 +1,7 @@
 "use client";
 
 import { useTenant } from "@ihp/enterprise-runtime";
+import { getMeetingProviders } from "@ihp/enterprise-settings";
 import { ServiceCreateScreen } from "@ihp/services";
 
 import { loadEnterpriseServiceProviderOptions } from "@/adapters/service-provider-options";
@@ -21,6 +22,7 @@ export default function EnterpriseCreateServicePage() {
           enterpriseName={enterpriseName}
           tenantId={tenantId ?? undefined}
           providerOptionsLoader={loadEnterpriseServiceProviderOptions}
+          meetingProvidersLoader={getMeetingProviders}
         />
       )}
       </CurrentEnterpriseGuard>

@@ -6,6 +6,7 @@ import { useTenant } from "@/contexts/TenantContext";
 import AppShell from "@/components/layout/AppShell";
 import { loadEnterpriseServiceProviderOptions } from "@/services/service-provider-options.service";
 import { ServiceCreateScreen } from "@ihp/services";
+import { getMeetingProviders } from "@ihp/enterprise-settings";
 
 export default function AdminCreateServicePage() {
   const { tenantId } = useTenant();
@@ -22,6 +23,7 @@ export default function AdminCreateServicePage() {
             enterpriseName={enterpriseName}
             tenantId={tenantId ?? undefined}
             providerOptionsLoader={loadEnterpriseServiceProviderOptions}
+            meetingProvidersLoader={getMeetingProviders}
           />
         </AppShell>
       )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 
@@ -10,6 +10,8 @@ import { MoneyCell } from "@ihp/ui";
 import { getTaxClassCatalog, listCurrencies } from "@ihp/commerce";
 
 import { createService } from "../services/service.service";
+import { updateServiceMeetingSettings } from "../service-meeting.service";
+import { isServiceMeetingProvider, type ServiceMeetingSettingsUpdate } from "../service-meeting.models";
 import { SERVICE_CATEGORY_OPTIONS } from "../constants/service-category-options";
 import {
   buildServiceAvailabilitySchedule,
@@ -44,6 +46,7 @@ import type {
   ServiceProviderOption,
 } from "../types/service-screen-config.types";
 import type { ServiceDeliveryMode } from "../types/service.types";
+import { ServiceMeetingConfiguration, useServiceMeetingProviders } from "./ServiceMeetingConfiguration";
 
 const tabs = ["Service Info", "Pricing", "Availability", "Review"];
 
@@ -183,6 +186,7 @@ export default function ServiceCreateScreen({
   enterpriseName: ownerEnterpriseName,
   tenantId: ownerTenantId,
   providerOptionsLoader,
+  meetingProvidersLoader,
   enterprisesLoader = getEnterprises,
   enterpriseLocationsLoader = getEnterpriseLocations,
   serviceApiBase,
@@ -216,6 +220,8 @@ export default function ServiceCreateScreen({
   const [meetingUrl, setMeetingUrl] = useState("");
   const [meetingPasscode, setMeetingPasscode] = useState("");
   const [meetingInstructions, setMeetingInstructions] = useState("");
+  const [meetingAutoGenerate, setMeetingAutoGenerate] = useState(false);
+  const meetingAutoGenerateTouched = useRef(false);
   const [packagePrice, setPackagePrice] = useState("");
   const [currency, setCurrency] = useState("");
   const [taxClass, setTaxClass] = useState("");
@@ -238,6 +244,13 @@ export default function ServiceCreateScreen({
   const [bannerImage, setBannerImage] = useState<string | null>(null);
   const [isBannerUploading, setIsBannerUploading] = useState(false);
 
+  const meetingProvidersQuery = useServiceMeetingProviders(isEnterpriseAdmin ? meetingProvidersLoader : undefined);
+
+  useEffect(() => {
+    if (!meetingProvidersQuery.data || meetingAutoGenerateTouched.current) return;
+    setMeetingAutoGenerate(meetingProvidersQuery.data.auto_generate);
+  }, [meetingProvidersQuery.data]);
+
   const selectedEnterprise = enterpriseOptions.find((enterprise) => enterprise.id === enterpriseId);
   const availabilityStatus = weekdays.some((day) => day.enabled);
   const trimmedServicePrice = servicePrice.trim();
@@ -248,10 +261,11 @@ export default function ServiceCreateScreen({
   const serviceDurationError = validateServiceDuration(duration);
   const cancellationRulesValidation = validateCancellationRules(cancellationRules);
   const deliveryModeError = validateServiceDeliveryMode(deliveryMode);
+  const isVirtualMeetingMode = deliveryMode === "virtual" || deliveryMode === "hybrid";
   const meetingUrlError = validateMeetingUrl(meetingUrl);
   const meetingProviderError = validateMeetingProvider(meetingProvider);
   const meetingInstructionsError = validateMeetingInstructions(meetingInstructions);
-  const meetingConfigurationError = meetingUrlError || meetingProviderError || meetingInstructionsError;
+  const meetingConfigurationError = isVirtualMeetingMode ? meetingUrlError || meetingProviderError || meetingInstructionsError : null;
   const isServicePriceValid = !servicePriceError;
   const isServiceDurationValid = !serviceDurationError;
   const availabilitySchedule = buildServiceAvailabilitySchedule(weekdays);
@@ -548,6 +562,26 @@ export default function ServiceCreateScreen({
         availability_schedule: availabilitySchedule,
       }, serviceApiBase);
 
+      if (isEnterpriseAdmin && isVirtualMeetingMode && meetingAutoGenerate) {
+        const meetingSettingsUpdate: ServiceMeetingSettingsUpdate = {
+          provider: isServiceMeetingProvider(meetingProvider) ? meetingProvider : null,
+          auto_generate: true,
+          manual_link: optionalText(meetingUrl) ?? null,
+          manual_passcode: optionalText(meetingPasscode) ?? null,
+          manual_instructions: optionalText(meetingInstructions) ?? null,
+        };
+
+        try {
+          await updateServiceMeetingSettings(createdService.id, meetingSettingsUpdate);
+        } catch (meetingError) {
+          throw new Error(
+            meetingError instanceof Error
+              ? `Service created, but automatic meeting settings could not be saved: ${meetingError.message}`
+              : "Service created, but automatic meeting settings could not be saved.",
+          );
+        }
+      }
+
       const attributeOperations = customAttributes
         .filter(
           (attribute) => attribute.attribute_name.trim() && attribute.attribute_value.trim(),
@@ -842,30 +876,26 @@ export default function ServiceCreateScreen({
                   />
                 </label>
               ) : null}
-              {deliveryMode === "virtual" || deliveryMode === "hybrid" ? (
-                <div className="grid gap-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2 md:grid-cols-2">
-                  <label className="block">
-                    <FieldLabel>Meeting Provider</FieldLabel>
-                    <input value={meetingProvider} onChange={(event) => setMeetingProvider(event.target.value)} className={inputClass()} placeholder="Provider name" />
-                    {hasAttemptedSubmit && meetingProviderError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingProviderError}</p> : null}
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Meeting URL</FieldLabel>
-                    <input value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} className={inputClass()} placeholder="https://..." type="url" />
-                    {hasAttemptedSubmit && meetingUrlError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingUrlError}</p> : null}
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Meeting Passcode</FieldLabel>
-                    <input value={meetingPasscode} onChange={(event) => setMeetingPasscode(event.target.value)} className={inputClass()} />
-                  </label>
-                  <label className="block md:col-span-2">
-                    <FieldLabel>Meeting Instructions</FieldLabel>
-                    <textarea value={meetingInstructions} onChange={(event) => setMeetingInstructions(event.target.value)} className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-white px-3.5 py-3 text-sm text-[#06201c] outline-none focus:border-[#1f6a58]" />
-                    {hasAttemptedSubmit && meetingInstructionsError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingInstructionsError}</p> : null}
-                  </label>
-                  {!meetingUrl.trim() ? <p className="text-xs text-[#b7791f] md:col-span-2">Add a meeting URL when available. The link is entered manually and reused for bookings; saving without one is allowed.</p> : null}
-                </div>
-              ) : null}
+              <ServiceMeetingConfiguration
+                deliveryMode={deliveryMode}
+                autoGenerate={meetingAutoGenerate}
+                meetingProvider={meetingProvider}
+                meetingUrl={meetingUrl}
+                meetingPasscode={meetingPasscode}
+                meetingInstructions={meetingInstructions}
+                providers={meetingProvidersQuery.data}
+                providersPending={meetingProvidersQuery.isPending}
+                providersError={meetingProvidersQuery.error}
+                serviceSettingsLoaded
+                canEdit
+                allowAutomaticGeneration={isEnterpriseAdmin}
+                hasAttemptedSubmit={hasAttemptedSubmit}
+                onAutoGenerateChange={(value) => { meetingAutoGenerateTouched.current = true; setMeetingAutoGenerate(value); }}
+                onMeetingProviderChange={setMeetingProvider}
+                onMeetingUrlChange={setMeetingUrl}
+                onMeetingPasscodeChange={setMeetingPasscode}
+                onMeetingInstructionsChange={setMeetingInstructions}
+              />
               <label className="block md:col-span-2">
                 <FieldLabel>Description*</FieldLabel>
                 <textarea
@@ -1347,7 +1377,7 @@ export default function ServiceCreateScreen({
                 </div> : null}
                 {(deliveryMode === "virtual" || deliveryMode === "hybrid") ? <div>
                   <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">Meeting Configuration</p>
-                  <p className="mt-1 text-sm font-semibold text-[#06201c]">{meetingProvider.trim() || "Provider not specified"}{meetingUrl.trim() ? " · Link configured" : " · Link not configured"}</p>
+                  <p className="mt-1 text-sm font-semibold text-[#06201c]">{meetingAutoGenerate ? "Automatic generation" : "Manual link"}{meetingProvider.trim() ? ` · ${meetingProvider}` : " · Provider not specified"}{meetingUrl.trim() ? " · Fallback configured" : " · Fallback not configured"}</p>
                   <p className="mt-1 text-xs text-[#52736a]">Passcodes and credentials are not shown in Review.</p>
                 </div> : null}
                 <div>

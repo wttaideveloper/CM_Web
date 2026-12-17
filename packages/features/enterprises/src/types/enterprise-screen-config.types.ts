@@ -56,6 +56,10 @@ export type EnterpriseDetailsScreenProps = {
   deleteLocationAction?: (locationId: string) => Promise<void>;
   enterpriseProductsLoader: EnterpriseProductSummariesLoader;
   enterpriseServicesLoader: EnterpriseServiceSummariesLoader;
+  profileReminder?: {
+    canEdit: boolean;
+    copy: import("../EnterpriseProfileCompletionReminder").EnterpriseProfileCompletionReminderCopy;
+  };
 };
 
 export type EnterpriseEditScreenProps = {

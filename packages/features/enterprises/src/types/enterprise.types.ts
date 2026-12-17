@@ -26,6 +26,7 @@ export type EnterpriseDto = {
   brand_color?: string;
   tagline?: string;
   created_at?: string;
+  base_currency?: string | null;
   name?: string;
   description?: string;
 };

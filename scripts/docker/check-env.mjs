@@ -39,6 +39,7 @@ const RUNTIME = {
 const BUILD_PUBLIC = {
   shell: [
     ["NEXT_PUBLIC_CHAT_SOCKET_URL", "realtime chat is disabled"],
+    ["NEXT_PUBLIC_TENANT_APPLICATION_UPLOAD_ORIGIN", "tenant-application document uploads remain blocked by CSP"],
     ["NEXT_PUBLIC_PROTECTED_MEDIA_ORIGIN", "protected event media is not routed through the proxy"],
     ["NEXT_PUBLIC_SHELL_ORIGIN", "cross-app login redirects fail"],
     ["NEXT_PUBLIC_ENTERPRISE_ADMIN_ORIGIN", "cross-app login redirects fail"],

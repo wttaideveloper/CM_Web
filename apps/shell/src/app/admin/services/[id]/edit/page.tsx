@@ -5,6 +5,7 @@ import EnterpriseListingManagementGuard from "@/components/enterprise/Enterprise
 import AppShell from "@/components/layout/AppShell";
 import { loadEnterpriseServiceProviderOptions } from "@/services/service-provider-options.service";
 import { ServiceEditScreen } from "@ihp/services";
+import { getMeetingProviders } from "@ihp/enterprise-settings";
 
 export default function AdminEditServicePage() {
   return (
@@ -17,6 +18,7 @@ export default function AdminEditServicePage() {
             listHref="/admin/services"
             detailHrefBase="/admin/services"
             providerOptionsLoader={loadEnterpriseServiceProviderOptions}
+            meetingProvidersLoader={getMeetingProviders}
           />
         </AppShell>
       )}
