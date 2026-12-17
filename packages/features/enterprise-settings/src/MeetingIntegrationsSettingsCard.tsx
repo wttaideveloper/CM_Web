@@ -15,6 +15,7 @@ import {
   updateMeetingSettings,
 } from "./meeting-integration.service";
 import type { MeetingAuditResponse, MeetingProvider, MeetingProviderStatus, MeetingSettings } from "./meeting-integration.models";
+import { formatEnterpriseSettingsTimestamp as formatTimestamp } from "./calendar-sync-formatters";
 
 const PROVIDERS_QUERY_KEY = ["meeting-integrations", "providers"] as const;
 const SETTINGS_QUERY_KEY = ["meeting-integrations", "settings"] as const;
@@ -107,6 +108,5 @@ function formatAuditDetails(value: unknown): string {
   try { return JSON.stringify(value); } catch { return "Details unavailable"; }
 }
 
-function formatTimestamp(value: string): string { const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleString(); }
 function StateMessage({ title, error = false, onRetry }: { title: string; error?: boolean; onRetry?: () => void }) { return <div className={`mt-4 rounded-xl border p-4 text-sm ${error ? "border-[#f3d5d1] bg-[#fff7f6] text-[#8f3b2f]" : "border-[#edf3f0] bg-[#f9fcfa] text-[#52736a]"}`} role={error ? "alert" : "status"}>{title}{onRetry ? <button type="button" onClick={onRetry} className="ml-3 font-bold underline">Retry</button> : null}</div>; }
 function Notice({ children }: { children: ReactNode }) { return <div role="status" className="rounded-xl border border-[#cfe4da] bg-[#f4fbf7] px-4 py-3 text-sm font-medium text-[#31594d]">{children}</div>; }
