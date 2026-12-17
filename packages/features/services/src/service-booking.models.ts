@@ -64,7 +64,8 @@ export type ServiceBookingCancellationRequest = {
   id: string;
   booking_id: string;
   customer: ServiceBookingCustomer;
-  service_id: string;
+  reference: string | null;
+  service_id: string | null;
   service_name: string;
   provider_id: string | null;
   provider_name: string | null;
@@ -72,11 +73,13 @@ export type ServiceBookingCancellationRequest = {
   ends_at: string;
   timezone: string;
   reason: string | null;
-  requested_at: string;
+  requested_at: string | null;
   request_status: ServiceBookingCancellationRequestStatus;
   booking_status: ServiceBookingStatus;
   payment_status: ServiceBookingPaymentStatus;
   refund_status: string | null;
+  /** Booking-level permission; existing cancellation decisions must not use this flag. */
+  can_cancel?: boolean;
 };
 
 export type ServiceBookingCancellationRequestListResponse = {
@@ -388,49 +391,94 @@ export function normalizeServiceBookingCancellationRequestListResponse(
   }
 
   return {
-    items: value.items.map((item) => {
-      if (!isRecord(item)) {
-        throw new Error("The Service Booking cancellation-request response contains a malformed item.");
-      }
-
-      if (
-        !isString(item.id) ||
-        !isString(item.booking_id) ||
-        !isString(item.service_id) ||
-        !isString(item.service_name) ||
-        !isString(item.starts_at) ||
-        !isString(item.ends_at) ||
-        !isString(item.timezone) ||
-        !isString(item.requested_at) ||
-        !isCancellationRequestStatus(item.request_status) ||
-        !isServiceBookingStatus(item.booking_status) ||
-        !isPaymentStatus(item.payment_status)
-      ) {
-        throw new Error("The Service Booking cancellation-request response contains a malformed item.");
-      }
-
-      return {
-        id: item.id,
-        booking_id: item.booking_id,
-        customer: normalizeCustomer(item.customer),
-        service_id: item.service_id,
-        service_name: item.service_name,
-        provider_id: readNullableString(item, "provider_id"),
-        provider_name: readNullableString(item, "provider_name"),
-        starts_at: item.starts_at,
-        ends_at: item.ends_at,
-        timezone: item.timezone,
-        reason: readNullableString(item, "reason"),
-        requested_at: item.requested_at,
-        request_status: item.request_status,
-        booking_status: item.booking_status,
-        payment_status: item.payment_status,
-        refund_status: readNullableString(item, "refund_status"),
-      };
-    }),
+    items: value.items.map(normalizeServiceBookingCancellationRequestItem),
     total: value.total,
     page: value.page,
     page_size: value.page_size,
+  };
+}
+
+function normalizeServiceBookingCancellationRequestItem(value: unknown): ServiceBookingCancellationRequest {
+  if (!isRecord(value)) {
+    throw new Error("The Service Booking cancellation-request response contains a malformed item.");
+  }
+
+  if ("booking_id" in value || "request_status" in value || "booking_status" in value) {
+    return normalizeLegacyServiceBookingCancellationRequestItem(value);
+  }
+
+  if (
+    !isString(value.id) ||
+    !isString(value.reference) ||
+    value.status !== "cancellation_requested" ||
+    value.stage !== "cancellation_requested" ||
+    !isString(value.service_name) ||
+    !isString(value.starts_at) ||
+    !isString(value.ends_at) ||
+    !isString(value.timezone) ||
+    !isPaymentStatus(value.payment_status) ||
+    typeof value.can_cancel !== "boolean"
+  ) {
+    throw new Error("The Service Booking cancellation-request response contains a malformed item.");
+  }
+
+  return {
+    id: value.id,
+    booking_id: value.id,
+    reference: value.reference,
+    customer: normalizeCustomer(value.customer),
+    service_id: readNullableString(value, "service_id"),
+    service_name: value.service_name,
+    provider_id: readNullableString(value, "provider_id"),
+    provider_name: readNullableString(value, "provider_name"),
+    starts_at: value.starts_at,
+    ends_at: value.ends_at,
+    timezone: value.timezone,
+    reason: readNullableString(value, "reason"),
+    requested_at: readNullableString(value, "requested_at"),
+    request_status: "pending",
+    booking_status: value.status,
+    payment_status: value.payment_status,
+    refund_status: readNullableString(value, "refund_status"),
+    can_cancel: value.can_cancel,
+  };
+}
+
+function normalizeLegacyServiceBookingCancellationRequestItem(value: Record<string, unknown>): ServiceBookingCancellationRequest {
+  if (
+    !isString(value.id) ||
+    !isString(value.booking_id) ||
+    !isString(value.service_id) ||
+    !isString(value.service_name) ||
+    !isString(value.starts_at) ||
+    !isString(value.ends_at) ||
+    !isString(value.timezone) ||
+    !isString(value.requested_at) ||
+    !isCancellationRequestStatus(value.request_status) ||
+    !isServiceBookingStatus(value.booking_status) ||
+    !isPaymentStatus(value.payment_status)
+  ) {
+    throw new Error("The Service Booking cancellation-request response contains a malformed item.");
+  }
+
+  return {
+    id: value.id,
+    booking_id: value.booking_id,
+    reference: readNullableString(value, "reference"),
+    customer: normalizeCustomer(value.customer),
+    service_id: value.service_id,
+    service_name: value.service_name,
+    provider_id: readNullableString(value, "provider_id"),
+    provider_name: readNullableString(value, "provider_name"),
+    starts_at: value.starts_at,
+    ends_at: value.ends_at,
+    timezone: value.timezone,
+    reason: readNullableString(value, "reason"),
+    requested_at: value.requested_at,
+    request_status: value.request_status,
+    booking_status: value.booking_status,
+    payment_status: value.payment_status,
+    refund_status: readNullableString(value, "refund_status"),
   };
 }
 

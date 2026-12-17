@@ -122,6 +122,7 @@ function cancellationRequest(id = "request-1") {
   return {
     id,
     booking_id: "booking-1",
+    reference: "BK-0001",
     customer: { user_id: "customer-1", name: "Customer One", email: "customer@example.test", phone: null },
     service_id: "service-1",
     service_name: "Wellness consultation",
@@ -136,6 +137,24 @@ function cancellationRequest(id = "request-1") {
     booking_status: "cancellation_requested",
     payment_status: "paid",
     refund_status: "pending",
+  };
+}
+
+function liveCancellationBooking(id = "booking-live-1") {
+  return {
+    id,
+    reference: "BK-LIVE-0001",
+    status: "cancellation_requested",
+    stage: "cancellation_requested",
+    service_name: "Wellness consultation",
+    provider_name: "Assigned Provider",
+    starts_at: "2026-11-18T10:00:00+05:30",
+    ends_at: "2026-11-18T10:30:00+05:30",
+    timezone: "Asia/Kolkata",
+    customer: { user_id: "customer-1", name: "Customer One", email: "customer@example.test", phone: null },
+    payment_status: "not_required",
+    can_cancel: false,
+    refund_status: null,
   };
 }
 
@@ -473,6 +492,36 @@ test("normalizes cancellation request pagination and rejects malformed data", ()
     () => normalizeServiceBookingCancellationRequestListResponse({ items: [{ id: "request-1" }], total: 1, page: 1, page_size: 10 }),
     /malformed item/,
   );
+});
+
+test("normalizes the live booking-shaped cancellation request without fabricating omitted fields", () => {
+  const response = normalizeServiceBookingCancellationRequestListResponse({
+    items: [liveCancellationBooking()],
+    total: 1,
+    page: 1,
+    page_size: 10,
+  });
+
+  assert.deepEqual(response.items[0], {
+    id: "booking-live-1",
+    booking_id: "booking-live-1",
+    reference: "BK-LIVE-0001",
+    customer: { user_id: "customer-1", name: "Customer One", email: "customer@example.test", phone: null },
+    service_id: null,
+    service_name: "Wellness consultation",
+    provider_id: null,
+    provider_name: "Assigned Provider",
+    starts_at: "2026-11-18T10:00:00+05:30",
+    ends_at: "2026-11-18T10:30:00+05:30",
+    timezone: "Asia/Kolkata",
+    reason: null,
+    requested_at: null,
+    request_status: "pending",
+    booking_status: "cancellation_requested",
+    payment_status: "not_required",
+    refund_status: null,
+    can_cancel: false,
+  });
 });
 
 test("loads cancellation requests with authenticated enterprise-scoped GET", async () => {
