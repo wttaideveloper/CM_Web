@@ -148,6 +148,7 @@ export function validateRequiredConfiguredEventFields(
   configuration: ActiveEventFormConfiguration,
   values: CreateEventFormValues,
   customValues: CustomValues,
+  autoGenerateMeeting = false,
 ): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
 
@@ -158,6 +159,7 @@ export function validateRequiredConfiguredEventFields(
       const key = keyFor(field);
       if (values.pricing_type === "free" && ["price", "currency", "ticket_types"].includes(key)) continue;
       if (!isDeliveryFieldApplicable(key, values.delivery_mode) || !isModuleEnabled(key, values)) continue;
+      if (autoGenerateMeeting && key === "meeting_link") continue;
       if (field.source === "core" && ["location", "location_id"].includes(key.replace(/^(core_|custom_)/, "").trim().toLowerCase())) continue;
 
       const isBoolean = field.value_type === "boolean" || field.renderer === "checkbox";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { CreateEventFormValues } from "./create-event-form.ts";
+import { createEmptyEventForm, validateEventForm, type CreateEventFormValues } from "./create-event-form.ts";
 import type { ActiveEventFormConfiguration, ActiveEventFormField } from "./events.service.ts";
 import { validateRequiredConfiguredEventFields } from "./configured-event-required-fields.ts";
 
@@ -184,6 +184,18 @@ test("Free Events do not require the hidden Event currency field", () => {
   assert.deepEqual(validateRequiredConfiguredEventFields(configuration(currency), { ...emptyValues, pricing_type: "paid" }, {}), {
     currency: ["Event currency is required."],
   });
+});
+
+test("automatic meeting generation does not require a manual link", () => {
+  const meetingLink = field({ source: "core", core_key: "meeting_link", stable_key: "meeting_link", label: "Meeting link" });
+  const values = { ...emptyValues, delivery_mode: "online", modules: { registration: true, tickets: false, sessions: true, check_in: false, online_meeting: true, custom_questions: false, meals: false, accommodation: false } };
+  assert.deepEqual(validateRequiredConfiguredEventFields(configuration(meetingLink), values, {}, true), {});
+  assert.deepEqual(validateRequiredConfiguredEventFields(configuration(meetingLink), values, {}, false), { meeting_link: ["Meeting link is required."] });
+});
+
+test("protected Event meeting links are not treated as malformed URLs", () => {
+  const errors = validateEventForm({ ...createEmptyEventForm(), meeting_link: "protected" }, "edit");
+  assert.equal(errors.media, undefined);
 });
 
 test("non-finite numeric custom values such as NaN are treated as missing", () => {

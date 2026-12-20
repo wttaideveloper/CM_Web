@@ -32,6 +32,7 @@ export interface EventCustomFieldFormValue extends EventCustomField {}
 
 /** Local session value that retains backend identity while an Event is edited. */
 export interface EventSessionFormValue extends EventSessionInput {
+  client_id?: string;
   id?: string;
   location: string;
   description: string;
@@ -181,7 +182,7 @@ export function buildCreateEventPayload(
     ...(synchronizedValues.modules?.accommodation === true && synchronizedValues.accommodation ? { accommodation: synchronizedValues.accommodation } : {}),
   };
   if (configuredCoreKeys) {
-    const payloadFields: Record<string, keyof CreateEventPayload> = { title: "title", description: "description", category: "category", subcategory: "subcategory", tags: "tags", organiser_name: "organiser_name", organiser_contact: "organiser_contact", start_date: "start_date", start_datetime: "start_date", end_date: "end_date", end_datetime: "end_date", registration_cutoff: "registration_cutoff", registration_open_at: "registration_open_at", registration_close_at: "registration_close_at", timezone: "time_zone", time_zone: "time_zone", event_type: "event_type", delivery_mode: "delivery_mode", venue: "venue", pricing_type: "pricing_type", price: "price", currency: "currency", ticket_types: "ticket_types", capacity: "capacity", min_participants: "min_participants", max_participants: "max_participants", primary_image: "primary_image", gallery_images: "gallery_images", videos: "videos", documents: "documents", media: "primary_image", sessions: "sessions", custom_fields: "custom_fields", registration_questions: "custom_fields" };
+    const payloadFields: Record<string, keyof CreateEventPayload> = { title: "title", description: "description", category: "category", subcategory: "subcategory", tags: "tags", organiser_name: "organiser_name", organiser_contact: "organiser_contact", start_date: "start_date", start_datetime: "start_date", end_date: "end_date", end_datetime: "end_date", registration_cutoff: "registration_cutoff", registration_open_at: "registration_open_at", registration_close_at: "registration_close_at", timezone: "time_zone", time_zone: "time_zone", event_type: "event_type", delivery_mode: "delivery_mode", venue: "venue", meeting_link: "meeting_link", meeting_provider: "meeting_provider", pricing_type: "pricing_type", price: "price", currency: "currency", ticket_types: "ticket_types", capacity: "capacity", min_participants: "min_participants", max_participants: "max_participants", primary_image: "primary_image", gallery_images: "gallery_images", videos: "videos", documents: "documents", media: "primary_image", sessions: "sessions", custom_fields: "custom_fields", registration_questions: "custom_fields" };
     const configuredPayloadFields = new Set(
       Object.entries(payloadFields)
         .filter(([configurationKey]) => configuredCoreKeys.has(configurationKey))
@@ -358,7 +359,7 @@ export function buildUpdateEventPayload(values: CreateEventFormValues, initialVa
 }
 
 export function mapSessionForPayload(session: EventSessionFormValue, enabledFields?: readonly string[], deliveryMode?: string, initialSession?: EventSessionFormValue): EventSessionInput {
-  const { id: _id, meeting_link, location, ...base } = session;
+  const { id: _id, client_id: _clientId, meeting_link, location, ...base } = session;
   const meetingLinkEnabled = enabledFields === undefined || enabledFields.length === 0 || enabledFields.includes("meeting_link");
   const locationApplicable = deliveryMode !== "online";
   const meetingLinkApplicable = deliveryMode === undefined || deliveryMode === "online" || deliveryMode === "hybrid";
@@ -522,7 +523,7 @@ function validateNumbers(values: CreateEventFormValues, errors: Record<string, s
 function validateUrls(values: CreateEventFormValues, errors: Record<string, string[]>): void {
   const mediaValues: Array<[string, string]> = [["primary_image", values.primary_image], ...values.gallery_images.map((value) => ["gallery_images", value] as [string, string]), ...values.videos.map((value) => ["videos", value] as [string, string]), ...values.documents.map((value) => ["documents", value.url] as [string, string])];
   for (const [field, value] of mediaValues) if (value && validateEventMediaLink(value).error) errors[field] = [validateEventMediaLink(value).error as string];
-  if (values.meeting_link && !isUrl(values.meeting_link)) errors.media = ["Enter a valid meeting link."];
+  if (values.meeting_link && !isProtectedMeetingLink(values.meeting_link) && !isUrl(values.meeting_link)) errors.media = ["Enter a valid meeting link."];
 }
 
 function validateRepeatingValues(values: CreateEventFormValues, errors: Record<string, string[]>): void {
