@@ -9,6 +9,8 @@ import {
   normalizeMeetingResourceUpdate,
   normalizeSessionMeeting,
   normalizeSessionMeetingList,
+  normalizeTrainingSessionMeeting,
+  normalizeTrainingSessionMeetingList,
   type CustomerMeeting,
   type CustomerTrainingMeetings,
   type EventMeeting,
@@ -97,27 +99,27 @@ export function deleteGeneratedEventSessionMeeting(eventId: string, sessionId: s
 
 /** Loads the independent meeting settings for every live Session in one Training. */
 export function getTrainingSessionMeetings(trainingId: string, signal?: AbortSignal): Promise<SessionMeetingList> {
-  return requestMeetingIntegration(`${MEETINGS_BASE_PATH}/trainings/${resourceId(trainingId, "Training id")}/sessions`, { method: "GET" }, normalizeSessionMeetingList, signal);
+  return requestMeetingIntegration(`${MEETINGS_BASE_PATH}/trainings/${resourceId(trainingId, "Training id")}/sessions`, { method: "GET" }, normalizeTrainingSessionMeetingList, signal);
 }
 
 /** Loads the independent meeting settings for one Training live Session. */
 export function getTrainingSessionMeeting(trainingId: string, sessionId: string, signal?: AbortSignal): Promise<SessionMeeting> {
-  return requestMeetingIntegration(trainingSessionMeetingPath(trainingId, sessionId), { method: "GET" }, normalizeSessionMeeting, signal);
+  return requestMeetingIntegration(trainingSessionMeetingPath(trainingId, sessionId), { method: "GET" }, normalizeTrainingSessionMeeting, signal);
 }
 
 /** Updates only the supplied Training live-session meeting settings. */
 export function updateTrainingSessionMeeting(trainingId: string, sessionId: string, update: EventMeetingUpdate, signal?: AbortSignal): Promise<SessionMeeting> {
-  return requestMeetingIntegration(trainingSessionMeetingPath(trainingId, sessionId), { method: "PUT", body: JSON.stringify(normalizeMeetingResourceUpdate(update)) }, normalizeSessionMeeting, signal);
+  return requestMeetingIntegration(trainingSessionMeetingPath(trainingId, sessionId), { method: "PUT", body: JSON.stringify(normalizeMeetingResourceUpdate(update)) }, normalizeTrainingSessionMeeting, signal);
 }
 
 /** Generates or retries the generated meeting for one Training live Session. */
 export function generateTrainingSessionMeeting(trainingId: string, sessionId: string, signal?: AbortSignal): Promise<SessionMeeting> {
-  return requestMeetingIntegration(`${trainingSessionMeetingPath(trainingId, sessionId)}/generate`, { method: "POST" }, normalizeSessionMeeting, signal);
+  return requestMeetingIntegration(`${trainingSessionMeetingPath(trainingId, sessionId)}/generate`, { method: "POST" }, normalizeTrainingSessionMeeting, signal);
 }
 
 /** Deletes only the generated meeting for one Training live Session. */
 export function deleteGeneratedTrainingSessionMeeting(trainingId: string, sessionId: string, signal?: AbortSignal): Promise<SessionMeeting> {
-  return requestMeetingIntegration(`${trainingSessionMeetingPath(trainingId, sessionId)}/generated`, { method: "DELETE" }, normalizeSessionMeeting, signal);
+  return requestMeetingIntegration(`${trainingSessionMeetingPath(trainingId, sessionId)}/generated`, { method: "DELETE" }, normalizeTrainingSessionMeeting, signal);
 }
 
 /** Loads customer meeting access for one registered Event. */

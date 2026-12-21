@@ -40,7 +40,7 @@ export type EventMeeting = {
 
 /** A normalized Event- or Training-session meeting returned by the API. */
 export type SessionMeeting = {
-  kind: "event_session" | "training_session";
+  kind: "event_session" | "training_session" | "training_lesson";
   resource_id: string;
   session_id?: string | null;
   title?: string | null;
@@ -212,13 +212,12 @@ export function normalizeEventMeeting(value: unknown): EventMeeting {
   };
 }
 
-/** Normalizes the strict Event- or Training-session meeting response. */
-export function normalizeSessionMeeting(value: unknown): SessionMeeting {
+function normalizeSessionMeetingForKinds(value: unknown, acceptedKinds: readonly SessionMeeting["kind"][]): SessionMeeting {
   if (!isRecord(value)) throw new Error("The Session meeting response is malformed.");
   const kind = value.kind;
-  if (kind !== "event_session" && kind !== "training_session") throw new Error("Meeting field kind is malformed.");
+  if (typeof kind !== "string" || !acceptedKinds.includes(kind as SessionMeeting["kind"])) throw new Error("Meeting field kind is malformed.");
   const meeting: SessionMeeting = {
-    kind,
+    kind: kind as SessionMeeting["kind"],
     resource_id: requiredString(value.resource_id, "resource_id"),
     virtual: requiredBoolean(value.virtual, "virtual"),
     ...optionalMeetingFields(value),
@@ -232,10 +231,26 @@ export function normalizeSessionMeeting(value: unknown): SessionMeeting {
   return meeting;
 }
 
+/** Normalizes the strict Event-session or legacy Training-session meeting response. */
+export function normalizeSessionMeeting(value: unknown): SessionMeeting {
+  return normalizeSessionMeetingForKinds(value, ["event_session", "training_session"]);
+}
+
+/** Normalizes the strict Training lesson meeting response, including the deployed `training_lesson` kind. */
+export function normalizeTrainingSessionMeeting(value: unknown): SessionMeeting {
+  return normalizeSessionMeetingForKinds(value, ["training_session", "training_lesson"]);
+}
+
 /** Normalizes the strict Event- or Training-session meeting list response. */
 export function normalizeSessionMeetingList(value: unknown): SessionMeetingList {
   if (!isRecord(value) || !Array.isArray(value.items)) throw new Error("The Session meeting list response is malformed.");
   return { items: value.items.map(normalizeSessionMeeting) };
+}
+
+/** Normalizes the strict list of Training lesson meeting responses. */
+export function normalizeTrainingSessionMeetingList(value: unknown): SessionMeetingList {
+  if (!isRecord(value) || !Array.isArray(value.items)) throw new Error("The Session meeting list response is malformed.");
+  return { items: value.items.map(normalizeTrainingSessionMeeting) };
 }
 
 /** Normalizes one customer's Event or Training Session meeting state. */

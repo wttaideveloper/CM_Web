@@ -372,6 +372,8 @@ export interface CreateTrainingLessonPayload {
   is_mandatory?: boolean | null;
   file_size?: string | number | null;
   meeting_link?: string | null;
+  meeting_provider?: "zoom" | "google_meet" | "teams" | "other" | null;
+  auto_generate?: boolean;
   join_meta?: string | null;
   thumbnail_url?: string | null;
   venue?: string | null;

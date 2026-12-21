@@ -29,6 +29,8 @@ import {
   normalizeMeetingResourceUpdate,
   normalizeSessionMeeting,
   normalizeSessionMeetingList,
+  normalizeTrainingSessionMeeting,
+  normalizeTrainingSessionMeetingList,
 } from "./meeting-resource.models.ts";
 import { MeetingIntegrationApiError } from "./meeting-integration.service.ts";
 import { meetingIntegrationQueryKeys } from "./meeting-integration.query-keys.ts";
@@ -148,6 +150,44 @@ test("normalizes independent Event and Training Session responses and customer r
 
   const trainingCustomer = normalizeCustomerTrainingMeetings({ training_id: "training-1", sessions: [customerSession] });
   assert.equal(trainingCustomer.sessions[0]?.can_join_now, false);
+});
+
+test("normalizes deployed Training lesson no-meeting and manual-link responses without accepting that kind for Event sessions", () => {
+  const trainingId = "7d547b34-94c5-4e71-8556-abeb3e760d83";
+  const noMeeting = {
+    kind: "training_lesson",
+    resource_id: trainingId,
+    session_id: "d742c99a-b660-4c6b-ae85-0a3adec76967",
+    title: "lesson 1 - exist",
+    virtual: true,
+    provider: "google_meet",
+    provider_label: "Google Meet",
+    auto_generate: true,
+    connection_status: "connected",
+    manual_link: null,
+    status: "none",
+    meeting_link: null,
+    link_source: "none",
+    passcode: null,
+    dial_in: null,
+    last_error: null,
+    attempts: 0,
+    needs_attention: false,
+    generated_at: null,
+  };
+  const manualMeeting = {
+    ...noMeeting,
+    session_id: "8c1a5579-b6f5-42ce-ab03-404a2a5c0326",
+    title: "lesson 2- indep",
+    status: "manual",
+    meeting_link: "https://meet.google.com/abc-defg-hij",
+    link_source: "manual",
+  };
+  assert.deepEqual(normalizeTrainingSessionMeeting(noMeeting), noMeeting);
+  assert.deepEqual(normalizeTrainingSessionMeeting(manualMeeting), manualMeeting);
+  assert.deepEqual(normalizeTrainingSessionMeetingList({ items: [noMeeting, manualMeeting] }).items, [noMeeting, manualMeeting]);
+  assert.throws(() => normalizeSessionMeeting(noMeeting), /kind is malformed/);
+  assert.throws(() => normalizeTrainingSessionMeeting({ ...noMeeting, kind: "training_module" }), /kind is malformed/);
 });
 
 test("rejects malformed meeting and customer responses", () => {
