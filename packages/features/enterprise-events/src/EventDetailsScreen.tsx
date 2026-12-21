@@ -91,7 +91,6 @@ import {
 } from "./event-walk-in-eligibility";
 import {
   isProtectedMeetingLink,
-  isUnsafeProtectedMeetingLinkEdit,
 } from "./event-meeting-link";
 import {
   buildEventSessionCreatePayload,
@@ -99,12 +98,17 @@ import {
 } from "./event-session-payload";
 import { isProviderEventReadOnlyRole } from "./provider-event-access";
 import ProviderEventDetailsView from "./ProviderEventDetailsView";
+import EventMeetingManagementSection from "./EventMeetingManagementSection";
+import EventSessionMeetingManagementSection from "./EventSessionMeetingManagementSection";
+import EventSessionMeetingControl, { buildSessionMeetingUpdate, sessionMeetingValue, resolvePersistedSessionId, type SessionMeetingDraftValue } from "./EventSessionMeetingControl";
+import { getEventSessionMeetings, getMeetingProviders, meetingIntegrationQueryKeys, updateEventSessionMeeting, type EventMeetingUpdate, type SessionMeeting } from "@ihp/enterprise-settings";
+import { isEventMeetingConfigurationEligible, resolveInitialEventDetailsTab, shouldShowEventMeetingConfigurationTab, type EventDetailsTabId } from "./event-details-tabs";
 
 type DetailItem = {
   label: string;
   value: string | number | boolean | null | undefined;
 };
-type EventDetailsTab = "overview" | "details" | "sessions" | "registrations" | "attendance" | "reviews" | "discussion" | "reports" | "orders" | "fulfilment" | "blogs";
+type EventDetailsTab = EventDetailsTabId;
 type RegistrationsSubview = "registered" | "waitlist";
 
 function AdminNoteBanner({ eventId, status }: { eventId: string; status: string }) {
@@ -161,6 +165,7 @@ function isEventBlogsEnabled(): boolean {
 const eventDetailsTabs: ReadonlyArray<{ id: EventDetailsTab; label: string; badge?: string | number }> =
   [
     { id: "overview", label: "Overview" },
+    { id: "meeting-configuration", label: "Meeting Configuration" },
     { id: "details", label: "Details" },
     { id: "sessions", label: "Sessions" },
     { id: "registrations", label: "Registrations" },
@@ -228,9 +233,11 @@ function EventDetailsContent() {
   const queryClient = useQueryClient();
   const [statusFeedback, setStatusFeedback] = useState<string | null>(() => searchParams.get("notice") === "approval-submitted" ? "Event changes submitted for Super Admin approval." : null);
   const requestedInitialTab = searchParams.get("tab");
+  const userSelectedTab = useRef(false);
   const [activeTab, setActiveTab] = useState<EventDetailsTab>(
-    () => (eventDetailsTabs.some((tab) => tab.id === requestedInitialTab) ? (requestedInitialTab as EventDetailsTab) : "overview"),
+    () => resolveInitialEventDetailsTab(requestedInitialTab, false, eventDetailsTabs.map((tab) => tab.id)),
   );
+  const selectTab = (tab: EventDetailsTab) => { userSelectedTab.current = true; setActiveTab(tab); };
   const [notificationReviewId, setNotificationReviewId] = useState<string | undefined>(() => searchParams.get("review_id") ?? undefined);
   const [openReviewAudit, setOpenReviewAudit] = useState(() => searchParams.get("show_audit") === "true");
   const [eventBlogsActive, setEventBlogsActive] = useState(isEventBlogsEnabled);
@@ -291,6 +298,14 @@ function EventDetailsContent() {
       setActiveTab("overview");
     }
   }, [activeTab, eventQuery.data?.status]);
+  const meetingConfigurationEligible = eventQuery.data
+    ? isEventMeetingConfigurationEligible(eventQuery.data.delivery_mode, eventQuery.data.modules?.online_meeting !== false)
+    : false;
+  useEffect(() => {
+    const requestedTab = searchParams.get("tab");
+    if (!eventQuery.data || eventDetailsTabs.some((tab) => tab.id === requestedTab) || userSelectedTab.current || activeTab !== "overview" || !meetingConfigurationEligible) return;
+    setActiveTab(resolveInitialEventDetailsTab(null, meetingConfigurationEligible, eventDetailsTabs.map((tab) => tab.id)));
+  }, [activeTab, eventQuery.data, meetingConfigurationEligible, searchParams]);
 
   if (eventQuery.isLoading) return <EventDetailsSkeleton />;
   if (eventQuery.isError)
@@ -308,8 +323,8 @@ function EventDetailsContent() {
   const sessionsVisible = sessionsOperational || event.sessions.length > 0;
   const hasHistoricalAttendance = attendanceHistoryQuery.data?.participants.length ? attendanceHistoryQuery.data.participants.length > 0 : false;
   const visibleTabs = hasOperationalDataAccess
-    ? eventDetailsTabs.filter((tab) => (tab.id !== "attendance" || event.modules?.check_in !== false || hasHistoricalAttendance) && (tab.id !== "sessions" || sessionsVisible) && (tab.id !== "blogs" || eventBlogsActive))
-    : eventDetailsTabs.slice(0, 2);
+    ? eventDetailsTabs.filter((tab) => (tab.id !== "meeting-configuration" || shouldShowEventMeetingConfigurationTab(meetingConfigurationEligible, hasOperationalDataAccess)) && (tab.id !== "attendance" || event.modules?.check_in !== false || hasHistoricalAttendance) && (tab.id !== "sessions" || sessionsVisible) && (tab.id !== "blogs" || eventBlogsActive))
+    : eventDetailsTabs.filter((tab) => tab.id === "overview" || tab.id === "details");
   const effectiveActiveTab = visibleTabs.some((tab) => tab.id === activeTab) ? activeTab : "overview";
   const coordinates = event.venue?.coordinates;
   return (
@@ -395,15 +410,15 @@ function EventDetailsContent() {
           <EventCalendarDownloadAction eventId={event.id} />
         </div>
       </div>
-      <EventDetailsTabs tabs={visibleTabs} activeTab={effectiveActiveTab} onChange={setActiveTab} />
+      <EventDetailsTabs tabs={visibleTabs} activeTab={effectiveActiveTab} onChange={selectTab} />
       {effectiveActiveTab === "overview" ? (
         <section id="event-overview-panel" role="tabpanel" aria-labelledby="event-overview-tab" className="mt-6">
           <EventOverviewSection
             event={event}
             timeZone={event.time_zone}
             operationalDataEnabled={hasOperationalDataAccess}
-            onViewDetails={() => setActiveTab("details")}
-            onViewRegistrations={() => setActiveTab("registrations")}
+            onViewDetails={() => selectTab("details")}
+            onViewRegistrations={() => selectTab("registrations")}
           />
         </section>
       ) : null}
@@ -422,6 +437,8 @@ function EventDetailsContent() {
             deliveryMode={event.delivery_mode}
             startDate={event.start_date}
             endDate={event.end_date}
+            eventStatus={event.status}
+            onlineMeetingEnabled={event.modules?.online_meeting !== false}
             enabled={effectiveActiveTab === "details"}
             sessionField={historicalSessionsField}
           /> : undefined}
@@ -571,6 +588,7 @@ function EventDetailsContent() {
         </>}
         <EventServicesDetails event={event} />
       </div>
+      {effectiveActiveTab === "meeting-configuration" && meetingConfigurationEligible ? <section id="event-meeting-configuration-panel" role="tabpanel" aria-labelledby="event-meeting-configuration-tab" className="mt-6 space-y-5"><EventMeetingManagementSection event={event} /><EventSessionMeetingManagementSection event={event} /></section> : null}
       {effectiveActiveTab === "registrations" ? (
         <section
           id="event-registrations-panel"
@@ -581,7 +599,7 @@ function EventDetailsContent() {
           <RegistrationsSection event={event} eventId={event.id} timeZone={event.time_zone} ticketTypes={event.ticket_types} defaultTicketTypeId={event.default_ticket_type_id} pricingType={event.pricing_type} basePrice={event.price} currency={event.currency} sessions={event.sessions} modules={event.modules} meals={event.meals} accommodation={event.accommodation} historicalConfiguration={historicalConfiguration.data ?? undefined} />
         </section>
       ) : null}
-      {effectiveActiveTab === "sessions" ? <section id="event-sessions-panel" role="tabpanel" aria-labelledby="event-sessions-tab" className="mt-6"><SessionsSection eventId={event.id} deliveryMode={event.delivery_mode} startDate={event.start_date} endDate={event.end_date} enabled={sessionsOperational} /><SessionAttendancePanel eventId={event.id} sessions={event.sessions} enabled={sessionsOperational} /></section> : null}
+      {effectiveActiveTab === "sessions" ? <section id="event-sessions-panel" role="tabpanel" aria-labelledby="event-sessions-tab" className="mt-6"><SessionsSection eventId={event.id} deliveryMode={event.delivery_mode} startDate={event.start_date} endDate={event.end_date} eventStatus={event.status} onlineMeetingEnabled={event.modules?.online_meeting !== false} enabled={sessionsOperational} /><SessionAttendancePanel eventId={event.id} sessions={event.sessions} enabled={sessionsOperational} /></section> : null}
       {effectiveActiveTab === "attendance" ? (
         <section id="event-attendance-panel" role="tabpanel" aria-labelledby="event-attendance-tab" className="mt-6">
           <EventAttendanceSection eventId={event.id} eventStatus={event.status} timeZone={event.time_zone} checkInEnabled={event.modules?.check_in !== false} />
@@ -664,7 +682,7 @@ function EventDetailsTabs({
           aria-controls={`event-${tab.id}-panel`}
           tabIndex={activeTab === tab.id ? 0 : -1}
           onClick={() => onChange(tab.id)}
-          onKeyDown={(event) => handleTabKeyDown(event, index, onChange)}
+          onKeyDown={(event) => handleTabKeyDown(event, index, tabs.length, onChange)}
           className={`mr-6 border-b-2 px-1 pb-3 text-sm font-bold outline-none transition focus-visible:ring-2 focus-visible:ring-[#1f6a58] focus-visible:ring-offset-2 ${activeTab === tab.id ? "border-[#1f6a58] text-[#1f6a58]" : "border-transparent text-[#52736a] hover:text-[#06201c]"}`}
         >
           <span>{tab.label}</span>{tab.badge !== undefined ? <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-[#86f2e4]/30 text-[#006a61] text-[11px] font-mono font-bold">{tab.badge}</span> : null}
@@ -677,14 +695,15 @@ function EventDetailsTabs({
 function handleTabKeyDown(
   event: React.KeyboardEvent<HTMLButtonElement>,
   currentIndex: number,
+  tabCount: number,
   onChange: (tab: EventDetailsTab) => void,
 ) {
-  const lastIndex = eventDetailsTabs.length - 1;
+  const lastIndex = tabCount - 1;
   const nextIndex =
     event.key === "ArrowRight"
-      ? (currentIndex + 1) % eventDetailsTabs.length
+      ? (currentIndex + 1) % tabCount
       : event.key === "ArrowLeft"
-        ? (currentIndex - 1 + eventDetailsTabs.length) % eventDetailsTabs.length
+        ? (currentIndex - 1 + tabCount) % tabCount
         : event.key === "Home"
           ? 0
           : event.key === "End"
@@ -1412,6 +1431,8 @@ function SessionsSection({
   deliveryMode,
   startDate,
   endDate,
+  eventStatus,
+  onlineMeetingEnabled,
   enabled,
   sessionField = null,
 }: {
@@ -1419,6 +1440,8 @@ function SessionsSection({
   deliveryMode: string;
   startDate: string;
   endDate: string;
+  eventStatus: string;
+  onlineMeetingEnabled: boolean;
   enabled: boolean;
   sessionField?: ActiveEventFormField | null;
 }) {
@@ -1427,6 +1450,16 @@ function SessionsSection({
   const [editingSession, setEditingSession] = useState<EventSession | null>(null);
   const [deletingSession, setDeletingSession] = useState<EventSession | null>(null);
   const [newSessions, setNewSessions] = useState<SessionDraft[]>([]);
+  const [sessionMeetingValues, setSessionMeetingValues] = useState<Record<string, SessionMeetingDraftValue>>({});
+  const [addDialogMeeting, setAddDialogMeeting] = useState<SessionMeetingDraftValue>(() => sessionMeetingValue());
+  const [meetingRetryFeedback, setMeetingRetryFeedback] = useState<string | null>(null);
+  const [pendingMeetingSettings, setPendingMeetingSettings] = useState<Array<{ sessionId: string; update: EventMeetingUpdate }>>([]);
+  const createdSessionIds = useRef<Record<string, string>>({});
+  const unresolvedSessionKeys = useRef(new Set<string>());
+  const baselineSessionIds = useRef<Set<string> | null>(null);
+  const pendingDirectMeeting = useRef<{ sessionId: string; update: EventMeetingUpdate } | null>(null);
+  const meetingProvidersQuery = useQuery({ queryKey: meetingIntegrationQueryKeys.providers, queryFn: ({ signal }) => getMeetingProviders(signal), enabled: enabled && onlineMeetingEnabled && (deliveryMode === "online" || deliveryMode === "hybrid"), staleTime: 60_000, retry: 1 });
+  const editMeetingQuery = useQuery({ queryKey: meetingIntegrationQueryKeys.eventSessions(eventId), queryFn: ({ signal }) => getEventSessionMeetings(eventId, signal), enabled: Boolean(editingSession && onlineMeetingEnabled && (deliveryMode === "online" || deliveryMode === "hybrid")), staleTime: 15_000, retry: 1 });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const sessionsQuery = useQuery({
     queryKey: ["event-sessions", eventId],
@@ -1435,9 +1468,28 @@ function SessionsSection({
     staleTime: 30_000,
     retry: 1,
   });
+  if (sessionsQuery.data && baselineSessionIds.current === null) baselineSessionIds.current = new Set(sessionsQuery.data.flatMap((session) => session.id ? [session.id] : []));
   const addMutation = useMutation({
-    mutationFn: (payload: AddEventSessionPayload) =>
-      addEventSession(eventId, payload),
+    mutationFn: async ({ payload, meeting }: { payload: AddEventSessionPayload; meeting: SessionMeetingDraftValue }) => {
+      if (pendingDirectMeeting.current) {
+        const pending = pendingDirectMeeting.current;
+        await updateEventSessionMeeting(eventId, pending.sessionId, pending.update);
+        pendingDirectMeeting.current = null;
+        return null;
+      }
+      const created = await addEventSession(eventId, { ...payload, meeting_link: null });
+      const update = buildSessionMeetingUpdate(meeting, sessionMeetingValue());
+      if (Object.keys(update).length) {
+        if (!created.id) throw new Error("The session was created, but its meeting settings could not be associated because the response did not include a session ID. Refresh the session list before retrying.");
+        try {
+          await updateEventSessionMeeting(eventId, created.id, update);
+        } catch (error) {
+          pendingDirectMeeting.current = { sessionId: created.id, update };
+          throw new Error("The session was created, but its meeting settings were not saved. Retry to save meeting settings without creating another session.", { cause: error });
+        }
+      }
+      return created;
+    },
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({
@@ -1446,7 +1498,9 @@ function SessionsSection({
         queryClient.invalidateQueries({
           queryKey: ["events", "detail", eventId],
         }),
+        queryClient.invalidateQueries({ queryKey: meetingIntegrationQueryKeys.eventSessions(eventId) }),
       ]);
+      setAddDialogMeeting(sessionMeetingValue());
       setIsDialogOpen(false);
       window.requestAnimationFrame(() => triggerRef.current?.focus());
     },
@@ -1465,25 +1519,92 @@ function SessionsSection({
       setDeletingSession(null);
     },
   });
+  const editMeetingMutation = useMutation({
+    mutationFn: ({ sessionId, update }: { sessionId: string; update: EventMeetingUpdate }) => updateEventSessionMeeting(eventId, sessionId, update),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: meetingIntegrationQueryKeys.eventSessions(eventId) });
+    },
+  });
   const saveNewSessions = async (drafts: SessionDraft[]) => {
-    const payloads = drafts.map((session) => ({
-      ...buildEventSessionCreatePayload(session, () => true),
-      ...(session.meeting_link?.trim() ? { meeting_link: session.meeting_link.trim() } : { meeting_link: null }),
-    }));
-    for (let index = 0; index < payloads.length; index += 1) {
+    if (pendingMeetingSettings.length) {
       try {
-        await addEventSession(eventId, payloads[index]);
-      } catch (caught) {
-        setNewSessions(drafts.slice(index));
+        for (let index = 0; index < pendingMeetingSettings.length; index += 1) {
+          const pending = pendingMeetingSettings[index];
+          if (pending) await updateEventSessionMeeting(eventId, pending.sessionId, pending.update);
+          setPendingMeetingSettings((current) => current.slice(1));
+        }
+        setMeetingRetryFeedback(null);
+      } catch (error) {
+        setMeetingRetryFeedback(error instanceof Error ? error.message : "Session meeting settings could not be saved. Retry without recreating the session.");
         await sessionsQuery.refetch();
-        throw new Error(index === 0 ? "Could not save new sessions. Please correct the highlighted rows and retry." : `Saved ${index} session${index === 1 ? "" : "s"}; the remaining rows were not saved.`);
+        throw error;
+      }
+    }
+    const resolveUncertainCreate = async (session: SessionDraft, key: string): Promise<string> => {
+      const latest = await getEventSessions(eventId);
+      const baselineIds = baselineSessionIds.current ?? new Set<string>();
+      const usedIds = new Set(Object.values(createdSessionIds.current));
+      const candidates = latest.filter((item) => item.id && !baselineIds.has(item.id) && !usedIds.has(item.id));
+      const id = resolvePersistedSessionId(session, candidates);
+      createdSessionIds.current[key] = id;
+      unresolvedSessionKeys.current.delete(key);
+      return id;
+    };
+    for (let index = 0; index < drafts.length; index += 1) {
+      const session = drafts[index];
+      if (!session) continue;
+      const draftKey = session.client_id ?? session.id ?? "";
+      let sessionId = createdSessionIds.current[draftKey];
+      if (!sessionId && unresolvedSessionKeys.current.has(draftKey)) {
+        try { sessionId = await resolveUncertainCreate(session, draftKey); }
+        catch (error) { throw new Error("A prior session save may have succeeded, but its ID cannot be matched safely. No duplicate session was created. Refresh and verify the session list before continuing.", { cause: error }); }
+      }
+      if (!sessionId) {
+        const payload = buildEventSessionCreatePayload({ ...session, meeting_link: null }, (field) => field !== "meeting_link");
+        unresolvedSessionKeys.current.add(draftKey);
+        try {
+          const created = await addEventSession(eventId, payload);
+          sessionId = created.id;
+          if (!sessionId) sessionId = await resolveUncertainCreate(session, draftKey);
+          createdSessionIds.current[draftKey] = sessionId;
+          unresolvedSessionKeys.current.delete(draftKey);
+        } catch (caught) {
+          if (caught instanceof EventsApiError && caught.status < 500) unresolvedSessionKeys.current.delete(draftKey);
+          setNewSessions(drafts.slice(index));
+          await sessionsQuery.refetch();
+          throw new Error(caught instanceof Error ? `Could not save this session safely. A retry will first check whether it already exists: ${caught.message}` : "Could not save this session safely. A retry will first check whether it already exists.");
+        }
+      }
+      const meetingValue = sessionMeetingValues[draftKey] ?? sessionMeetingValue();
+      const update = buildSessionMeetingUpdate(meetingValue, sessionMeetingValue());
+      if (Object.keys(update).length) {
+        try {
+          await updateEventSessionMeeting(eventId, sessionId, update);
+        } catch (error) {
+          setPendingMeetingSettings([{ sessionId, update }]);
+          setNewSessions(drafts.slice(index + 1));
+          setMeetingRetryFeedback(error instanceof Error ? error.message : "Session meeting settings could not be saved. Retry without recreating the session.");
+          await sessionsQuery.refetch();
+          throw new Error("The session was created, but its meeting settings were not saved. Retry the meeting settings; the session will not be created again.");
+        }
       }
     }
     setNewSessions([]);
+    setSessionMeetingValues({});
+    createdSessionIds.current = {};
+    unresolvedSessionKeys.current.clear();
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["event-sessions", eventId] }),
       queryClient.invalidateQueries({ queryKey: ["events", "detail", eventId] }),
+      queryClient.invalidateQueries({ queryKey: meetingIntegrationQueryKeys.eventSessions(eventId) }),
     ]);
+  };
+  const renderNewSessionMeeting = (session: SessionDraft, persisted: boolean) => {
+    if (persisted || !onlineMeetingEnabled || (deliveryMode !== "online" && deliveryMode !== "hybrid")) return null;
+    const key = session.client_id ?? session.id ?? "";
+    if (!key) return null;
+    const value = sessionMeetingValues[key] ?? sessionMeetingValue();
+    return <EventSessionMeetingControl sessionLabel={session.title || "Untitled session"} value={value} providers={meetingProvidersQuery.data} providersLoading={meetingProvidersQuery.isLoading} providersError={meetingProvidersQuery.isError} eventStatus={eventStatus} onSave={(next) => setSessionMeetingValues((current) => ({ ...current, [key]: next }))} />;
   };
   return (
     <div>
@@ -1532,15 +1653,21 @@ function SessionsSection({
           requiredFields={sessionField?.composite_config?.required_fields ?? []}
           label={sessionField?.label ?? "Sessions / Agenda"}
           onSessionsChange={setNewSessions}
-          onAddSession={() => setIsDialogOpen(true)}
+          renderSessionMeeting={renderNewSessionMeeting}
+          onAddSession={() => { setAddDialogMeeting(sessionMeetingValue()); setIsDialogOpen(true); }}
           onEditPersisted={(session) => setEditingSession(session as EventSession)}
           onDeletePersisted={(session) => setDeletingSession(session as EventSession)}
           disabled={!enabled}
           renderPersistedActions={enabled ? (session) => <SessionCalendarDownloadAction eventId={eventId} sessionId={session.id} /> : undefined}
           onSaveNewSessions={saveNewSessions}
         /></>}
+      {pendingMeetingSettings.length ? <div role="alert" className="mt-3 rounded-xl border border-[#f0c7c2] bg-[#fff6f5] p-4 text-sm text-[#8f241b]"><p className="font-semibold">A session was saved, but its meeting settings need a retry. The existing session will not be created again.</p>{meetingRetryFeedback ? <p className="mt-1">{meetingRetryFeedback}</p> : null}<button type="button" onClick={() => void saveNewSessions(newSessions)} disabled={pendingMeetingSettings.length === 0} className="mt-3 rounded-full border border-[#b42318] px-4 py-2 text-xs font-bold">Retry meeting settings</button></div> : null}
       </div>
       {isDialogOpen || editingSession ? (
+        (() => {
+          const persistedMeeting = editingSession ? editMeetingQuery.data?.items.find((item) => item.session_id === editingSession.id) : undefined;
+          const editMeetingValue = persistedMeeting ? (persistedMeeting.link_source === "manual" && persistedMeeting.manual_link ? { ...sessionMeetingValue(persistedMeeting), autoGenerate: false, manualLink: persistedMeeting.manual_link } : sessionMeetingValue(persistedMeeting)) : sessionMeetingValue();
+          return (
         <AddSessionDialog
           mode={editingSession ? "edit" : "add"}
           initialSession={editingSession}
@@ -1548,27 +1675,61 @@ function SessionsSection({
           endDate={endDate}
           sessionField={sessionField}
           deliveryMode={deliveryMode}
+          meetingEligible={onlineMeetingEnabled && (deliveryMode === "online" || deliveryMode === "hybrid")}
+          meetingValue={editingSession ? editMeetingValue : addDialogMeeting}
+          persistedMeeting={persistedMeeting}
+          meetingProviders={meetingProvidersQuery.data}
+          meetingProvidersLoading={meetingProvidersQuery.isLoading}
+          meetingProvidersError={meetingProvidersQuery.isError}
+          onMeetingChange={setAddDialogMeeting}
+          eventStatus={eventStatus}
+          meetingRetryPending={Boolean(pendingDirectMeeting.current)}
+          meetingSaving={editMeetingMutation.isPending}
+          editMeetingLoading={Boolean(editingSession && editMeetingQuery.isLoading)}
+          meetingError={editMeetingMutation.error instanceof Error ? editMeetingMutation.error.message : null}
           isPending={editingSession ? updateMutation.isPending : addMutation.isPending}
           error={editingSession ? updateMutation.error : addMutation.error}
           onClose={() => {
+            if (pendingDirectMeeting.current) return;
             setIsDialogOpen(false);
             setEditingSession(null);
             window.requestAnimationFrame(() => triggerRef.current?.focus());
           }}
-          onSubmit={(payload) => editingSession ? updateMutation.mutate({ sessionId: editingSession.id, payload }) : addMutation.mutate(payload as AddEventSessionPayload)}
+          onSubmit={(payload) => editingSession ? updateMutation.mutate({ sessionId: editingSession.id, payload }) : addMutation.mutate({ payload: payload as AddEventSessionPayload, meeting: addDialogMeeting })}
+          onEditMeetingSave={(next) => {
+            if (!editingSession) return;
+            const initial = persistedMeeting?.link_source === "manual" && persistedMeeting.manual_link ? { ...sessionMeetingValue(persistedMeeting), autoGenerate: false, manualLink: persistedMeeting.manual_link } : sessionMeetingValue(persistedMeeting);
+            const update = buildSessionMeetingUpdate(next, initial, next.autoGenerate && Boolean(initial.manualLink) && !next.manualLink);
+            if (Object.keys(update).length) editMeetingMutation.mutate({ sessionId: editingSession.id, update });
+          }}
         />
+          );
+        })()
       ) : null}
       {deletingSession ? <div className="fixed inset-0 z-50 flex items-end bg-[#06201c]/35 sm:items-center sm:justify-center sm:p-5" role="presentation"><div role="dialog" aria-modal="true" aria-labelledby="delete-session-title" className="w-full rounded-t-2xl bg-white p-5 shadow-2xl sm:max-w-lg sm:rounded-2xl"><h2 id="delete-session-title" className="text-lg font-bold text-[#06201c]">Delete session?</h2><p className="mt-2 text-sm text-[#52736a]">&quot;{deletingSession.title}&quot; will be removed from this event&apos;s agenda.</p>{deleteMutation.error ? <p role="alert" className="mt-3 text-sm font-semibold text-[#b42318]">Couldn&apos;t delete session. Please try again.</p> : null}<div className="mt-5 flex justify-end gap-3"><button type="button" disabled={deleteMutation.isPending} onClick={() => setDeletingSession(null)} className="h-10 rounded-full border border-[#d7e5df] px-4 text-sm font-semibold">Cancel</button><button type="button" disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate(deletingSession.id)} className="h-10 rounded-full bg-[#b42318] px-4 text-sm font-bold text-white">{deleteMutation.isPending ? "Deleting..." : "Delete Session"}</button></div></div></div> : null}
     </div>
   );
 }
-function AddSessionDialog({
+export function AddSessionDialog({
   mode = "add",
   initialSession = null,
   startDate,
   endDate,
   sessionField = null,
   deliveryMode,
+  meetingEligible = false,
+  meetingValue = sessionMeetingValue(),
+  persistedMeeting,
+  meetingProviders,
+  meetingProvidersLoading = false,
+  meetingProvidersError = false,
+  onMeetingChange,
+  eventStatus = "draft",
+  meetingRetryPending = false,
+  meetingSaving = false,
+  editMeetingLoading = false,
+  meetingError = null,
+  onEditMeetingSave,
   isPending,
   error,
   onClose,
@@ -1580,6 +1741,19 @@ function AddSessionDialog({
   endDate: string;
   sessionField?: ActiveEventFormField | null;
   deliveryMode: string;
+  meetingEligible?: boolean;
+  meetingValue?: SessionMeetingDraftValue;
+  persistedMeeting?: SessionMeeting;
+  meetingProviders?: Awaited<ReturnType<typeof getMeetingProviders>>;
+  meetingProvidersLoading?: boolean;
+  meetingProvidersError?: boolean;
+  onMeetingChange?: (value: SessionMeetingDraftValue) => void;
+  eventStatus?: string;
+  meetingRetryPending?: boolean;
+  meetingSaving?: boolean;
+  editMeetingLoading?: boolean;
+  meetingError?: string | null;
+  onEditMeetingSave?: (value: SessionMeetingDraftValue) => void;
   isPending: boolean;
   error: Error | null;
   onClose: () => void;
@@ -1597,7 +1771,7 @@ function AddSessionDialog({
     start_time: initialSession?.start_time ?? "",
     end_time: initialSession?.end_time ?? "",
     location: initialSession?.location ?? "",
-    meeting_link: isProtectedMeetingLink(initialSession?.meeting_link) ? "" : initialSession?.meeting_link ?? "",
+    meeting_link: initialSession?.meeting_link ?? "",
   });
   const [validationError, setValidationError] = useState<string | null>(null);
   const bounds = getSessionTimeBounds(values.session_date, startDate, endDate);
@@ -1639,7 +1813,7 @@ function AddSessionDialog({
     }
     setValidationError(null);
     const enabled = (field: string) => fieldEnabled(field as SessionSubfield);
-    const normalized = buildEventSessionCreatePayload(values, enabled);
+    const normalized = buildEventSessionCreatePayload(values, (field) => field !== "meeting_link" && enabled(field));
     if (mode === "add") {
       onSubmit(normalized);
       return;
@@ -1656,11 +1830,7 @@ function AddSessionDialog({
       location: initialSession?.location ?? "",
       meeting_link: initialSession?.meeting_link ?? "",
     };
-    if (isUnsafeProtectedMeetingLinkEdit(original.meeting_link, values.meeting_link)) {
-      setValidationError("This Session has a protected meeting link. Enter a replacement URL before clearing it.");
-      return;
-    }
-    const payload = buildEventSessionUpdatePayload(values, original, enabled);
+    const payload = buildEventSessionUpdatePayload(values, original, (field) => field !== "meeting_link" && enabled(field));
     if (Object.keys(payload).length > 0) onSubmit(payload);
   };
   const update =
@@ -1680,7 +1850,7 @@ function AddSessionDialog({
         aria-labelledby="add-session-title"
         aria-describedby="add-session-description"
         onKeyDown={(event) => {
-          if (event.key === "Escape" && !isPending) {
+          if (event.key === "Escape" && !isPending && !meetingRetryPending) {
             onClose();
             return;
           }
@@ -1762,12 +1932,10 @@ function AddSessionDialog({
               {validationError}
             </p>
           ) : null}
-          {fieldEnabled("meeting_link") ? <SessionInput
-            label="Meeting link"
-            required={fieldRequired("meeting_link")}
-            value={values.meeting_link}
-            onChange={update("meeting_link")}
-          /> : null}
+          {meetingEligible && mode === "add" && onMeetingChange ? <EventSessionMeetingControl sessionLabel={values.title || "New session"} value={meetingValue} providers={meetingProviders} providersLoading={meetingProvidersLoading} providersError={meetingProvidersError} eventStatus={eventStatus} saving={meetingRetryPending} onSave={onMeetingChange} /> : null}
+          {meetingEligible && mode === "edit" ? <div className="rounded-xl border border-[#e1ebe6] bg-[#f9fcfa] p-3"><EventSessionMeetingControl sessionLabel={values.title || "Event session"} value={meetingValue} persistedMeeting={persistedMeeting} providers={meetingProviders} providersLoading={meetingProvidersLoading || editMeetingLoading} providersError={meetingProvidersError || Boolean(meetingError)} eventStatus={eventStatus} saving={meetingSaving || editMeetingLoading} onSave={onEditMeetingSave} /></div> : null}
+          {meetingError ? <p role="alert" className="text-sm font-semibold text-[#b42318]">{meetingError}</p> : null}
+          {meetingRetryPending ? <p role="status" className="rounded-xl border border-[#eadbb8] bg-[#fffaf0] px-3 py-2 text-xs font-semibold text-[#735c1e]">The session already exists. Retry saves its meeting settings without adding another session.</p> : null}
           {error ? (
             <p role="alert" className="text-sm font-semibold text-[#b42318]">
               {getAddSessionErrorMessage(error)}
@@ -1776,9 +1944,9 @@ function AddSessionDialog({
           <div className="flex justify-end gap-3">
             <button
               type="button"
-              disabled={isPending || (mode === "edit" && Object.keys(Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== ({ session_date: initialSession?.session_date ?? "", title: initialSession?.title ?? "", description: initialSession?.description ?? "", speaker: initialSession?.speaker ?? "", speaker_user_id: initialSession?.speaker_user_id, speaker_bio: initialSession?.speaker_bio ?? "", start_time: initialSession?.start_time ?? "", end_time: initialSession?.end_time ?? "", location: initialSession?.location ?? "", meeting_link: initialSession?.meeting_link ?? "" })[key as keyof typeof values]))).length === 0)}
+              disabled={isPending || meetingRetryPending}
               onClick={onClose}
-              className="h-10 rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#52736a] disabled:opacity-60"
+              className="h-10 rounded-full border border-[#9bb8ad] bg-white px-4 text-sm font-semibold text-[#21483d] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60"
             >
               Cancel
             </button>
@@ -1787,7 +1955,7 @@ function AddSessionDialog({
               disabled={isPending}
               className="h-10 rounded-full bg-[#1f6a58] px-4 text-sm font-bold text-white disabled:opacity-60"
             >
-              {isPending ? (mode === "edit" ? "Saving..." : "Adding...") : (mode === "edit" ? "Save Changes" : "Add Session")}
+              {isPending ? (mode === "edit" ? "Saving..." : "Adding...") : meetingRetryPending ? "Retry meeting settings" : (mode === "edit" ? "Save Changes" : "Add Session")}
             </button>
           </div>
         </form>

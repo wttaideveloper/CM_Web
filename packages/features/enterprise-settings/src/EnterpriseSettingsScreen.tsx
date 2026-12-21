@@ -45,7 +45,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** Renders the authenticated Enterprise owner's account, tenant, and team settings. */
-export default function EnterpriseSettingsScreen() {
+export default function EnterpriseSettingsScreen({ taxCurrency }: { taxCurrency?: ReactNode }) {
   const { user } = useAuth();
   const roleLabel = getEnterpriseSidebarRoleLabel(resolveEnterprisePortalRole(user?.membership?.tenantRole ?? user?.roles?.tenantRole ?? null));
   const canManageCalendarSync = Boolean(user) && !isInternalUserRole(user?.membership?.tenantRole ?? user?.roles?.tenantRole ?? null);
@@ -178,6 +178,7 @@ export default function EnterpriseSettingsScreen() {
             )}
             calendar={<CalendarSyncSettingsCard canManage={canManageCalendarSync} />}
             meetings={<MeetingIntegrationsSettingsCard canManage={canManageCalendarSync} />}
+            taxCurrency={taxCurrency}
           />
         </Suspense>
       </div>
@@ -204,15 +205,16 @@ function SettingsTabFallback() {
   return <div className="rounded-2xl border border-[#e1ebe6] bg-white p-5 text-sm text-[#52736a]" role="status">Loading settings...</div>;
 }
 
-function EnterpriseSettingsTabs({ general, calendar, meetings }: { general: ReactNode; calendar: ReactNode; meetings: ReactNode }) {
+function EnterpriseSettingsTabs({ general, calendar, meetings, taxCurrency }: { general: ReactNode; calendar: ReactNode; meetings: ReactNode; taxCurrency?: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const activeTab = getEnterpriseSettingsTab(searchParams.get("tab"));
+  const activeTab = getEnterpriseSettingsTab(searchParams.get("tab"), taxCurrency !== undefined);
   const tabs: readonly { id: EnterpriseSettingsTab; label: string }[] = [
     { id: "general", label: "General" },
     { id: "calendar", label: "Calendar Sync" },
     { id: "meetings", label: "Meeting Integrations" },
+    ...(taxCurrency !== undefined ? [{ id: "tax-currency" as const, label: "Tax & Currency" }] : []),
   ];
 
   const selectTab = (tab: EnterpriseSettingsTab) => {
@@ -250,6 +252,7 @@ function EnterpriseSettingsTabs({ general, calendar, meetings }: { general: Reac
       <div id="enterprise-settings-panel-meetings" role="tabpanel" aria-labelledby="enterprise-settings-tab-meetings" hidden={activeTab !== "meetings"} className="pt-5">
         {meetings}
       </div>
+      {taxCurrency !== undefined ? <div id="enterprise-settings-panel-tax-currency" role="tabpanel" aria-labelledby="enterprise-settings-tab-tax-currency" hidden={activeTab !== "tax-currency"} className="pt-5">{taxCurrency}</div> : null}
     </div>
   );
 }

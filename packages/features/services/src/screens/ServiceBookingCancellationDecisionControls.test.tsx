@@ -37,6 +37,7 @@ vi.mock("../service-booking.service", async () => {
 const request = (payment_status: "not_required" | "paid" = "not_required"): ServiceBookingCancellationRequest => ({
   id: "request-1",
   booking_id: "booking-1",
+  reference: "BK-0001",
   customer: { user_id: "customer-1", name: "Customer", email: null, phone: null },
   service_id: "service-1",
   service_name: "Consultation",
@@ -51,6 +52,7 @@ const request = (payment_status: "not_required" | "paid" = "not_required"): Serv
   booking_status: "cancellation_requested",
   payment_status,
   refund_status: payment_status === "paid" ? "none" : null,
+  can_cancel: false,
 });
 
 let root: Root | null = null;
@@ -109,6 +111,15 @@ describe("ServiceBookingCancellationDecisionControls", () => {
     expect(approve?.disabled).toBe(true);
     expect(reject?.disabled).toBe(false);
     expect(container?.textContent).toContain("paid");
+  });
+
+  it("keeps both decisions available for a free existing request when can_cancel is false", () => {
+    renderControls(request());
+    const buttons = Array.from(container?.querySelectorAll("button") ?? []) as HTMLButtonElement[];
+    const approve = buttons.find((button) => button.textContent === "Approve");
+    const reject = buttons.find((button) => button.textContent === "Reject");
+    expect(approve?.disabled).toBe(false);
+    expect(reject?.disabled).toBe(false);
   });
 
   it("uses the existing approval payload and refreshes related queries after success", async () => {

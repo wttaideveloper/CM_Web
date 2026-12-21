@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { buildContentSecurityPolicy, createCspNonce, cspHeaderName } from "@ihp/shared";
+import { buildContentSecurityPolicy, createCspNonce, cspHeaderName, resolveConfiguredHttpsOrigin } from "@ihp/shared";
 import { isSafeRawPathname } from "@ihp/shared/safe-proxy-path";
 
 /**
@@ -29,7 +29,10 @@ export function proxy(request: NextRequest): NextResponse {
   const policy = buildContentSecurityPolicy({
     nonce,
     isDevelopment: process.env.NODE_ENV === "development",
-    connectOrigins: [process.env.NEXT_PUBLIC_CHAT_SOCKET_URL],
+    connectOrigins: [
+      process.env.NEXT_PUBLIC_CHAT_SOCKET_URL,
+      resolveConfiguredHttpsOrigin(process.env.NEXT_PUBLIC_TENANT_APPLICATION_UPLOAD_ORIGIN),
+    ],
   });
   const headerName = cspHeaderName(process.env.CSP_REPORT_ONLY === "true");
 

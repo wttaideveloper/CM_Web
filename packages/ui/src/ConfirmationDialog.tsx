@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 
 /** Props for a keyboard-accessible financial confirmation dialog. */
 export interface ConfirmationDialogProps {
@@ -14,6 +15,7 @@ export interface ConfirmationDialogProps {
   error?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
+  layer?: "default" | "nested";
 }
 
 /** Accessible confirmation dialog for financial, legal, and destructive actions. */
@@ -28,6 +30,7 @@ export function ConfirmationDialog({
   error = null,
   onConfirm,
   onCancel,
+  layer = "default",
 }: ConfirmationDialogProps) {
   const titleId = useId();
   const descriptionId = useId();
@@ -69,8 +72,8 @@ export function ConfirmationDialog({
 
   if (!open) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06201c]/40 p-4" role="presentation" onMouseDown={(event) => {
+  const content = (
+    <div className={`fixed inset-0 ${layer === "nested" ? "z-[100]" : "z-50"} flex items-center justify-center bg-[#06201c]/40 p-4`} role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !pending) onCancel();
     }}>
       <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId} className="w-full max-w-md rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-2xl sm:p-6">
@@ -84,6 +87,7 @@ export function ConfirmationDialog({
       </div>
     </div>
   );
+  return layer === "nested" && typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }
 
 export default ConfirmationDialog;

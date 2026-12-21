@@ -8,6 +8,7 @@ import { productTaxClassEnglish } from "@ihp/products";
 import { groupChatSpeechEnglish } from "@ihp/messaging/locales/en";
 import { platformConfigurationEnglish } from "@ihp/platform-configuration/locales/en";
 import physicianOnboardingEnglish from "@ihp/physician-onboarding/locales/en/physicianOnboarding.json";
+import enterpriseOnboardingEnglish from "./locales/en/enterprise-onboarding";
 
 if (!i18n.isInitialized) {
   void i18n.use(initReactI18next).init({
@@ -20,6 +21,7 @@ if (!i18n.isInitialized) {
         groupChatSpeech: groupChatSpeechEnglish,
         platformConfiguration: platformConfigurationEnglish,
         physicianOnboarding: physicianOnboardingEnglish,
+        enterpriseOnboarding: enterpriseOnboardingEnglish,
       },
     },
     lng: "en",
@@ -34,6 +36,7 @@ i18n.addResourceBundle("en", "enterpriseEvents", enterpriseEventsEnglish, true, 
 i18n.addResourceBundle("en", "enterpriseTrainings", enterpriseTrainingsEnglish, true, true);
 i18n.addResourceBundle("en", "productTaxClass", productTaxClassEnglish, true, true);
 i18n.addResourceBundle("en", "groupChatSpeech", groupChatSpeechEnglish, true, true);
+i18n.addResourceBundle("en", "enterpriseOnboarding", enterpriseOnboardingEnglish, true, true);
 i18n.addResourceBundle("en", "platformConfiguration", platformConfigurationEnglish, true, true);
 i18n.addResourceBundle("en", "physicianOnboarding", physicianOnboardingEnglish, true, true);
 

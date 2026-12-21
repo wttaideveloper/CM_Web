@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { City, Country, State } from "country-state-city";
 
 import {
@@ -28,6 +28,8 @@ import type {
   EnterpriseServiceSummary,
 } from "../types/enterprise-screen-config.types";
 import EnterpriseCatalogPanel from "../EnterpriseCatalogPanel";
+import { EnterpriseProfileCompletionReminder } from "../EnterpriseProfileCompletionReminder";
+import { getMissingEnterpriseProfileFields, shouldShowEnterpriseProfileReminder } from "../enterprise-profile-completion";
 import { EnterpriseServiceBanner } from "./EnterpriseServiceBanner";
 
 const tabs = ["Overview", "Products", "Services", "Events", "Trainings"];
@@ -424,8 +426,10 @@ export default function EnterpriseDetailsScreen({
   deleteLocationAction = deleteLocation,
   enterpriseProductsLoader,
   enterpriseServicesLoader,
+  profileReminder,
 }: EnterpriseDetailsScreenProps) {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const resolvedEnterpriseId = enterpriseId ?? params.id;
   const resolvedEditHref = editHref ?? `/enterprises/${resolvedEnterpriseId}/edit`;
   const [activeTab, setActiveTab] = useState(tabs[0]);
@@ -450,6 +454,7 @@ export default function EnterpriseDetailsScreen({
   const [locationDraftBaseline, setLocationDraftBaseline] = useState<LocationDraft>(() => createLocationDraft());
   const [isSavingLocation, setIsSavingLocation] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [profileReminderDismissed, setProfileReminderDismissed] = useState(false);
   const hasUnsavedLocationChanges = showLocationForm
     && JSON.stringify(locationDraft) !== JSON.stringify(locationDraftBaseline);
   useUnsavedChangesWarning(hasUnsavedLocationChanges);
@@ -660,6 +665,7 @@ export default function EnterpriseDetailsScreen({
   }
 
   useEffect(() => {
+    setProfileReminderDismissed(false);
     void fetchEnterprise();
   }, [resolvedEnterpriseId, allowEnterpriseSelector]);
 
@@ -705,6 +711,10 @@ export default function EnterpriseDetailsScreen({
   );
   const enterpriseLogoSrc = formatImageUrl(enterprise?.logo_url);
   const enterpriseHeroSrc = formatImageUrl(enterprise?.business_images);
+  const missingProfileFields = enterprise ? getMissingEnterpriseProfileFields(enterprise) : [];
+  const showProfileReminder = enterprise !== null && profileReminder
+    ? shouldShowEnterpriseProfileReminder(enterprise, profileReminder.canEdit, profileReminderDismissed)
+    : false;
 
   useEffect(() => {
     setHasLogoImageError(false);
@@ -1342,6 +1352,7 @@ export default function EnterpriseDetailsScreen({
       {activeTab === "Trainings" ? (
         enterpriseCatalogOnly ? <EnterpriseCatalogPanel enterpriseId={currentId} kind="trainings" /> : <div className="mt-5 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] px-5 py-16 text-center"><p className="text-base font-bold text-[#06201c]">No trainings available yet.</p></div>
       ) : null}
+      {showProfileReminder && profileReminder ? <EnterpriseProfileCompletionReminder missingFields={missingProfileFields} copy={profileReminder.copy} onDismiss={() => setProfileReminderDismissed(true)} onEdit={() => router.push(resolvedEditHref)} /> : null}
     </>
   );
 }

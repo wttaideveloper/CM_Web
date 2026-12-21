@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from "react";
 
 export type AppFrameProps = {
   sidebar: ReactNode;
+  sidebarVisible?: boolean;
   header: ReactNode;
   children: ReactNode;
 };

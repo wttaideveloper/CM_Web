@@ -49,6 +49,7 @@ import ServiceCreateScreen from "./ServiceCreateScreen";
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+let queryClient: QueryClient | null = null;
 
 beforeEach(() => {
   mocks.getEnterprises.mockResolvedValue([]);
@@ -63,6 +64,7 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  queryClient = null;
   vi.clearAllMocks();
 });
 
@@ -72,10 +74,10 @@ async function renderScreen(
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root?.render(
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={queryClient!}>
         <ServiceCreateScreen
           mode="enterprise-admin"
           enterpriseId="enterprise-1"

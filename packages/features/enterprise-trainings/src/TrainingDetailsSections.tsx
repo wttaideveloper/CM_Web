@@ -70,9 +70,13 @@ import {
   type AssessmentSubmissionListItem,
   type AssessmentSubmissionReview as AssessmentSubmissionReviewData,
 } from "./trainings.service";
+import { getMeetingProviders, getTrainingSessionMeeting, type MeetingProvider } from "@ihp/enterprise-settings";
+import { meetingIntegrationQueryKeys } from "@ihp/enterprise-settings";
+import { buildTrainingLessonMeetingPayload, requiresGeneratedMeetingReplacementConfirmation, trainingLessonMeetingConflictMessage, type TrainingLessonMeetingMode } from "./training-lesson-meeting-payload";
 import { enrolInTraining, type TrainingCheckoutRequest } from "./trainings.service";
 import { formatDetailDateTime, formatTrainingDate, humanizeLabel } from "./detail-formatters";
 import TrainingLessonAttendance from "./TrainingLessonAttendance";
+import TrainingLessonMeetingControl, { isPersistedTrainingLiveLesson } from "./TrainingLessonMeetingControl";
 import { LessonMediaPreview } from "./LessonMediaPreview";
 import { getYouTubeEmbedUrl } from "./youtube-video-url";
 import { useActiveTrainingFormConfiguration, useTrainingHistoricalFormConfiguration } from "./training-form-configuration.queries";
@@ -329,6 +333,13 @@ function getMeetingTypeFromProvider(provider: string): string {
   if (normalizedProvider === "meet" || normalizedProvider === "google meet") return "google_meet";
   if (["zoom", "teams", "webex", "other"].includes(normalizedProvider)) return normalizedProvider;
   return "google_meet";
+}
+
+function getLessonMeetingProvider(value: string): MeetingProvider | "other" | null {
+  const normalized = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (normalized === "zoom" || normalized === "google_meet" || normalized === "teams") return normalized;
+  if (normalized === "other" || normalized === "webex") return "other";
+  return null;
 }
 
 function formatLessonScheduledAt(value: string): string {
@@ -641,7 +652,7 @@ function LessonFileDrop({
   );
 }
 
-function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, trainingLessonDefaults, imageUploadFieldKeys, onClose, canManage = true }: { trainingId: string; sectionId: string; lessonId: string; trainingDeliveryMode: string; trainingLessonDefaults: TrainingLessonDefaults; imageUploadFieldKeys: readonly string[]; onClose: () => void; canManage?: boolean }) {
+function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, trainingLessonDefaults, trainingStatus, imageUploadFieldKeys, onClose, canManage = true }: { trainingId: string; sectionId: string; lessonId: string; trainingDeliveryMode: string; trainingLessonDefaults: TrainingLessonDefaults; trainingStatus: string; imageUploadFieldKeys: readonly string[]; onClose: () => void; canManage?: boolean }) {
   const { t } = useTranslation("enterpriseTrainings");
   const [editMode, setEditMode] = useState(false);
   const [title, setTitle] = useState("");
@@ -651,6 +662,8 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
   const [scheduledAt, setScheduledAt] = useState("");
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [detailsSource, setDetailsSource] = useState<LessonDetailsSource>("new");
+  const [liveMeetingMode, setLiveMeetingMode] = useState<TrainingLessonMeetingMode>("manual");
+  const [meetingProvider, setMeetingProvider] = useState<MeetingProvider | null>(null);
   const [meetingType, setMeetingType] = useState("google_meet");
   const [meetingLink, setMeetingLink] = useState("");
   const [joinUrl, setJoinUrl] = useState("");
@@ -668,6 +681,9 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
   const [ebookBaseVersion, setEbookBaseVersion] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const meetingQuery = useQuery({ queryKey: meetingIntegrationQueryKeys.trainingSession(trainingId, lessonId), queryFn: ({ signal }) => getTrainingSessionMeeting(trainingId, lessonId, signal), enabled: Boolean(trainingId && lessonId), retry: false });
+  const providersQuery = useQuery({ queryKey: meetingIntegrationQueryKeys.providers, queryFn: ({ signal }) => getMeetingProviders(signal), enabled: editMode && lessonTypeValue === "live" && canManage, retry: false, staleTime: 15_000 });
+  const connectedMeetingProviders = providersQuery.data?.items.filter((provider) => provider.status === "connected" && provider.platform_enabled && provider.configured) ?? [];
   const durationCacheKey = JSON.stringify([trainingId, sectionId, lessonId]);
 
   const lessonQuery = useQuery({
@@ -752,9 +768,8 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
         video_url: null,
         ...(lessonTypeValue === "live" ? {
           scheduled_at: scheduledAt || undefined,
-          meeting_type: detailsSource === "existing" ? getMeetingTypeFromProvider(trainingLessonDefaults.meetingProvider) : meetingType,
-          meeting_link: (detailsSource === "existing" ? trainingLessonDefaults.meetingLink : meetingLink).trim() || undefined,
-          join_meta: (detailsSource === "existing" ? trainingLessonDefaults.deliveryInstructions : joinUrl).trim() || undefined,
+          ...buildTrainingLessonMeetingPayload({ mode: liveMeetingMode, provider: liveMeetingMode === "automatic" ? meetingProvider : getLessonMeetingProvider(meetingType), manualLink: liveMeetingMode === "manual" ? meetingLink : meetingQuery.data?.link_source === "manual" ? meetingQuery.data.meeting_link ?? meetingQuery.data.manual_link : null, joinInstructions: joinUrl, inheritedLink: trainingLessonDefaults.meetingLink, inheritedJoinInstructions: trainingLessonDefaults.deliveryInstructions }),
+          ...(liveMeetingMode === "existing" ? { meeting_type: getMeetingTypeFromProvider(trainingLessonDefaults.meetingProvider) } : liveMeetingMode === "manual" ? { meeting_type: meetingType } : {}),
           join_url: null,
         } : {}),
         ...(lessonTypeValue === "venue" ? {
@@ -784,8 +799,13 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
       setEditMode(false);
       void queryClient.invalidateQueries({ queryKey: ["trainings", trainingId, "lesson", sectionId, lessonId] });
       void queryClient.invalidateQueries({ queryKey: ["trainings", trainingId, "sections"] });
+      if (lessonTypeValue === "live") {
+        void queryClient.invalidateQueries({ queryKey: meetingIntegrationQueryKeys.trainingSession(trainingId, lessonId) });
+        void queryClient.invalidateQueries({ queryKey: meetingIntegrationQueryKeys.trainingSessions(trainingId) });
+      }
     },
-    onError: (error) => setFeedback(error instanceof Error ? error.message : "Unable to update lesson."),
+    onError: (error) => setFeedback(trainingLessonMeetingConflictMessage(error)
+      ?? (error instanceof Error ? error.message : "Unable to update lesson.")),
   });
 
   const lesson = (lessonQuery.data ?? {}) as Record<string, unknown>;
@@ -842,6 +862,10 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
     setScheduledAt(toDateTimeLocalValue(lessonScheduledAt));
     setMeetingType(lessonMeetingType);
     setMeetingLink(lessonMeetingLink);
+    if (meetingQuery.data) {
+      setLiveMeetingMode(meetingQuery.data.link_source === "manual" || meetingQuery.data.status === "manual" ? "manual" : meetingQuery.data.auto_generate ? "automatic" : "existing");
+      setMeetingProvider(meetingQuery.data.provider ?? null);
+    }
     setJoinUrl(lessonJoinUrl);
     setVenueName(lessonVenueName);
     setVenueAddress(lessonVenueAddress);
@@ -862,6 +886,7 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
     setLessonNotes(lessonNotesInit);
   }, [
     lessonQuery.data,
+    meetingQuery.data,
     editMode,
     durationCacheKey,
     trainingLessonDefaults,
@@ -889,7 +914,7 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e6efea] bg-[#f4faf6] px-5 py-4">
         <p className="text-xs font-bold uppercase tracking-[.08em] text-[#7f9d94]">Lesson Detail - Videos  |  PDF  |  Notes</p>
         <div className="flex gap-1">
-          {canManage && !ebookIsPendingApproval ? <button type="button" onClick={() => { if (!editMode) setFeedback(null); setEditMode(!editMode); }} className="rounded-full border border-[#1f6a58] px-2 py-0.5 text-[10px] font-bold text-[#1f6a58]">{editMode ? "Cancel" : "Edit"}</button> : ebookIsPendingApproval ? <span className="rounded-full bg-[#fff4d6] px-3 py-1 text-[10px] font-bold text-[#8a5a00]">Pending approval</span> : null}
+          {canManage && !ebookIsPendingApproval ? <button type="button" disabled={!editMode && lessonType === "live" && (meetingQuery.isPending || meetingQuery.isError)} onClick={() => { if (!editMode) setFeedback(null); setEditMode(!editMode); }} className="rounded-full border border-[#1f6a58] px-2 py-0.5 text-[10px] font-bold text-[#1f6a58] disabled:opacity-50">{editMode ? "Cancel" : lessonType === "live" && meetingQuery.isPending ? "Loading meeting settings..." : "Edit"}</button> : ebookIsPendingApproval ? <span className="rounded-full bg-[#fff4d6] px-3 py-1 text-[10px] font-bold text-[#8a5a00]">Pending approval</span> : null}
           <button type="button" onClick={onClose} className="rounded-full border border-[#d7e5df] px-2 py-0.5 text-[10px] font-bold text-[#52736a]">Close</button>
         </div>
       </div>
@@ -934,7 +959,17 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
             </>
           ) : null}
           {isLessonType(lessonTypeValue, "video", "youtube") ? <input value={videoUrl} onChange={(e) => setVideoUrl(e.target.value)} placeholder={lessonTypeValue === "youtube" ? "Paste YouTube link" : "Video URL https://..."} className="h-8 w-full rounded-lg border border-[#d7e5df] px-3 text-xs outline-none focus:border-[#1f6a58]" /> : null}
-          {lessonTypeValue === "live" || lessonTypeValue === "venue" ? (
+          {lessonTypeValue === "live" ? <div className="space-y-2 rounded-lg border border-[#d7e5df] bg-[#f9fcfa] p-3">
+            <label className="block text-[10px] font-semibold text-[#52736a]">Meeting setup<select aria-label="Meeting setup" value={liveMeetingMode} onChange={(event) => setLiveMeetingMode(event.target.value as TrainingLessonMeetingMode)} className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs"><option value="automatic">Generate meeting automatically</option><option value="existing" disabled={!trainingLessonDefaults.meetingLink.trim()}>Use training's existing meeting</option><option value="manual">Enter meeting link manually</option></select></label>
+            {liveMeetingMode === "automatic" ? <>
+              <label className="block text-[10px] font-semibold text-[#52736a]">Meeting provider<select aria-label="Meeting provider" value={meetingProvider ?? ""} onChange={(event) => setMeetingProvider((event.target.value || null) as MeetingProvider | null)} className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs"><option value="">Enterprise default</option>{connectedMeetingProviders.map((provider) => <option key={provider.provider} value={provider.provider}>{provider.label}</option>)}</select></label>
+              <p className="text-xs text-[#52736a]">{trainingStatus.toLowerCase() === "published" ? "Your meeting will be generated automatically after saving, provided your meeting provider is connected." : "Your meeting will be generated automatically when the Training is published, provided your meeting provider is connected."}</p>
+              {providersQuery.isError ? <p role="alert" className="text-xs text-[#b42318]">Connected providers could not be loaded. Retry before saving.</p> : null}
+            </> : liveMeetingMode === "manual" ? <><label className="block text-[10px] font-semibold text-[#52736a]">Meeting provider<select value={meetingType} onChange={(event) => setMeetingType(event.target.value)} aria-label="Meeting provider" className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs">{MEETING_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><input type="url" required value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="Meeting link" aria-label="New meeting link" className="h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-3 text-xs" /><input value={joinUrl} onChange={(event) => setJoinUrl(event.target.value)} placeholder="Join instructions (optional)" aria-label="Join instructions" className="h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-3 text-xs" /></> : <p className="text-xs text-[#52736a]">This lesson reuses the Training's existing meeting.</p>}
+            <label className="block text-[10px] font-semibold text-[#52736a]">Lesson date and time (required)<DateTimeLocalInput required value={scheduledAt} onChange={(value) => { setScheduledAt(value); setScheduleError(null); }} aria-label="Lesson date and time (required)" className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs" /></label>
+            {scheduleError ? <p role="alert" className="text-xs text-[#b42318]">{scheduleError}</p> : null}
+          </div> : null}
+          {lessonTypeValue === "venue" ? (
             <LessonScheduleFields
               type={lessonTypeValue}
               defaults={trainingLessonDefaults}
@@ -1005,7 +1040,14 @@ function LessonDetail({ trainingId, sectionId, lessonId, trainingDeliveryMode, t
           {isLessonType(lessonTypeValue, "video", "pdf", "document", "notes", "ebook") ? <LessonFileSize value={fileSize} /> : null}
           {isLessonType(lessonTypeValue, "quiz") ? <p className="rounded-lg bg-[#f9fcfa] px-3 py-2 text-xs text-[#52736a]">After saving, use the quiz panel to attach or create questions.</p> : null}
           <p className="text-[10px] text-[#7f9d94]">Only fields for the selected lesson type are shown.</p>
-          <button type="button" onClick={() => updateMutation.mutate()} disabled={updateMutation.isPending || isVideoUploadPending || ebookIsPendingApproval || !title.trim() || !selectedLessonType || ((lessonTypeValue === "live" || lessonTypeValue === "venue") && (!scheduledAt || (detailsSource === "new" && (lessonTypeValue === "live" ? !meetingLink.trim() : !venueName.trim() || !venueAddress.trim()))))} className="h-8 rounded-full bg-[#1f6a58] px-4 text-xs font-bold text-white disabled:opacity-60">{updateMutation.isPending ? "Saving..." : "Save"}</button>
+          <button type="button" onClick={() => {
+            const existingMeeting = meetingQuery.data;
+            const nextProvider = liveMeetingMode === "automatic" ? meetingProvider : liveMeetingMode === "existing" ? null : getLessonMeetingProvider(meetingType);
+            const hasGeneratedMeeting = existingMeeting?.link_source === "generated" || existingMeeting?.status === "created";
+            if (lessonTypeValue === "live" && hasGeneratedMeeting && nextProvider !== (existingMeeting?.provider ?? null)
+              && !window.confirm("Changing the provider will replace this generated meeting and change its meeting link. Continue?")) return;
+            updateMutation.mutate();
+          }} disabled={updateMutation.isPending || isVideoUploadPending || ebookIsPendingApproval || !title.trim() || !selectedLessonType || ((lessonTypeValue === "live" || lessonTypeValue === "venue") && (!scheduledAt || (lessonTypeValue === "live" ? liveMeetingMode === "manual" && !meetingLink.trim() : detailsSource === "new" && (!venueName.trim() || !venueAddress.trim()))))} className="h-8 rounded-full bg-[#1f6a58] px-4 text-xs font-bold text-white disabled:opacity-60">{updateMutation.isPending ? "Saving..." : "Save"}</button>
         </div>
       ) : (
         <div className="space-y-4 p-5">
@@ -2227,12 +2269,18 @@ function AddLessonForm({
   pending,
   trainingDeliveryMode,
   trainingLessonDefaults,
+  trainingStatus,
+  trainingId,
+  sectionId,
   imageUploadFieldKeys,
   onSubmit,
 }: {
   pending: boolean;
   trainingDeliveryMode: string;
   trainingLessonDefaults: TrainingLessonDefaults;
+  trainingStatus: string;
+  trainingId: string;
+  sectionId: string;
   imageUploadFieldKeys: readonly string[];
   onSubmit: (payload: CreateTrainingLessonPayload, options?: { submitForApproval?: boolean }) => Promise<unknown>;
 }) {
@@ -2248,6 +2296,11 @@ function AddLessonForm({
   const [scheduledAt, setScheduledAt] = useState("");
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [detailsSource, setDetailsSource] = useState<LessonDetailsSource>("new");
+  const [liveMeetingMode, setLiveMeetingMode] = useState<TrainingLessonMeetingMode>("manual");
+  const [meetingProvider, setMeetingProvider] = useState<MeetingProvider | null>(null);
+  const queryClient = useQueryClient();
+  const providersQuery = useQuery({ queryKey: meetingIntegrationQueryKeys.providers, queryFn: ({ signal }) => getMeetingProviders(signal), enabled: isOpen && type === "live", retry: false, staleTime: 15_000 });
+  const connectedProviders = providersQuery.data?.items.filter((provider) => provider.status === "connected" && provider.platform_enabled && provider.configured) ?? [];
   const [meetingType, setMeetingType] = useState("google_meet");
   const [meetingLink, setMeetingLink] = useState("");
   const [joinMeta, setJoinMeta] = useState("");
@@ -2270,7 +2323,7 @@ function AddLessonForm({
   const reset = () => {
     setTitle(""); setContent(""); setContentUrl(""); setType("text"); setEbookDraft({ subtitle: "", author: "", description: "", coverUrl: "", sourceUrl: "", pages: [{ id: 1, title: "Page 1", content: "", blocks: [] }], completionRule: "read_to_end", allowBookmarks: true, allowNotes: true, allowDownload: false, transcriptRequired: false });
     setEbookValidationMessage(null); setEbookValidationStatus("idle"); setIsSubmittingApproval(false);
-    setScheduledAt(""); setScheduleError(null); setDetailsSource("new"); setMeetingType("google_meet"); setMeetingLink(""); setJoinMeta("");
+    setScheduledAt(""); setScheduleError(null); setDetailsSource("new"); setLiveMeetingMode("manual"); setMeetingProvider(null); setMeetingType("google_meet"); setMeetingLink(""); setJoinMeta("");
     setVenueName(""); setVenueAddress("");
     setIsPreview(false); setIsDownloadable(false); setFileSize(""); setDuration(""); setVideos([]); setDocuments([]); setNotes([]);
     setVideoFileName(""); setPdfFileName(""); setNoteFileName("");
@@ -2289,6 +2342,10 @@ function AddLessonForm({
   };
 
   const handleSaveLesson = async (submitForApproval = false) => {
+    if (type === "live" && liveMeetingMode === "automatic" && providersQuery.isPending) {
+      setFileUploadError("Wait for connected meeting providers to load before saving automatic meeting settings.");
+      return;
+    }
     if (!title.trim()) {
       setFileUploadError("Lesson title is required.");
       return;
@@ -2325,9 +2382,8 @@ function AddLessonForm({
       type: toApiLessonType(type),
       ...(type === "live" ? {
         scheduled_at: scheduledAt || undefined,
-        meeting_type: detailsSource === "existing" ? getMeetingTypeFromProvider(trainingLessonDefaults.meetingProvider) : meetingType,
-        meeting_link: (detailsSource === "existing" ? trainingLessonDefaults.meetingLink : meetingLink).trim() || undefined,
-        join_meta: (detailsSource === "existing" ? trainingLessonDefaults.deliveryInstructions : joinMeta).trim() || undefined,
+        ...buildTrainingLessonMeetingPayload({ mode: liveMeetingMode, provider: liveMeetingMode === "automatic" ? meetingProvider : getLessonMeetingProvider(meetingType), manualLink: meetingLink, joinInstructions: joinMeta, inheritedLink: trainingLessonDefaults.meetingLink, inheritedJoinInstructions: trainingLessonDefaults.deliveryInstructions }),
+        ...(liveMeetingMode === "existing" ? { meeting_type: getMeetingTypeFromProvider(trainingLessonDefaults.meetingProvider) } : liveMeetingMode === "manual" ? { meeting_type: meetingType } : {}),
       } : {}),
       ...(type === "venue" ? {
         scheduled_at: scheduledAt || undefined,
@@ -2349,11 +2405,16 @@ function AddLessonForm({
     };
     if (submitForApproval) setIsSubmittingApproval(true);
     try {
-      await onSubmit(payload, { submitForApproval });
+      const created = await onSubmit(payload, { submitForApproval });
+      if (type === "live" && created && typeof created === "object" && "id" in created && typeof created.id === "string") {
+        await queryClient.invalidateQueries({ queryKey: meetingIntegrationQueryKeys.trainingSession(trainingId, created.id) });
+        await queryClient.invalidateQueries({ queryKey: meetingIntegrationQueryKeys.trainingSessions(trainingId) });
+      }
       reset();
       setIsOpen(false);
     } catch (error) {
-      setFileUploadError(error instanceof Error ? error.message : "Unable to add this lesson. Check the details and try again.");
+      setFileUploadError(trainingLessonMeetingConflictMessage(error)
+        ?? (error instanceof Error ? error.message : "Unable to add this lesson. Check the details and try again."));
     } finally {
       setIsSubmittingApproval(false);
     }
@@ -2447,7 +2508,21 @@ function AddLessonForm({
         </>
       ) : null}
       {type === "youtube" ? <input value={contentUrl} onChange={(event) => setContentUrl(event.target.value)} placeholder="Paste YouTube link" className="h-8 w-full rounded-lg border border-[#d7e5df] px-3 text-xs outline-none focus:border-[#1f6a58]" /> : null}
-      {type === "live" || type === "venue" ? (
+      {type === "live" ? <div className="space-y-2 rounded-lg border border-[#d7e5df] bg-[#f9fcfa] p-3">
+        <label className="block text-[10px] font-semibold text-[#52736a]">Meeting setup<select aria-label="Meeting setup" value={liveMeetingMode} onChange={(event) => setLiveMeetingMode(event.target.value as TrainingLessonMeetingMode)} className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs">
+          <option value="automatic">Generate meeting automatically</option><option value="existing" disabled={!trainingLessonDefaults.meetingLink.trim()}>Use training's existing meeting</option><option value="manual">Enter meeting link manually</option>
+        </select></label>
+        {liveMeetingMode === "automatic" ? <>
+          <label className="block text-[10px] font-semibold text-[#52736a]">Meeting provider<select aria-label="Meeting provider" value={meetingProvider ?? ""} onChange={(event) => setMeetingProvider((event.target.value || null) as MeetingProvider | null)} className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs"><option value="">Enterprise default</option>{connectedProviders.map((provider) => <option key={provider.provider} value={provider.provider}>{provider.label}</option>)}</select></label>
+          {providersQuery.isError ? <p role="alert" className="text-xs text-[#b42318]">Connected providers could not be loaded. Retry before saving automatic meeting settings.</p> : null}
+          <p className="text-xs text-[#52736a]">{trainingStatus.toLowerCase() === "published" ? "Your meeting will be generated automatically after saving, provided your meeting provider is connected." : "Your meeting will be generated automatically when the Training is published, provided your meeting provider is connected."}</p>
+        </> : null}
+        {liveMeetingMode === "manual" ? <><label className="block text-[10px] font-semibold text-[#52736a]">Meeting provider<select value={meetingType} onChange={(event) => setMeetingType(event.target.value)} aria-label="Meeting provider" className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs">{MEETING_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><input type="url" required value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="Meeting link" aria-label="New meeting link" className="h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-3 text-xs" /><input value={joinMeta} onChange={(event) => setJoinMeta(event.target.value)} placeholder="Join instructions (optional)" aria-label="Join instructions" className="h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-3 text-xs" /></> : null}
+        {liveMeetingMode === "existing" ? <p className="text-xs text-[#52736a]">This lesson will reuse the Training's current meeting details.</p> : null}
+        <label className="block text-[10px] font-semibold text-[#52736a]">Lesson date and time (required)<DateTimeLocalInput required value={scheduledAt} onChange={(value) => { setScheduledAt(value); setScheduleError(null); }} min={getTrainingScheduleBound(trainingLessonDefaults.startDate, trainingLessonDefaults.startTime, "start")} max={getTrainingScheduleBound(trainingLessonDefaults.endDate, trainingLessonDefaults.endTime, "end")} aria-label="Lesson date and time (required)" className="mt-1 h-8 w-full rounded-lg border border-[#d7e5df] bg-white px-2 text-xs" /></label>
+        {scheduleError ? <p role="alert" className="text-xs text-[#b42318]">{scheduleError}</p> : null}
+      </div> : null}
+      {type === "venue" ? (
         <LessonScheduleFields
           type={type}
           defaults={trainingLessonDefaults}
@@ -2496,7 +2571,7 @@ function AddLessonForm({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="submit"
-          disabled={pending || isVideoUploadPending || ebookImageUploadPending || isSubmittingApproval || !title.trim()}
+          disabled={pending || isVideoUploadPending || ebookImageUploadPending || isSubmittingApproval || !title.trim() || (type === "live" && liveMeetingMode === "automatic" && providersQuery.isPending)}
           className="h-9 rounded-full bg-[#1f6a58] px-4 text-xs font-bold text-white hover:bg-[#195646] disabled:opacity-60"
         >
           {ebookImageUploadPending
@@ -2521,7 +2596,7 @@ function AddLessonForm({
   );
 }
 
-export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, trainingLessonDefaults, canManage = true }: { trainingId: string; trainingDeliveryMode: string; trainingLessonDefaults: TrainingLessonDefaults; canManage?: boolean }) {
+export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, trainingStatus, trainingLessonDefaults, canManage = true }: { trainingId: string; trainingDeliveryMode: string; trainingStatus: string; trainingLessonDefaults: TrainingLessonDefaults; canManage?: boolean }) {
   const { t } = useTranslation("enterpriseTrainings");
   const queryClient = useQueryClient();
   const historicalFormQuery = useTrainingHistoricalFormConfiguration(trainingId, Boolean(trainingId));
@@ -2918,6 +2993,7 @@ export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, training
                             </details> : null}
                           </div>
                         </li>
+                        {isPersistedTrainingLiveLesson(lessonType, lessonId) ? <li key={`${lessonKey}:meeting`}><TrainingLessonMeetingControl trainingId={trainingId} lessonId={lessonId} lessonTitle={lessonTitle} canManage={canManage} /></li> : null}
                         {viewingQuizLesson?.sectionId === id && viewingQuizLesson.lessonId === lessonId && lessonType === "quiz" ? (
                           <li className="rounded-2xl border border-[#dce9e3] bg-white p-5 shadow-sm">
                             <div className="flex items-center justify-between gap-3">
@@ -3172,6 +3248,7 @@ export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, training
                   lessonId={viewingLesson.lessonId}
                   trainingDeliveryMode={trainingDeliveryMode}
                   trainingLessonDefaults={trainingLessonDefaults}
+                  trainingStatus={trainingStatus}
                   imageUploadFieldKeys={imageUploadFieldKeys}
                   canManage={canManage}
                   onClose={() => setViewingLesson(null)}
@@ -3181,6 +3258,9 @@ export function TrainingSectionsTab({ trainingId, trainingDeliveryMode, training
                 pending={createLessonMutation.isPending}
                 trainingDeliveryMode={trainingDeliveryMode}
                 trainingLessonDefaults={trainingLessonDefaults}
+                trainingStatus={trainingStatus}
+                trainingId={trainingId}
+                sectionId={id}
                 imageUploadFieldKeys={imageUploadFieldKeys}
                 onSubmit={(payload, options) => createLessonMutation.mutateAsync({ sectionId: id, payload, submitForApproval: options?.submitForApproval })}
               /> : null}

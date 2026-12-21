@@ -67,6 +67,30 @@ test("sends only changed, allowlisted PUT fields", async () => {
   assert.deepEqual(JSON.parse(body), { manual_link: "https://example.test/meeting" });
 });
 
+test("supports automatic generation with a manual fallback without inventing fields", async () => {
+  let body = "";
+  globalThis.fetch = (async (_input, init) => {
+    body = String(init?.body);
+    return new Response(JSON.stringify({ ...settings, auto_generate: true, manual_link: "https://example.test/fallback" }), { status: 200 });
+  }) as typeof fetch;
+
+  await updateServiceMeetingSettings("service-1", {
+    provider: "google_meet",
+    auto_generate: true,
+    manual_link: "https://example.test/fallback",
+    manual_passcode: "fallback-passcode",
+    manual_instructions: "Use the fallback only if generation is unavailable.",
+  });
+
+  assert.deepEqual(JSON.parse(body), {
+    provider: "google_meet",
+    auto_generate: true,
+    manual_link: "https://example.test/fallback",
+    manual_passcode: "fallback-passcode",
+    manual_instructions: "Use the fallback only if generation is unavailable.",
+  });
+});
+
 test("surfaces authorization errors and rejects empty updates", async () => {
   await assert.rejects(() => updateServiceMeetingSettings("service-1", {}), /at least one/i);
 

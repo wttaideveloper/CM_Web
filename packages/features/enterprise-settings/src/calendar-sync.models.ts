@@ -39,7 +39,7 @@ export type CalendarSyncItem = {
   id: string;
   resource_type: string;
   resource_id: string;
-  scope: string;
+  scope: string | null;
   title: string;
   starts_at: string;
   provider: string;
@@ -67,7 +67,7 @@ export type CalendarSyncInvite = {
   sequence: number;
   resource_type: string;
   resource_id: string;
-  scope: string;
+  scope: string | null;
   status: string;
   attempts: number;
   last_error: string | null;
@@ -189,7 +189,7 @@ function normalizeCalendarSyncItem(value: unknown): CalendarSyncItem {
     id: requiredString(value.id, "item.id"),
     resource_type: requiredString(value.resource_type, "item.resource_type"),
     resource_id: requiredString(value.resource_id, "item.resource_id"),
-    scope: requiredString(value.scope, "item.scope"),
+    scope: nullableString(value.scope, "item.scope"),
     title: requiredString(value.title, "item.title"),
     starts_at: timestamp(value.starts_at, "item.starts_at"),
     provider: requiredString(value.provider, "item.provider"),
@@ -227,7 +227,7 @@ export function normalizeCalendarSyncInvites(value: unknown): CalendarSyncInvite
         sequence: nonNegativeInteger(value.sequence, "invite.sequence"),
         resource_type: requiredString(value.resource_type, "invite.resource_type"),
         resource_id: requiredString(value.resource_id, "invite.resource_id"),
-        scope: requiredString(value.scope, "invite.scope"),
+        scope: nullableString(value.scope, "invite.scope"),
         status: requiredString(value.status, "invite.status"),
         attempts: nonNegativeInteger(value.attempts, "invite.attempts"),
         last_error: nullableString(value.last_error, "invite.last_error"),

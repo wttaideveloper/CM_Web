@@ -1,6 +1,38 @@
 export const SERVICE_MEETING_PROVIDERS = ["zoom", "google_meet", "teams"] as const;
 export type ServiceMeetingProvider = (typeof SERVICE_MEETING_PROVIDERS)[number];
 
+export const SERVICE_MEETING_CONNECTION_STATUSES = ["not_connected", "connected", "reconnect_needed"] as const;
+export type ServiceMeetingConnectionStatus = (typeof SERVICE_MEETING_CONNECTION_STATUSES)[number];
+
+/** Connected-provider summary returned by the Enterprise Meeting Integrations contract. */
+export type ServiceMeetingProviderOption = {
+  provider: ServiceMeetingProvider;
+  label: string;
+  platform_enabled: boolean;
+  configured: boolean;
+  can_connect: boolean;
+  status: ServiceMeetingConnectionStatus;
+  account_email: string | null;
+  account_name: string | null;
+  connected_at: string | null;
+  is_default: boolean;
+};
+
+/** Enterprise meeting-provider configuration used by Service forms. */
+export type ServiceMeetingProvidersResponse = {
+  items: ServiceMeetingProviderOption[];
+  default_provider: ServiceMeetingProvider | null;
+  auto_generate: boolean;
+};
+
+/** Loads the current Enterprise meeting-provider configuration. */
+export type ServiceMeetingProvidersLoader = (signal?: AbortSignal) => Promise<ServiceMeetingProvidersResponse>;
+
+/** Returns whether a value is supported by the Service meeting settings endpoint. */
+export function isServiceMeetingProvider(value: string): value is ServiceMeetingProvider {
+  return SERVICE_MEETING_PROVIDERS.includes(value as ServiceMeetingProvider);
+}
+
 export type ServiceMeetingSettings = {
   service_id: string;
   virtual: boolean;

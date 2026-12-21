@@ -15,7 +15,7 @@ import { buildCreateEventPayload, buildUpdateEventPayload, createEmptyEventForm,
 import { validateServiceSchedule } from "./create-event-form";
 import { useEventCategories, useEventType, useEventTypes } from "./event-categories.queries";
 import { useActiveEventFormConfiguration, useEventHistoricalFormConfiguration } from "./event-form-configuration.queries";
-import { createEvent, EventsApiError, getEventById, updateEvent, updateEventStatus, type ActiveEventFormConfiguration, type ActiveEventFormField, type Event, type EventCategory, type EventModules } from "./events.service";
+import { createEvent, EventsApiError, getEventById, getEventSessions, updateEvent, updateEventStatus, type ActiveEventFormConfiguration, type ActiveEventFormField, type Event, type EventCategory, type EventModules, type EventSessionRecord } from "./events.service";
 import { canEditEvent } from "./event-status";
 import ConfiguredCreateEventSection, { type CustomMediaPreview } from "./ConfiguredCreateEventSection";
 import ConfiguredCreateEventReview from "./ConfiguredCreateEventReview";
@@ -33,6 +33,10 @@ import { eventCurrencyForSource, findEventCurrencyChange, getEventCurrencyPolicy
 import { clearEventCreateDraft, eventCreateDraftKey, getEventCreateDraft, saveEventCreateDraft } from "./event-create-draft-memory";
 import { serializeCustomFieldValue } from "./event-custom-field-values";
 import { isNumericEventFieldType } from "./event-form-field-type";
+import { getEventMeeting, getEventSessionMeetings, getMeetingProviders, meetingIntegrationErrorMessage, meetingIntegrationQueryKeys, updateEventMeeting, updateEventSessionMeeting, type EventMeetingUpdate, type MeetingProvider, type SessionMeeting } from "@ihp/enterprise-settings";
+import EventMeetingConfiguration, { buildEventMeetingUpdate, defaultEventMeetingConfiguration, meetingProviderLabel, type EventMeetingConfigurationValue, type EventMeetingSummary } from "./EventMeetingConfiguration";
+import { isProtectedMeetingLink } from "./event-meeting-link";
+import EventSessionMeetingControl, { buildSessionMeetingUpdate, resolvePersistedSessionId, sessionMeetingValue, type SessionMeetingDraftValue } from "./EventSessionMeetingControl";
 
 const steps = ["Basic Information", "Schedule", "Venue & Host", "Pricing & Tickets", "Capacity & Registration", "Images & Media", "Additional Configuration", "Review & Submit"] as const;
 const stepFields: ReadonlyArray<readonly string[]> = [["title", "description", "category", "organiser_name", "organiser_contact"], ["start_date", "end_date", "registration_cutoff", "registration_open_at", "registration_close_at"], ["venue_name", "venue_address", "venue_city"], ["price", "currency", "ticket_types", "tax_class"], ["capacity", "min_participants", "max_participants"], ["media"], ["sessions", "custom_fields"], []];
@@ -86,6 +90,7 @@ function isNumericEventField(field: ActiveEventFormField): boolean {
   return isNumericEventFieldType(field);
 }
 
+
 function getEventFormatError(
   field: ActiveEventFormField,
   translate: (key: string, options?: Record<string, unknown>) => string,
@@ -124,6 +129,25 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
   const [values, setValues] = useState(() => initialCreateDraft?.values ?? (initialEvent ? eventToFormValues(initialEvent) : createEmptyEventForm()));
   const valuesRef = useRef(values);
   valuesRef.current = values;
+  const initialMeetingValue: EventMeetingConfigurationValue = {
+    provider: ["zoom", "google_meet", "teams"].includes(initialValues.meeting_provider) ? initialValues.meeting_provider as MeetingProvider : null,
+    autoGenerate: false,
+    manualLink: initialValues.meeting_link,
+  };
+  const [meetingValue, setMeetingValue] = useState<EventMeetingConfigurationValue>(initialMeetingValue);
+  const meetingValueRef = useRef(meetingValue); meetingValueRef.current = meetingValue;
+  const [initialMeetingSetting, setInitialMeetingSetting] = useState<EventMeetingConfigurationValue>(initialMeetingValue);
+  const meetingInitialRef = useRef(initialMeetingSetting); meetingInitialRef.current = initialMeetingSetting;
+  const [meetingManualClearConfirmed, setMeetingManualClearConfirmed] = useState(false);
+  const [meetingSettingsError, setMeetingSettingsError] = useState<string | null>(null);
+  const meetingHydrationKey = useRef<string | null>(null);
+  const [sessionMeetingValues, setSessionMeetingValues] = useState<Record<string, SessionMeetingDraftValue>>({});
+  const sessionMeetingValuesRef = useRef(sessionMeetingValues); sessionMeetingValuesRef.current = sessionMeetingValues;
+  const [initialSessionMeetingValues, setInitialSessionMeetingValues] = useState<Record<string, SessionMeetingDraftValue>>({});
+  const initialSessionMeetingValuesRef = useRef(initialSessionMeetingValues); initialSessionMeetingValuesRef.current = initialSessionMeetingValues;
+  const [sessionMeetingClearManual, setSessionMeetingClearManual] = useState<Record<string, boolean>>({});
+  const sessionMeetingRecordsRef = useRef<Record<string, SessionMeeting>>({});
+  const [sessionMeetingIdentityError, setSessionMeetingIdentityError] = useState<string | null>(null);
   const [currencySourcePreference, setCurrencySourcePreference] = useState<EventCurrencySource | null>(initialCreateDraft?.currencySourcePreference ?? null);
   const [pendingCurrencyChange, setPendingCurrencyChange] = useState<{ values: CreateEventFormValues; previousValues: CreateEventFormValues; source: EventCurrencySource; currency: string } | null>(null);
   const [sessionGenerationRules, setSessionGenerationRules] = useState<SessionGenerationRule[]>(initialCreateDraft?.sessionGenerationRules ?? createDefaultSessionGenerationRules());
@@ -216,6 +240,42 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
   const eventCategoriesQuery = useEventCategories(Boolean(formConfiguration) && requiresEventCategories);
   const mediaPolicyQuery = useQuery({ queryKey: ["events", "media-policy"], queryFn: getEventMediaPolicy, staleTime: 5 * 60_000 });
   const editorSteps = formConfiguration ? [...configuredSections.map((section) => section.label), "Review & Submit"] : steps;
+  const meetingEligible = (values.delivery_mode === "online" || values.delivery_mode === "hybrid") && values.modules?.online_meeting !== false;
+  const meetingProvidersQuery = useQuery({ queryKey: meetingIntegrationQueryKeys.providers, queryFn: ({ signal }) => getMeetingProviders(signal), enabled: meetingEligible, retry: false, staleTime: 30_000 });
+  const eventMeetingQuery = useQuery({ queryKey: initialEvent ? meetingIntegrationQueryKeys.event(initialEvent.id) : ["meeting-integrations", "event", "new"], queryFn: ({ signal }) => getEventMeeting(initialEvent!.id, signal), enabled: mode === "edit" && meetingEligible && Boolean(initialEvent?.id), retry: false, staleTime: 30_000 });
+  const sessionMeetingsQuery = useQuery({ queryKey: initialEvent ? meetingIntegrationQueryKeys.eventSessions(initialEvent.id) : ["meeting-integrations", "events", "new", "sessions"], queryFn: ({ signal }) => getEventSessionMeetings(initialEvent!.id, signal), enabled: mode === "edit" && meetingEligible && Boolean(initialEvent?.id), retry: false, staleTime: 30_000 });
+  useEffect(() => {
+    if (!meetingEligible) {
+      meetingHydrationKey.current = null;
+      return;
+    }
+    if (mode === "create") {
+      if (!meetingProvidersQuery.data || meetingHydrationKey.current === "create") return;
+      meetingHydrationKey.current = "create";
+      const hasDraftMeeting = Boolean(initialValues.meeting_link || initialValues.meeting_provider);
+      const next = hasDraftMeeting ? initialMeetingValue : defaultEventMeetingConfiguration(meetingProvidersQuery.data);
+      setMeetingValue(next); setInitialMeetingSetting(next);
+      return;
+    }
+    if (!eventMeetingQuery.data || meetingHydrationKey.current === initialEvent?.id) return;
+    meetingHydrationKey.current = initialEvent?.id ?? null;
+    const next: EventMeetingConfigurationValue = { provider: eventMeetingQuery.data.provider ?? null, autoGenerate: eventMeetingQuery.data.auto_generate, manualLink: eventMeetingQuery.data.manual_link ?? "" };
+    setMeetingValue(next); setInitialMeetingSetting(next); setMeetingManualClearConfirmed(false);
+  }, [eventMeetingQuery.data, initialEvent?.id, initialValues.meeting_link, initialValues.meeting_provider, meetingEligible, meetingProvidersQuery.data, mode]);
+  useEffect(() => {
+    if (mode !== "edit" || !sessionMeetingsQuery.data) return;
+    const records: Record<string, SessionMeeting> = {};
+    for (const meeting of sessionMeetingsQuery.data.items) {
+      if (!meeting.session_id) {
+        setSessionMeetingIdentityError("Session meeting settings could not be matched to a session ID. No session meeting settings will be written.");
+        return;
+      }
+      records[meeting.session_id] = meeting;
+    }
+    sessionMeetingRecordsRef.current = records;
+    const next = Object.fromEntries(Object.entries(records).map(([sessionId, meeting]) => [sessionId, sessionMeetingValue(meeting)]));
+    setSessionMeetingValues(next); setInitialSessionMeetingValues(next); setSessionMeetingClearManual({}); setSessionMeetingIdentityError(null);
+  }, [mode, sessionMeetingsQuery.data]);
   useEffect(() => {
     if (mode !== "edit" || !initialEvent || !formConfiguration || historicalCustomValuesHydrated.current) return;
     const valuesByFieldId = new Map(initialEvent.custom_values?.map((entry) => [entry.field_id, entry.value]) ?? []);
@@ -228,10 +288,43 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
     setInitialCustomValues(hydrated);
   }, [formConfiguration, initialEvent, mode]);
   const isCreateBlockedByEnterprise = mode === "create" && !enterpriseId;
+  const pendingMeetingRetry = useRef<{ eventId: string; update: EventMeetingUpdate; createdEvent?: Event } | null>(null);
+  const meetingResourceReady = meetingEligible && (mode === "create" ? Boolean(meetingProvidersQuery.data) : Boolean(eventMeetingQuery.data));
+  const meetingSettingsUpdate = meetingResourceReady ? buildEventMeetingUpdate(mode, meetingValue, meetingInitialRef.current, meetingManualClearConfirmed) : {};
+  const sessionMeetingResourceReady = meetingEligible && (mode === "create" ? Boolean(meetingProvidersQuery.data) : Boolean(sessionMeetingsQuery.data)) && !sessionMeetingIdentityError;
+  const pendingSessionMeetingRetry = useRef<{ eventId: string; updates: Array<{ sessionId: string; update: EventMeetingUpdate }>; createdEvent?: Event } | null>(null);
+  const sessionKey = (session: { id?: string; client_id?: string }) => session.id ?? session.client_id ?? "";
+  const persistSessionMeetingSettings = async (eventId: string, authoritativeSessions: readonly EventSessionRecord[], createdEvent?: Event) => {
+    if (sessionMeetingIdentityError) throw new Error(sessionMeetingIdentityError);
+    const updates: Array<{ sessionId: string; update: EventMeetingUpdate }> = [];
+    for (const [key, value] of Object.entries(sessionMeetingValuesRef.current)) {
+      const draft = valuesRef.current.sessions.find((session) => sessionKey(session) === key);
+      if (!draft) continue;
+      const initial = initialSessionMeetingValuesRef.current[key] ?? { provider: null, autoGenerate: false, manualLink: "" };
+      const update = buildSessionMeetingUpdate(value, initial, sessionMeetingClearManual[key] === true);
+      if (Object.keys(update).length === 0) continue;
+      updates.push({ sessionId: resolvePersistedSessionId(draft, authoritativeSessions), update });
+    }
+    for (let index = 0; index < updates.length; index += 1) {
+      try { await updateEventSessionMeeting(eventId, updates[index].sessionId, updates[index].update); } catch (error) { pendingSessionMeetingRetry.current = { eventId, updates: updates.slice(index), ...(createdEvent ? { createdEvent } : {}) }; throw error; }
+    }
+    setInitialSessionMeetingValues(sessionMeetingValuesRef.current); setSessionMeetingClearManual({});
+  };
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (mode === "edit") { if (!initialEvent) throw new Error("The event could not be loaded."); if (!canEditEvent(initialEvent.status)) throw new Error("This Event cannot be edited in its current lifecycle state."); const sessionsDirty = JSON.stringify(values.sessions) !== JSON.stringify(initialValues.sessions); const configuredFieldKeys = formConfiguration ? configuredCoreKeys(formConfiguration) : undefined; const sessionsField = formConfiguration?.sections.flatMap((section) => section.fields).find((field) => field.source === "core" && (field.core_key === "sessions" || field.stable_key === "sessions")); const sessionsEnabledFields = sessionsField?.composite_config?.enabled_fields; const payload = buildUpdateEventPayload(values, initialValues, locationId, initialLocationId, configuredFieldKeys, sessionsEnabledFields, currencyPolicy ?? undefined); const formVersionId = formConfiguration?.version_id ?? formConfiguration?.configuration_id ?? initialEvent.form_configuration_version_id; if (formVersionId) payload.form_configuration_version_id = formVersionId; if (sessionsDirty && payload.sessions) { const latestEvent = await getEventById(initialEvent.id); payload.sessions = mergeLatestEventSessions(initialValues.sessions, values.sessions, latestEvent.sessions).map((session) => mapSessionForPayload(session, sessionsEnabledFields, values.delivery_mode, initialValues.sessions.find((initialSession) => initialSession.id === session.id))); } if (formConfiguration && JSON.stringify(customValues) !== JSON.stringify(initialCustomValues)) payload.custom_values = formConfiguration.sections.flatMap((section) => section.fields).filter((field) => field.source === "custom").map((field) => { const key = field.stable_key ?? field.id; return { field_id: field.id, value: serializeCustomFieldValue(field, customValues[key] ?? null) }; }); /* Custom values are validated against the linked form version, so field_id must be the exact UUID from formConfiguration. */ const updatedEvent = await updateEvent(initialEvent.id, payload); if (initialEvent.status !== "approved") return updatedEvent; try { return await updateEventStatus(initialEvent.id, { status: "pending_approval" }); } catch (error) { const latestEvent = await getEventById(initialEvent.id).catch(() => null); if (latestEvent?.status === "pending_approval") return latestEvent; await Promise.all([queryClient.invalidateQueries({ queryKey: ["events", "list"] }), queryClient.invalidateQueries({ queryKey: ["events", "detail", initialEvent.id] })]); throw new Error("The event changes were saved, but could not be submitted for Super Admin approval. The event remains approved. Please reload and try again.", { cause: error }); } }
+      if (pendingSessionMeetingRetry.current && pendingSessionMeetingRetry.current.eventId === initialEvent?.id) {
+        const retry = pendingSessionMeetingRetry.current;
+        for (const item of retry.updates) await updateEventSessionMeeting(retry.eventId, item.sessionId, item.update);
+        pendingSessionMeetingRetry.current = null;
+        if (retry.createdEvent) return retry.createdEvent;
+        if (initialEvent?.status === "approved") return updateEventStatus(initialEvent.id, { status: "pending_approval" });
+        return initialEvent;
+      }
+      if (mode === "edit") { if (!initialEvent) throw new Error("The event could not be loaded."); if (!canEditEvent(initialEvent.status)) throw new Error("This Event cannot be edited in its current lifecycle state."); if (pendingMeetingRetry.current?.eventId === initialEvent.id) { await updateEventMeeting(initialEvent.id, pendingMeetingRetry.current.update); pendingMeetingRetry.current = null; if (initialEvent.status !== "approved") return initialEvent; return updateEventStatus(initialEvent.id, { status: "pending_approval" }); } const sessionsDirty = JSON.stringify(values.sessions) !== JSON.stringify(initialValues.sessions); const configuredFieldKeys = formConfiguration ? configuredCoreKeys(formConfiguration) : undefined; const sessionsField = formConfiguration?.sections.flatMap((section) => section.fields).find((field) => field.source === "core" && (field.core_key === "sessions" || field.stable_key === "sessions")); const sessionsEnabledFields = sessionsField?.composite_config?.enabled_fields; const payload = buildUpdateEventPayload(values, initialValues, locationId, initialLocationId, configuredFieldKeys, sessionsEnabledFields, currencyPolicy ?? undefined); const formVersionId = formConfiguration?.version_id ?? formConfiguration?.configuration_id ?? initialEvent.form_configuration_version_id; if (formVersionId) payload.form_configuration_version_id = formVersionId; if (sessionsDirty && payload.sessions) { const latestEvent = await getEventById(initialEvent.id); payload.sessions = mergeLatestEventSessions(initialValues.sessions, values.sessions, latestEvent.sessions).map((session) => mapSessionForPayload(session, sessionsEnabledFields, values.delivery_mode, initialValues.sessions.find((initialSession) => initialSession.id === session.id))); } if (formConfiguration && JSON.stringify(customValues) !== JSON.stringify(initialCustomValues)) payload.custom_values = formConfiguration.sections.flatMap((section) => section.fields).filter((field) => field.source === "custom").map((field) => { const key = field.stable_key ?? field.id; return { field_id: field.id, value: serializeCustomFieldValue(field, customValues[key] ?? null) }; }); /* Custom values are validated against the linked form version, so field_id must be the exact UUID from formConfiguration. */ if (meetingResourceReady) { delete payload.meeting_link; delete payload.meeting_provider; } const updatedEvent = await updateEvent(initialEvent.id, payload); if (meetingResourceReady && Object.keys(meetingSettingsUpdate).length > 0) { try { await updateEventMeeting(initialEvent.id, meetingSettingsUpdate); setInitialMeetingSetting(meetingValueRef.current); setMeetingManualClearConfirmed(false); } catch (error) { pendingMeetingRetry.current = { eventId: initialEvent.id, update: meetingSettingsUpdate }; throw error; } } if (sessionMeetingResourceReady && Object.keys(sessionMeetingValuesRef.current).length > 0) { const authoritativeSessions = await getEventSessions(initialEvent.id); await persistSessionMeetingSettings(initialEvent.id, authoritativeSessions); } if (initialEvent.status !== "approved") return updatedEvent; try { return await updateEventStatus(initialEvent.id, { status: "pending_approval" }); } catch (error) { const latestEvent = await getEventById(initialEvent.id).catch(() => null); if (latestEvent?.status === "pending_approval") return latestEvent; await Promise.all([queryClient.invalidateQueries({ queryKey: ["events", "list"] }), queryClient.invalidateQueries({ queryKey: ["events", "detail", initialEvent.id] })]); throw new Error("The event changes were saved, but could not be submitted for Super Admin approval. The event remains approved. Please reload and try again.", { cause: error }); } }
       if (!tenantId || !enterpriseId) throw new Error("A tenant and enterprise are required.");
+      if (pendingMeetingRetry.current?.createdEvent) { await updateEventMeeting(pendingMeetingRetry.current.eventId, pendingMeetingRetry.current.update); const createdEvent = pendingMeetingRetry.current.createdEvent; pendingMeetingRetry.current = null; return createdEvent; }
+      if (pendingSessionMeetingRetry.current?.createdEvent) { const retry = pendingSessionMeetingRetry.current; for (const item of retry.updates) await updateEventSessionMeeting(retry.eventId, item.sessionId, item.update); pendingSessionMeetingRetry.current = null; return retry.createdEvent; }
+      if (meetingEligible && !meetingResourceReady) throw new Error("Meeting settings are still loading. Please wait and try again.");
       const activeConfiguration = activeFormConfiguration.data;
       const configuredCoreFieldKeys = activeConfiguration
         ? new Set(activeConfiguration.sections.flatMap((section) => section.fields.filter((field) => field.source === "core").map((field) => field.core_key ?? field.stable_key ?? field.id)).filter((key) => !["location", "location_id"].includes(key.replace(/^(core_|custom_)/, "").trim().toLowerCase())))
@@ -240,11 +333,26 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
         ? activeConfiguration.sections.flatMap((section) => section.fields).filter((field) => field.source === "custom").map((field) => { const key = field.stable_key ?? field.id; return { field_id: field.id, value: serializeCustomFieldValue(field, customValues[key] ?? null) }; }).filter((entry) => entry.value !== null)
         : undefined;
       const sessionsField = activeConfiguration?.sections.flatMap((section) => section.fields).find((field) => field.source === "core" && (field.core_key === "sessions" || field.stable_key === "sessions"));
-      return createEvent(buildCreateEventPayload(values, tenantId, enterpriseId, locationId, activeConfiguration?.version_id, configuredCustomValues, configuredCoreFieldKeys, sessionsField?.composite_config?.enabled_fields, currencyPolicy ?? undefined));
+      const createdEvent = await createEvent(buildCreateEventPayload(values, tenantId, enterpriseId, locationId, activeConfiguration?.version_id, configuredCustomValues, configuredCoreFieldKeys, sessionsField?.composite_config?.enabled_fields, currencyPolicy ?? undefined));
+      if (meetingResourceReady) {
+        const meetingUpdate = buildEventMeetingUpdate("create", meetingValueRef.current, meetingInitialRef.current, meetingManualClearConfirmed);
+        try { await updateEventMeeting(createdEvent.id, meetingUpdate); } catch (error) { pendingMeetingRetry.current = { eventId: createdEvent.id, update: meetingUpdate, createdEvent }; throw error; }
+      }
+      if (sessionMeetingResourceReady && Object.keys(sessionMeetingValuesRef.current).length > 0) {
+        const authoritativeSessions = await getEventSessions(createdEvent.id);
+        await persistSessionMeetingSettings(createdEvent.id, authoritativeSessions, createdEvent);
+      }
+      return createdEvent;
     },
     onSuccess: async () => { eventCreateSubmitted.current = true; eventCreateAllowNavigation.current = true; eventCreateSubmissionStarted.current = true; pendingLeaveAction.current = null; setLeaveConfirmationOpen(false); setMediaUploads([]); if (createDraftKey) clearEventCreateDraft(createDraftKey); clearPersistedDateTimeDrafts(); if (!initialEvent) { router.push("/admin/events"); await queryClient.invalidateQueries({ queryKey: ["events", "list"] }); return; } await queryClient.invalidateQueries({ queryKey: ["events", "list"] }); await queryClient.invalidateQueries({ queryKey: ["events", "detail", initialEvent.id] }); router.push(`/admin/events/${initialEvent.id}${initialEvent.status === "approved" ? "?notice=approval-submitted" : ""}`); },
     onError: (error) => { eventCreateSubmissionStarted.current = false; if (error instanceof EventsApiError) { const configuredFields = formConfiguration?.sections.flatMap((section) => section.fields) ?? []; const actionableErrors = Object.fromEntries(Object.entries(error.fieldErrors).map(([fieldKey, messages]) => { const resolvedKey = resolveValidationKey(fieldKey, allFieldOrder) ?? fieldKey; const matchingField = configuredFields.find((field) => [field.core_key, field.stable_key, field.id].some((candidate) => candidate === resolvedKey || candidate === fieldKey)); return [fieldKey, matchingField && messages.some((message) => /invalid format/i.test(message)) ? [getEventFormatError(matchingField, t)] : messages]; })); const displayErrors = normalizeValidationErrors(actionableErrors, allFieldOrder); setErrors((current) => ({ ...current, ...displayErrors })); const firstStructuredItem = error.structuredErrors.find((item) => allFieldOrder.some((field) => resolveValidationKey(item.fieldKey, [field]) === field)); const firstStructuredRoot = firstStructuredItem?.fieldKey; const firstStructuredNested = firstStructuredItem?.nestedPath.filter((part) => part !== "options"); const structuredFocus = firstStructuredRoot && firstStructuredNested?.length ? `${firstStructuredRoot}.${firstStructuredNested.join(".")}` : firstStructuredRoot; const first = structuredFocus ?? firstErrorKey(allFieldOrder, displayErrors) ?? Object.keys(displayErrors).find((key) => displayErrors[key]?.length); if (first) { const sectionIndex = editorSteps.findIndex((_, index) => sectionFields(index).includes(firstStructuredRoot ?? first)); if (sectionIndex >= 0) setActiveStep(sectionIndex); setPendingFocusField(first); } const mappedToField = Boolean(firstStructuredRoot || firstErrorKey(allFieldOrder, displayErrors)); setSubmitError(error.status === 401 || error.status === 403 ? "Your session cannot save this Event. Please sign in again." : mappedToField ? null : "We couldn't save this Event. Please try again."); } else setSubmitError("We couldn't save this Event. Please try again."); },
   });
+  useEffect(() => {
+    if (!saveMutation.isError || !pendingMeetingRetry.current) return;
+    const created = Boolean(pendingMeetingRetry.current.createdEvent);
+    const message = meetingIntegrationErrorMessage(saveMutation.error);
+    setMeetingSettingsError(`${created ? "The Event was created, but" : "The Event changes were saved, but"} meeting settings could not be saved. ${message} Try saving again; the Event will not be created twice.`);
+  }, [saveMutation.error, saveMutation.isError]);
   const update = <Key extends keyof CreateEventFormValues>(key: Key, value: CreateEventFormValues[Key]) => {
     hasUserEditedFormRef.current = true;
     const current = valuesRef.current;
@@ -414,7 +522,7 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
     setPendingFocusField(null);
   }, [activeStep, pendingFocusField]);
   const allErrors = useMemo(() => {
-    const nextErrors = formConfiguration ? validateConfiguredEventForm(formConfiguration, values, customValues, eventCategoriesQuery.data ?? [], mode, (field) => getEventFormatError(field, t)) : validateEventForm(values, mode, taxClassesQuery.data?.require_tax_class === true);
+    const nextErrors = formConfiguration ? validateConfiguredEventForm(formConfiguration, values, customValues, eventCategoriesQuery.data ?? [], mode, (field) => getEventFormatError(field, t), meetingValue.autoGenerate) : validateEventForm(values, mode, taxClassesQuery.data?.require_tax_class === true);
     if (taxClassesQuery.data?.require_tax_class && values.pricing_type === "paid" && !values.tax_class.trim()) {
       nextErrors.tax_class = ["Choose a tax class for this paid Event."];
     }
@@ -424,10 +532,17 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
       currenciesQuery.data ? currencyOptions.map((option) => option.value) : undefined,
     ));
     return nextErrors;
-  }, [currencyOptions, currenciesQuery.data, currencyPolicy, customValues, eventCategoriesQuery.data, formConfiguration, mode, t, taxClassesQuery.data?.require_tax_class, values]);
+  }, [currencyOptions, currenciesQuery.data, currencyPolicy, customValues, eventCategoriesQuery.data, formConfiguration, meetingValue.autoGenerate, mode, t, taxClassesQuery.data?.require_tax_class, values]);
+  const isMeetingDirty = meetingResourceReady && Object.keys(meetingSettingsUpdate).length > 0;
+  const isSessionMeetingDirty = sessionMeetingResourceReady && Object.entries(sessionMeetingValues).some(([key, value]) => {
+    const initial = initialSessionMeetingValues[key] ?? { provider: null, autoGenerate: false, manualLink: "" };
+    return Object.keys(buildSessionMeetingUpdate(value, initial, sessionMeetingClearManual[key] === true)).length > 0;
+  });
   const isDirty = JSON.stringify(values) !== JSON.stringify(initialValues)
     || JSON.stringify(customValues) !== JSON.stringify(initialCustomValues)
     || mediaUploads.length > 0
+    || isMeetingDirty
+    || isSessionMeetingDirty
     || (mode === "create" && JSON.stringify(sessionGenerationRules) !== JSON.stringify(createDefaultSessionGenerationRules));
   useEffect(() => {
     eventCreateDirty.current = isDirty;
@@ -632,6 +747,44 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
   };
   const sectionHasErrors = (index: number) => firstErrorKey(sectionFields(index), displayErrors) !== null;
   const continueToNext = () => { const currentErrors = Object.fromEntries(Object.entries(normalizedAllErrors).filter(([field]) => sectionFields(activeStep).includes(field))); const first = firstErrorKey(sectionFields(activeStep), currentErrors); if (first) { focusError(first, currentErrors); return; } setErrors({}); setActiveStep((current) => Math.min(current + 1, editorSteps.length - 1)); };
+  const onMeetingConfigurationChange = (next: EventMeetingConfigurationValue) => {
+    const previous = meetingValueRef.current;
+    const explicitlyCleared = next.autoGenerate && Boolean(previous.manualLink.trim()) && !next.manualLink;
+    meetingManualClearConfirmed || explicitlyCleared ? setMeetingManualClearConfirmed(true) : setMeetingManualClearConfirmed(false);
+    meetingValueRef.current = next;
+    setMeetingValue(next);
+    update("meeting_provider", next.provider ?? "");
+    update("meeting_link", next.manualLink);
+    setMeetingSettingsError(null);
+  };
+  const meetingSummary: EventMeetingSummary | undefined = meetingEligible ? { ...meetingValue, eligible: true, providerLabel: meetingProviderLabel(meetingValue.provider, meetingProvidersQuery.data), protectedManualLink: isProtectedMeetingLink(meetingValue.manualLink) } : undefined;
+  const configuredMeetingFields = formConfiguration?.sections.flatMap((section) => section.fields).filter((field) => ["meeting_provider", "meeting_link"].includes(field.source === "core" ? field.core_key ?? field.stable_key ?? field.id : field.stable_key ?? field.id)) ?? [];
+  const configuredMeetingProviderField = configuredMeetingFields.find((field) => (field.source === "core" ? field.core_key ?? field.stable_key ?? field.id : field.stable_key ?? field.id) === "meeting_provider");
+  const configuredMeetingLinkField = configuredMeetingFields.find((field) => (field.source === "core" ? field.core_key ?? field.stable_key ?? field.id : field.stable_key ?? field.id) === "meeting_link");
+  const meetingConfigurationNode = meetingEligible ? <EventMeetingConfiguration mode={mode} value={meetingValue} providers={meetingProvidersQuery.data} providersLoading={meetingProvidersQuery.isLoading} providersError={meetingProvidersQuery.isError} persistedProvider={eventMeetingQuery.data?.provider ?? (initialMeetingValue.provider || undefined)} providerFieldLabel={configuredMeetingProviderField?.label} manualLinkFieldLabel={configuredMeetingLinkField?.label} providerRequired={configuredMeetingProviderField?.required} manualLinkRequired={configuredMeetingLinkField?.required} onChange={onMeetingConfigurationChange} error={meetingSettingsError} /> : null;
+  const renderSessionMeeting = (session: { id?: string; client_id?: string; title: string }, _persisted: boolean, source?: { id: string }) => {
+    const key = session.id ?? session.client_id ?? source?.id ?? "";
+    if (!key) return <span className="text-xs text-[#735c1e]">Meeting settings are available after this session is saved.</span>;
+    const persistedMeeting = sessionMeetingRecordsRef.current[key];
+    const value = sessionMeetingValuesRef.current[key] ?? sessionMeetingValue(persistedMeeting);
+    return <EventSessionMeetingControl
+      sessionLabel={session.title || "Untitled session"}
+      value={value}
+      persistedMeeting={persistedMeeting}
+      providers={meetingProvidersQuery.data}
+      providersLoading={meetingProvidersQuery.isLoading}
+      providersError={meetingProvidersQuery.isError}
+      eventProvider={meetingValue.provider}
+      eventStatus={initialEvent?.status ?? "draft"}
+      disabled={Boolean(sessionMeetingIdentityError)}
+      onSave={(next) => {
+        const previous = sessionMeetingValuesRef.current[key] ?? value;
+        const clearManual = next.autoGenerate && Boolean(previous.manualLink.trim()) && !next.manualLink;
+        setSessionMeetingValues((current) => ({ ...current, [key]: next }));
+        setSessionMeetingClearManual((current) => ({ ...current, [key]: clearManual }));
+      }}
+    />;
+  };
   const submit = () => {
     if (mode === "create" && eventCreateSubmissionStarted.current) return;
     if (mode === "edit" && !isDirty) return;
@@ -670,7 +823,7 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
     saveMutation.mutate();
   };
   const mediaProps = { mediaPolicy: mediaPolicyQuery.data, policyError: mediaPolicyQuery.isError ? "Media settings couldn't be loaded. Please try again." : undefined, uploads: mediaUploads, onMediaLinkChange, onMediaAddLink, onMediaRemove, onMediaUpload, onMediaRetry, onMediaUploadRemove };
-  const sharedProps = { values, update, errors: displayErrors, currencyOptions, currencyOptionsLoading: currenciesQuery.isPending, currencyOptionsError: currenciesQuery.isError, onRetryCurrencyOptions: () => void currenciesQuery.refetch(), eventTypes: availableEventTypes, eventTypesLoading: eventTypesQuery.isLoading, eventTypesError: eventTypesQuery.isError, createMode: mode === "create", ...mediaProps, customMediaPreviews, onCustomMediaPreviewChange: addCustomMediaPreview, ...(currencyState ? { currencyState } : {}), ...(mode === "create" ? { sessionGenerationRules, onSessionGenerationRulesChange: updateSessionGenerationRules } : {}) };
+  const sharedProps = { values, update, errors: displayErrors, currencyOptions, currencyOptionsLoading: currenciesQuery.isPending, currencyOptionsError: currenciesQuery.isError, onRetryCurrencyOptions: () => void currenciesQuery.refetch(), eventTypes: availableEventTypes, eventTypesLoading: eventTypesQuery.isLoading, eventTypesError: eventTypesQuery.isError, createMode: mode === "create", meetingConfiguration: meetingConfigurationNode, renderSessionMeeting: meetingEligible ? renderSessionMeeting : undefined, ...mediaProps, customMediaPreviews, onCustomMediaPreviewChange: addCustomMediaPreview, ...(currencyState ? { currencyState } : {}), ...(mode === "create" ? { sessionGenerationRules, onSessionGenerationRulesChange: updateSessionGenerationRules } : {}) };
   const backHref = initialEvent ? `/admin/events/${initialEvent.id}` : "/admin/events";
   const title = mode === "edit" ? "Edit Event" : "Create Event";
 
@@ -690,7 +843,7 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
     return <div className="w-full">
       <header className="flex flex-col gap-4 border-b border-[#edf3f0] pb-6 sm:flex-row sm:items-start sm:justify-between"><div><Link href={backHref} className="text-sm font-semibold text-[#1f6a58]">Back to Event</Link><p className="mt-4 text-xs font-bold uppercase tracking-[0.22em] text-[#7f9d94]">{initialEvent?.status ?? "EVENT"}</p><h1 className="mt-2 text-2xl font-bold text-[#06201c] sm:text-3xl">{title}</h1><p className="mt-2 text-sm text-[#52736a] sm:text-base">{initialEvent?.title}</p></div><Link href={backHref} className="inline-flex h-11 items-center justify-center rounded-full border border-[#d7e5df] px-5 text-sm font-semibold text-[#52736a]">Cancel</Link></header>
       <div className="mt-6 grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]"><nav aria-label="Event editor sections" className="rounded-2xl border border-[#e1ebe6] bg-white p-3 shadow-sm">{editorSteps.map((step, index) => { const hasErrors = sectionHasErrors(index); return <button key={`${step}-${index}`} type="button" aria-current={activeStep === index ? "step" : undefined} aria-label={hasErrors ? `${step}, contains validation errors` : step} onClick={() => selectSection(index)} className={`flex min-w-0 w-full items-start gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold ${hasErrors ? "text-[#b42318]" : activeStep === index ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a] hover:bg-[#f9fcfa]"}`}><span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-current text-xs ${hasErrors ? "bg-[#fff1f0] font-bold" : ""}`}>{hasErrors ? <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-[#b42318]" /> : index + 1}</span><span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{step}</span></button>; })}</nav>
-        <main className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6">{activeStep < configuredSections.length ? <ConfiguredCreateEventSection section={configuredSections[activeStep]} {...sharedProps} customValues={customValues} setCustomValues={updateCustomValues} categories={eventCategoriesQuery.data ?? []} categoriesLoading={eventCategoriesQuery.isLoading} categoriesError={eventCategoriesQuery.isError} allowPastTemporalValues /> : <ConfiguredCreateEventReview configuration={formConfiguration} values={values} customValues={customValues} customMediaPreviews={customMediaPreviews} />}{submitError ? <div role="alert" className="mt-6 rounded-xl border border-[#f3d0cb] bg-[#fff6f5] px-4 py-3 text-sm font-semibold text-[#b42318]">{submitError}</div> : null}
+        <main className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6">{activeStep < configuredSections.length ? <ConfiguredCreateEventSection section={configuredSections[activeStep]} {...sharedProps} customValues={customValues} setCustomValues={updateCustomValues} categories={eventCategoriesQuery.data ?? []} categoriesLoading={eventCategoriesQuery.isLoading} categoriesError={eventCategoriesQuery.isError} allowPastTemporalValues /> : <ConfiguredCreateEventReview configuration={formConfiguration} values={values} customValues={customValues} customMediaPreviews={customMediaPreviews} meetingSummary={meetingSummary} />}{submitError ? <div role="alert" className="mt-6 rounded-xl border border-[#f3d0cb] bg-[#fff6f5] px-4 py-3 text-sm font-semibold text-[#b42318]">{submitError}</div> : null}
           <div className="mt-8 flex flex-col-reverse gap-3 border-t border-[#edf3f0] pt-5 sm:flex-row sm:justify-between">{activeStep > 0 ? <button type="button" onClick={() => setActiveStep((current) => current - 1)} disabled={saveMutation.isPending} className="h-11 rounded-full border border-[#d7e5df] px-5 text-sm font-semibold text-[#52736a] disabled:opacity-50">Back</button> : null}{activeStep === editorSteps.length - 1 ? <button type="button" onClick={submit} disabled={saveMutation.isPending || !isDirty} className="h-11 rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm disabled:opacity-60">{saveMutation.isPending ? "Saving..." : "Save Changes"}</button> : <button type="button" onClick={continueToNext} className="h-11 rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm">Continue</button>}</div>
         </main></div>
     </div>;
@@ -710,7 +863,7 @@ export default function CreateEventScreen({ mode = "create", initialEvent }: Eve
 
   return <div className="w-full"><EventCreateLeaveDialog open={leaveConfirmationOpen} onStay={stayOnEventCreate} onLeave={leaveEventCreate} /><EventCurrencyChangeDialog open={Boolean(pendingCurrencyChange)} targetCurrency={pendingCurrencyChange?.currency} onCancel={cancelCurrencyChange} onConfirm={confirmCurrencyChange} /><header className="flex flex-col gap-4 border-b border-[#edf3f0] pb-6 sm:flex-row sm:items-start sm:justify-between"><div>{mode === "edit" ? <Link href={backHref} className="text-sm font-semibold text-[#1f6a58]">Back to Event</Link> : null}<p className="mt-4 text-xs font-bold uppercase tracking-[0.22em] text-[#7f9d94]">{mode === "edit" ? initialEvent?.status ?? "EVENT" : "DRAFT EVENT"}</p><h1 className="mt-2 text-2xl font-bold text-[#06201c] sm:text-3xl">{title}</h1><p className="mt-2 text-sm text-[#52736a] sm:text-base">{mode === "edit" ? initialEvent?.title : "Build and review a new event for your enterprise."}</p></div><Link href={backHref} onClick={handleCreateLeave} className="inline-flex h-11 items-center justify-center rounded-full border border-[#d7e5df] px-5 text-sm font-semibold text-[#52736a]">Cancel</Link></header>
     {mode === "create" && !activeFormConfiguration.data && (activeFormConfiguration.isLoading || activeFormConfiguration.isError) ? <ActiveEventFormVerification query={activeFormConfiguration} /> : <div className="mt-6 grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]"><nav aria-label="Event editor sections" className="rounded-2xl border border-[#e1ebe6] bg-white p-3 shadow-sm">{editorSteps.map((step, index) => { const hasErrors = sectionHasErrors(index); return <button key={`${step}-${index}`} type="button" aria-current={activeStep === index ? "step" : undefined} aria-label={hasErrors ? `${step}, contains validation errors` : step} onClick={() => selectSection(index)} className={`flex min-w-0 w-full items-start gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold ${hasErrors ? "text-[#b42318]" : activeStep === index ? "bg-[#e8f6ee] text-[#1f6a58]" : "text-[#52736a] hover:bg-[#f9fcfa]"}`}><span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-current text-xs ${hasErrors ? "bg-[#fff1f0] font-bold" : ""}`}>{hasErrors ? <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-[#b42318]" /> : index + 1}</span><span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{step}</span></button>; })}</nav>
-      <main className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6">{mode === "create" && (activeFormConfiguration.isError || !activeFormConfiguration.data) ? <ActiveEventFormVerification query={activeFormConfiguration} /> : null}{mode === "create" && activeFormConfiguration.data && activeStep < configuredSections.length ? <ConfiguredCreateEventSection section={configuredSections[activeStep]} {...sharedProps} customValues={customValues} setCustomValues={updateCustomValues} categories={eventCategoriesQuery.data ?? []} categoriesLoading={eventCategoriesQuery.isLoading} categoriesError={eventCategoriesQuery.isError} /> : null}{mode === "create" && activeFormConfiguration.data && activeStep === configuredSections.length ? <ConfiguredCreateEventReview configuration={activeFormConfiguration.data} values={values} customValues={customValues} customMediaPreviews={customMediaPreviews} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 0 ? <BasicInformationSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 1 ? <ScheduleSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 2 ? <LocationAndHostSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 3 ? <PricingAndTicketsSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 4 ? <CapacityAndRegistrationSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 5 ? <MediaSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 6 ? <AdditionalConfigurationSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 7 ? <ReviewSection values={values} /> : null}{mode === "edit" && activeStep === 0 ? <BasicInformationSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 1 ? <ScheduleSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 2 ? <LocationAndHostSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 3 ? <PricingAndTicketsSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 4 ? <CapacityAndRegistrationSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 5 ? <MediaSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 6 ? <AdditionalConfigurationSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 7 ? <ReviewSection values={values} /> : null}{isCreateBlockedByEnterprise ? <div role="status" className="mt-6 rounded-xl border border-[#eadbb8] bg-[#fffaf0] px-4 py-3 text-sm font-semibold text-[#735c1e]">Creating an Event is unavailable until an Enterprise is linked. The current backend EventCreate contract requires an enterprise_id.</div> : null}{submitError ? <div role="alert" className="mt-6 rounded-xl border border-[#f3d0cb] bg-[#fff6f5] px-4 py-3 text-sm font-semibold text-[#b42318]">{submitError}</div> : null}
+      <main className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6">{mode === "create" && (activeFormConfiguration.isError || !activeFormConfiguration.data) ? <ActiveEventFormVerification query={activeFormConfiguration} /> : null}{mode === "create" && activeFormConfiguration.data && activeStep < configuredSections.length ? <ConfiguredCreateEventSection section={configuredSections[activeStep]} {...sharedProps} customValues={customValues} setCustomValues={updateCustomValues} categories={eventCategoriesQuery.data ?? []} categoriesLoading={eventCategoriesQuery.isLoading} categoriesError={eventCategoriesQuery.isError} /> : null}{mode === "create" && activeFormConfiguration.data && activeStep === configuredSections.length ? <ConfiguredCreateEventReview configuration={activeFormConfiguration.data} values={values} customValues={customValues} customMediaPreviews={customMediaPreviews} meetingSummary={meetingSummary} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 0 ? <BasicInformationSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 1 ? <ScheduleSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 2 ? <LocationAndHostSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 3 ? <PricingAndTicketsSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 4 ? <CapacityAndRegistrationSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 5 ? <MediaSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 6 ? <AdditionalConfigurationSection {...sharedProps} /> : null}{mode === "create" && !activeFormConfiguration.data && activeStep === 7 ? <ReviewSection values={values} meetingSummary={meetingSummary} /> : null}{mode === "edit" && activeStep === 0 ? <BasicInformationSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 1 ? <ScheduleSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 2 ? <LocationAndHostSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 3 ? <PricingAndTicketsSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 4 ? <CapacityAndRegistrationSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 5 ? <MediaSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 6 ? <AdditionalConfigurationSection {...sharedProps} /> : null}{mode === "edit" && activeStep === 7 ? <ReviewSection values={values} meetingSummary={meetingSummary} /> : null}{isCreateBlockedByEnterprise ? <div role="status" className="mt-6 rounded-xl border border-[#eadbb8] bg-[#fffaf0] px-4 py-3 text-sm font-semibold text-[#735c1e]">Creating an Event is unavailable until an Enterprise is linked. The current backend EventCreate contract requires an enterprise_id.</div> : null}{submitError ? <div role="alert" className="mt-6 rounded-xl border border-[#f3d0cb] bg-[#fff6f5] px-4 py-3 text-sm font-semibold text-[#b42318]">{submitError}</div> : null}
         <div className="mt-8 flex flex-col-reverse gap-3 border-t border-[#edf3f0] pt-5 sm:flex-row sm:justify-between">{activeStep > 0 ? <button type="button" onClick={() => setActiveStep((current) => current - 1)} disabled={saveMutation.isPending} className="h-11 rounded-full border border-[#d7e5df] px-5 text-sm font-semibold text-[#52736a] disabled:opacity-50">Back</button> : null}{activeStep === editorSteps.length - 1 ? <button type="button" onClick={submit} disabled={saveMutation.isPending || isCreateBlockedByEnterprise || (mode === "edit" && !isDirty)} className="h-11 rounded-full bg-[#1f6a58] px-5 text-sm font-bold text-white shadow-sm disabled:opacity-60">{saveMutation.isPending ? mode === "edit" ? initialEvent?.status === "approved" ? "Submitting..." : "Saving..." : "Creating..." : mode === "edit" ? initialEvent?.status === "approved" ? "Save & submit for approval" : "Save Changes" : "Create Event"}</button> : <button type="button" onClick={continueToNext} className="h-11 rounded-full bg-[#1f6a58] px-5 py-2.5 text-sm font-bold text-white shadow-sm">Continue</button>}</div>
       </main></div>}</div>;
 }
@@ -741,8 +894,8 @@ function ActiveEventFormVerification({ query }: { query: ReturnType<typeof useAc
   return <aside role="status" className="mb-6 rounded-xl border border-[#cde5db] bg-[#f4faf7] p-4 text-sm text-[#355a51]"><p className="font-bold text-[#06201c]">Active Event Form</p><p className="mt-1 font-semibold text-[#1f6a58]">{query.data.name}</p><dl className="mt-3 grid gap-1 text-xs sm:grid-cols-2"><div><dt className="inline font-semibold">Scope: </dt><dd className="inline">{query.data.scope}</dd></div><div><dt className="inline font-semibold">Version: </dt><dd className="inline">{query.data.version}</dd></div><div><dt className="inline font-semibold">Configuration ID: </dt><dd className="inline break-all">{query.data.configuration_id}</dd></div><div><dt className="inline font-semibold">Version ID: </dt><dd className="inline break-all">{query.data.version_id}</dd></div><div><dt className="inline font-semibold">Sections: </dt><dd className="inline">{query.data.sections.length}</dd></div></dl></aside>;
 }
 
-function validateConfiguredEventForm(configuration: ActiveEventFormConfiguration, values: CreateEventFormValues, customValues: Record<string, string | string[] | boolean | number | null>, categories: readonly EventCategory[], mode: "create" | "edit", getFormatError: (field: ActiveEventFormField) => string): Record<string, string[]> {
-  const errors = validateRequiredConfiguredEventFields(configuration, values, customValues);
+function validateConfiguredEventForm(configuration: ActiveEventFormConfiguration, values: CreateEventFormValues, customValues: Record<string, string | string[] | boolean | number | null>, categories: readonly EventCategory[], mode: "create" | "edit", getFormatError: (field: ActiveEventFormField) => string, autoGenerateMeeting = false): Record<string, string[]> {
+  const errors = validateRequiredConfiguredEventFields(configuration, values, customValues, autoGenerateMeeting);
   if (values.description.length > EVENT_DESCRIPTION_MAX_LENGTH) errors.description = [`Description must be ${EVENT_DESCRIPTION_MAX_LENGTH} characters or fewer.`];
   if (mode === "create" && !values.event_type.trim()) errors.event_type = ["Event Type is required."];
   for (const section of configuration.sections.filter((item) => item.is_enabled)) for (const field of section.fields) {

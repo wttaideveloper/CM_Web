@@ -62,13 +62,13 @@ export function ServiceBookingCancellationRequestsPanel({ enterpriseId, onOpenBo
             {query.isError ? <tr><td colSpan={11} className="px-5 py-12 text-center"><div role="alert" className="mx-auto max-w-lg rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-4 text-sm text-[#8f3b2f]"><p>{serviceBookingCopy.cancellationRequestsError}</p><button type="button" onClick={() => void query.refetch()} className="mt-3 rounded-lg border border-[#d8a7a0] px-3 py-1.5 font-semibold">{serviceBookingCopy.retry}</button></div></td></tr> : null}
             {data && data.items.length === 0 ? <tr><td colSpan={11} className="px-5 py-12 text-center"><p className="text-base font-bold text-[#06201c]">{serviceBookingCopy.emptyCancellationRequestsTitle}</p><p className="mt-2 text-sm text-[#52736a]">{serviceBookingCopy.emptyCancellationRequestsDescription}</p></td></tr> : null}
             {data?.items.map((requestItem) => <tr key={requestItem.id} className="border-t border-[#edf3f0] align-top">
-              <td className="max-w-[190px] break-all px-4 py-4 font-mono text-xs text-[#31594d]">{requestItem.booking_id}</td>
+              <td className="max-w-[190px] break-all px-4 py-4 font-mono text-xs text-[#31594d]">{requestItem.reference || requestItem.booking_id}</td>
               <td className="px-4 py-4 text-[#06201c]">{requestItem.customer.name || requestItem.customer.email || requestItem.customer.user_id || serviceBookingCopy.noValue}</td>
               <td className="px-4 py-4 text-[#06201c]">{requestItem.service_name}</td>
               <td className="px-4 py-4 text-[#06201c]">{requestItem.provider_name || requestItem.provider_id || serviceBookingCopy.noValue}</td>
               <td className="whitespace-nowrap px-4 py-4 text-[#06201c]">{formatServiceBookingAppointment(requestItem.starts_at, requestItem.ends_at, requestItem.timezone)}</td>
               <td className="max-w-[220px] break-words px-4 py-4 text-[#06201c]">{requestItem.reason || serviceBookingCopy.noValue}</td>
-              <td className="whitespace-nowrap px-4 py-4 text-[#06201c]">{formatDateTime(requestItem.requested_at, requestItem.timezone)}</td>
+              <td className="whitespace-nowrap px-4 py-4 text-[#06201c]">{requestItem.requested_at ? formatDateTime(requestItem.requested_at, requestItem.timezone) : serviceBookingCopy.noValue}</td>
               <td className="px-4 py-4 text-[#06201c]">{formatServiceBookingEnum(requestItem.booking_status)}</td>
               <td className="px-4 py-4 text-[#06201c]">{formatServiceBookingEnum(requestItem.payment_status)}{requestItem.refund_status ? <span className="block text-xs text-[#52736a]">Refund: {formatServiceBookingEnum(requestItem.refund_status)}</span> : null}</td>
               <td className="px-4 py-4"><button type="button" onClick={() => onOpenBooking(requestItem.booking_id)} className="font-semibold text-[#1f6a58] underline">{serviceBookingCopy.viewDetails}</button></td>

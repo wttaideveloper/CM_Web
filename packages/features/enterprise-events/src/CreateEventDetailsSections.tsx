@@ -11,7 +11,7 @@ import { formatTimeZoneLabel } from "./event-detail-formatters";
 
 type UpdateForm = <Key extends keyof CreateEventFormValues>(key: Key, value: CreateEventFormValues[Key]) => void;
 
-type SectionProps = { values: CreateEventFormValues; update: UpdateForm; errors: Record<string, string[]>; eventTypes?: readonly EventTypeDefinition[]; eventTypesLoading?: boolean; eventTypesError?: boolean };
+type SectionProps = { values: CreateEventFormValues; update: UpdateForm; errors: Record<string, string[]>; eventTypes?: readonly EventTypeDefinition[]; eventTypesLoading?: boolean; eventTypesError?: boolean; meetingConfiguration?: React.ReactNode };
 
 const inputClass = "mt-1.5 h-11 w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3 text-sm font-normal text-[#06201c] outline-none focus:border-[#1f6a58]";
 const labelClass = "block text-sm font-semibold text-[#06201c]";
@@ -50,14 +50,14 @@ export function ScheduleSection({ values, update, errors }: SectionProps) {
 }
 
 /** Renders the Event venue and host details. */
-export function LocationAndHostSection({ values, update, errors }: SectionProps) {
+export function LocationAndHostSection({ values, update, errors, meetingConfiguration }: SectionProps) {
   const meetingFieldsApplicable = isDeliveryFieldApplicable("meeting_link", values.delivery_mode);
   const venueRequired = values.delivery_mode !== "online";
   return <section className="space-y-5"><SectionHeading title={`Venue & Host${venueRequired ? " *" : ""}`} description="Describe the venue and the event host." />
     <label className={labelClass}>Delivery mode<select value={values.delivery_mode} className={inputClass} disabled><option value={values.delivery_mode}>{values.delivery_mode === "in_person" ? "In person" : values.delivery_mode}</option></select></label>
     <div className="grid gap-4 md:grid-cols-2"><TextField label="Venue name" field="venue_name" values={values} update={update} errors={errors} required={venueRequired} placeholder="e.g. Main Hall" /><TextField label="City" field="venue_city" values={values} update={update} errors={errors} required={venueRequired} placeholder="e.g. Chennai" /></div>
     <TextField label="Venue address" field="venue_address" values={values} update={update} errors={errors} required={venueRequired} placeholder="e.g. 123 Park Street" />
-    {meetingFieldsApplicable ? <div className="grid gap-4 md:grid-cols-2"><TextField label="Meeting provider (optional)" field="meeting_provider" values={values} update={update} errors={errors} /><TextField label="Meeting link (optional)" field="meeting_link" values={values} update={update} errors={errors} type="url" /></div> : null}
+    {meetingFieldsApplicable ? meetingConfiguration ?? <div className="grid gap-4 md:grid-cols-2"><TextField label="Meeting provider (optional)" field="meeting_provider" values={values} update={update} errors={errors} /><TextField label="Meeting link (optional)" field="meeting_link" values={values} update={update} errors={errors} type="url" /></div> : null}
   </section>;
 }
 

@@ -19,7 +19,7 @@ import { getTaxClassCatalog, listCurrencies } from "@ihp/commerce";
 import { getServiceById, updateService } from "../services/service.service";
 import { getServiceBookingSettings, type ServiceBookingSettings } from "../service-booking-operations.service";
 import { getServiceMeetingSettings, updateServiceMeetingSettings } from "../service-meeting.service";
-import { SERVICE_MEETING_PROVIDERS, type ServiceMeetingSettings, type ServiceMeetingSettingsUpdate } from "../service-meeting.models";
+import { isServiceMeetingProvider, type ServiceMeetingSettings, type ServiceMeetingSettingsUpdate } from "../service-meeting.models";
 import {
   buildServiceAvailabilityImpactChange,
   getServiceAvailabilityImpact,
@@ -63,6 +63,7 @@ import type {
   ServiceEditScreenProps,
   ServiceProviderOption,
 } from "../types/service-screen-config.types";
+import { ServiceMeetingConfiguration, useServiceMeetingProviders } from "./ServiceMeetingConfiguration";
 
 type ServiceAttributeRow = {
   id?: string;
@@ -239,6 +240,7 @@ export default function ServiceEditScreen({
   listHref = "/services",
   detailHrefBase = "/services",
   providerOptionsLoader,
+  meetingProvidersLoader,
   enterpriseLocationsLoader = getEnterpriseLocations,
   serviceApiBase,
   serviceUploadsApiPath,
@@ -314,6 +316,8 @@ export default function ServiceEditScreen({
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const meetingProvidersQuery = useServiceMeetingProviders(meetingProvidersLoader);
+
   const availabilitySchedule = buildServiceAvailabilitySchedule(weekdays);
   const scheduleChanged = hasServiceAvailabilityScheduleChanged(
     initialAvailabilitySchedule,
@@ -347,10 +351,11 @@ export default function ServiceEditScreen({
   const serviceDurationError = validateServiceDuration(duration);
   const cancellationRulesValidation = validateCancellationRules(cancellationRules);
   const deliveryModeError = validateServiceDeliveryMode(deliveryMode);
+  const isVirtualMeetingMode = isVirtualDeliveryMode(deliveryMode);
   const meetingUrlError = validateMeetingUrl(meetingUrl);
   const meetingProviderError = validateMeetingProvider(meetingProvider);
   const meetingInstructionsError = validateMeetingInstructions(meetingInstructions);
-  const meetingConfigurationError = meetingUrlError || meetingProviderError || meetingInstructionsError;
+  const meetingConfigurationError = isVirtualMeetingMode ? meetingUrlError || meetingProviderError || meetingInstructionsError : null;
 
   async function fetchLocations(enterpriseId: string, nextLocationId?: string | null) {
     if (!enterpriseId) {
@@ -718,7 +723,7 @@ export default function ServiceEditScreen({
     const meetingSettingsUpdate: ServiceMeetingSettingsUpdate = {};
 
     if (canEditServiceMeetingSettings && isVirtualDeliveryMode(deliveryMode) && serviceMeetingSettings) {
-      const nextProvider = optionalText(meetingProvider) ?? null;
+      const nextProvider = isServiceMeetingProvider(meetingProvider) ? meetingProvider : null;
       const nextManualLink = optionalText(meetingUrl) ?? null;
       const nextManualPasscode = optionalText(meetingPasscode) ?? null;
       const nextManualInstructions = optionalText(meetingInstructions) ?? null;
@@ -1176,22 +1181,28 @@ export default function ServiceEditScreen({
               <textarea value={venueInstructions} onChange={(event) => setVenueInstructions(event.target.value)} disabled={!bookingSettingsLoaded} className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none focus:border-[#1f6a58] disabled:opacity-60" />
             </label>
           ) : null}
-          {deliveryMode === "virtual" || deliveryMode === "hybrid" ? (
-            <div className="grid gap-4 rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4 md:col-span-2 md:grid-cols-2">
-              <label className="block"><FieldLabel>Meeting Provider</FieldLabel><select value={meetingProvider} onChange={(event) => setMeetingProvider(event.target.value)} disabled={!canEditServiceMeetingSettings || !bookingSettingsLoaded || !serviceMeetingSettingsLoaded} className={inputClass()}><option value="">No provider</option>{SERVICE_MEETING_PROVIDERS.map((provider) => <option key={provider} value={provider}>{provider === "google_meet" ? "Google Meet" : provider === "zoom" ? "Zoom" : "Microsoft Teams"}</option>)}</select>{hasAttemptedSubmit && meetingProviderError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingProviderError}</p> : null}</label>
-              <label className="block"><FieldLabel>Meeting URL</FieldLabel><input value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} disabled={!canEditServiceMeetingSettings || !bookingSettingsLoaded || !serviceMeetingSettingsLoaded} className={inputClass()} type="url" />{hasAttemptedSubmit && meetingUrlError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingUrlError}</p> : null}</label>
-              <label className="block"><FieldLabel>Meeting Passcode</FieldLabel><input value={meetingPasscode} onChange={(event) => setMeetingPasscode(event.target.value)} disabled={!canEditServiceMeetingSettings || !bookingSettingsLoaded || !serviceMeetingSettingsLoaded} className={inputClass()} /></label>
-              <label className="block md:col-span-2"><FieldLabel>Meeting Instructions</FieldLabel><textarea value={meetingInstructions} onChange={(event) => setMeetingInstructions(event.target.value)} disabled={!canEditServiceMeetingSettings || !bookingSettingsLoaded || !serviceMeetingSettingsLoaded} className="mt-1.5 min-h-24 w-full resize-none rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 py-3 text-sm text-[#06201c] outline-none focus:border-[#1f6a58] disabled:opacity-60" />{hasAttemptedSubmit && meetingInstructionsError ? <p className="mt-1.5 text-xs font-semibold text-[#b42318]" role="alert">{meetingInstructionsError}</p> : null}</label>
-              <label className="flex items-start gap-3 md:col-span-2">
-                <input type="checkbox" checked={meetingAutoGenerate} onChange={(event) => setMeetingAutoGenerate(event.target.checked)} disabled={!canEditServiceMeetingSettings || !bookingSettingsLoaded || !serviceMeetingSettingsLoaded} className="mt-1 h-4 w-4 rounded border-[#b8cec5] text-[#1f6a58] focus:ring-[#1f6a58] disabled:opacity-60" />
-                <span><FieldLabel>Automatic meeting generation</FieldLabel><span className="mt-1 block text-xs leading-5 text-[#52736a]">Uses the configured Enterprise provider when available. Existing booking meetings are not changed.</span></span>
-              </label>
-              {serviceMeetingSettingsLoaded && serviceMeetingSettings ? <p className="text-xs text-[#52736a] md:col-span-2">Connection: {serviceMeetingSettings.connection_status}. Shared per slot: {serviceMeetingSettings.shared_per_slot ? "yes" : "no"}. Failed upcoming meetings: {serviceMeetingSettings.failed_upcoming}.</p> : null}
-              {!canEditServiceMeetingSettings ? <p className="text-xs font-semibold text-[#52736a] md:col-span-2">Meeting settings are read-only for this role.</p> : null}
-              {serviceMeetingSettingsError ? <p className="text-xs font-semibold text-[#b42318] md:col-span-2" role="alert">{serviceMeetingSettingsError}</p> : null}
-              {!meetingUrl.trim() ? <p className="text-xs text-[#b7791f] md:col-span-2">No meeting URL is configured. The link is entered manually and reused for bookings; saving without one is allowed.</p> : null}
-            </div>
-          ) : null}
+          <ServiceMeetingConfiguration
+            deliveryMode={deliveryMode}
+            autoGenerate={meetingAutoGenerate}
+            meetingProvider={meetingProvider}
+            meetingUrl={meetingUrl}
+            meetingPasscode={meetingPasscode}
+            meetingInstructions={meetingInstructions}
+            providers={meetingProvidersQuery.data}
+            providersPending={meetingProvidersQuery.isPending}
+            providersError={meetingProvidersQuery.error}
+            serviceSettings={serviceMeetingSettings}
+            serviceSettingsLoaded={serviceMeetingSettingsLoaded && bookingSettingsLoaded}
+            serviceSettingsError={serviceMeetingSettingsError}
+            canEdit={canEditServiceMeetingSettings}
+            allowAutomaticGeneration
+            hasAttemptedSubmit={hasAttemptedSubmit}
+            onAutoGenerateChange={setMeetingAutoGenerate}
+            onMeetingProviderChange={setMeetingProvider}
+            onMeetingUrlChange={setMeetingUrl}
+            onMeetingPasscodeChange={setMeetingPasscode}
+            onMeetingInstructionsChange={setMeetingInstructions}
+          />
           <label className="block">
             <FieldLabel>Package Price</FieldLabel>
             <input

@@ -10,6 +10,7 @@ import {
   buildPlatformCalendarSyncStatusUrl,
   getPlatformCalendarSyncOverview,
   getPlatformCalendarSyncItems,
+  normalizePlatformCalendarSyncItems,
   normalizePlatformCalendarSyncInvites,
   normalizePlatformCalendarSyncOverview,
   normalizePlatformCalendarSyncStatus,
@@ -63,13 +64,44 @@ describe("Platform Calendar Sync monitoring contract", () => {
 
   it("normalizes tenant invitation records and preserves nullable failure fields", () => {
     const response = normalizePlatformCalendarSyncInvites({
-      items: [{ id: "invite-1", recipient_email: "customer@example.test", method: "REQUEST", sequence: 1, resource_type: "service_booking", resource_id: "booking-1", scope: "business", status: "sent", attempts: 1, last_error: null, sent_at: timestamp, created_at: timestamp }],
+      items: [
+        { id: "invite-1", recipient_email: "customer@example.test", method: "REQUEST", sequence: 1, resource_type: "service_booking", resource_id: "booking-1", scope: null, status: "sent", attempts: 1, last_error: null, sent_at: timestamp, created_at: timestamp },
+        { id: "invite-2", recipient_email: "customer@example.test", method: "CANCEL", sequence: 2, resource_type: "service_booking", resource_id: "booking-1", scope: null, status: "sent", attempts: 0, last_error: null, sent_at: null, created_at: timestamp },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 50,
+    });
+    expect(response.items.map((invite) => invite.method)).toEqual(["REQUEST", "CANCEL"]);
+    expect(response.items[0]?.scope).toBeNull();
+    expect(response.items[1]?.sent_at).toBeNull();
+    expect(() => normalizePlatformCalendarSyncInvites({ items: [{ method: "UNKNOWN" }], total: 1, page: 1, page_size: 50 })).toThrow(/invitation/);
+  });
+
+  it("accepts a populated synchronization history item with nullable scope and failure fields", () => {
+    const response = normalizePlatformCalendarSyncItems({
+      items: [{
+        id: "44444444-4444-4444-8444-444444444444",
+        resource_type: "event",
+        resource_id: "55555555-5555-4555-8555-555555555555",
+        scope: null,
+        title: "Google Calendar event",
+        starts_at: timestamp,
+        provider: "google",
+        external_id: "google-event-1",
+        status: "synced",
+        attempts: 0,
+        last_error: null,
+        synced_at: timestamp,
+        updated_at: timestamp,
+      }],
       total: 1,
       page: 1,
       page_size: 50,
     });
-    expect(response.items[0]?.last_error).toBeNull();
-    expect(() => normalizePlatformCalendarSyncInvites({ items: [{ method: "UNKNOWN" }], total: 1, page: 1, page_size: 50 })).toThrow(/invitation/);
+
+    expect(response.items[0]).toMatchObject({ resource_type: "event", scope: null, status: "synced", attempts: 0, last_error: null });
+    expect(() => normalizePlatformCalendarSyncItems({ items: [{ ...response.items[0], scope: "" }], total: 1, page: 1, page_size: 50 })).toThrow(/scope/);
   });
 
   it("serializes only documented routes and tenant-scoped filters", () => {

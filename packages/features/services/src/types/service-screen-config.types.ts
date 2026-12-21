@@ -2,6 +2,7 @@ import type { EnterpriseDto, EnterpriseLocationDto } from "@ihp/enterprises";
 import type { ReactNode } from "react";
 
 import type { PaginatedServiceList } from "./service.types";
+import type { ServiceMeetingProvidersLoader } from "../service-meeting.models";
 
 export type ServiceMode = "super-admin" | "enterprise-admin";
 export type EnterpriseOptionsLoader = () => Promise<EnterpriseDto[]>;
@@ -81,6 +82,7 @@ export type ServiceCreateScreenProps = {
   enterpriseName?: string;
   tenantId?: string;
   providerOptionsLoader?: ServiceProviderOptionsLoader;
+  meetingProvidersLoader?: ServiceMeetingProvidersLoader;
   enterprisesLoader?: EnterpriseOptionsLoader;
   enterpriseLocationsLoader?: EnterpriseLocationsLoader;
   /** Optional server-side API base used by an application-specific BFF. */
@@ -109,6 +111,7 @@ export type ServiceEditScreenProps = {
   listHref?: string;
   detailHrefBase?: string;
   providerOptionsLoader?: ServiceProviderOptionsLoader;
+  meetingProvidersLoader?: ServiceMeetingProvidersLoader;
   enterpriseLocationsLoader?: EnterpriseLocationsLoader;
   /** Optional server-side API base used by an application-specific BFF. */
   serviceApiBase?: string;

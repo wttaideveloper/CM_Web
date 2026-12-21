@@ -77,6 +77,33 @@ export function toConnectSources(origins: readonly (string | undefined)[]): stri
 }
 
 /**
+ * Accepts a configured public HTTPS origin only when it is a bare origin.
+ * Paths, credentials, query strings, fragments, ports, wildcards and other
+ * schemes are rejected so a deployment typo cannot broaden a CSP policy.
+ */
+export function resolveConfiguredHttpsOrigin(value: string | undefined): string | undefined {
+  const candidate = value?.trim();
+  if (!candidate) return undefined;
+  try {
+    const url = new URL(candidate);
+    const authority = candidate.slice("https://".length).split("/", 1)[0] ?? "";
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.hostname.includes("*") ||
+      authority.includes(":") ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    ) return undefined;
+    return url.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Builds the Content-Security-Policy header value.
  *
  * Script execution is limited to same-origin files and nonce-bearing scripts

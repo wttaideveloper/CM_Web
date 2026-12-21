@@ -2,6 +2,7 @@ export { default as ServicesListScreen } from "./screens/ServicesListScreen";
 export { default as ServiceCreateScreen } from "./screens/ServiceCreateScreen";
 export { default as ServiceDetailsScreen } from "./screens/ServiceDetailsScreen";
 export { default as ServiceEditScreen } from "./screens/ServiceEditScreen";
+export { ServiceMeetingConfiguration, useServiceMeetingProviders } from "./screens/ServiceMeetingConfiguration";
 export { default as ServiceBookingManagementScreen } from "./screens/ServiceBookingManagementScreen";
 export { ServiceBookingCalendarPanel } from "./screens/ServiceBookingCalendarPanel";
 export { default as ProviderMyServicesScreen } from "./screens/ProviderMyServicesScreen";

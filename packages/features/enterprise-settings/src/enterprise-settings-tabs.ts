@@ -1,9 +1,10 @@
-export const ENTERPRISE_SETTINGS_TABS = ["general", "calendar", "meetings"] as const;
+export const ENTERPRISE_SETTINGS_TABS = ["general", "calendar", "meetings", "tax-currency"] as const;
 
 export type EnterpriseSettingsTab = (typeof ENTERPRISE_SETTINGS_TABS)[number];
 
-export function getEnterpriseSettingsTab(value: string | null | undefined): EnterpriseSettingsTab {
+export function getEnterpriseSettingsTab(value: string | null | undefined, taxCurrencyAvailable = false): EnterpriseSettingsTab {
   if (value === "calendar" || value === "meetings") return value;
+  if (value === "tax-currency" && taxCurrencyAvailable) return value;
   return "general";
 }
 

@@ -31,6 +31,7 @@ import {
 
 type EnterpriseAdminLayoutProps = {
   children: ReactNode;
+  enterpriseReady?: boolean;
   profileHref: string;
   messagesHref?: string;
   notificationsHref?: string;
@@ -146,6 +147,7 @@ function Brand({ roleLabel }: { roleLabel: string }) {
 
 export function EnterpriseAdminLayout({
   children,
+  enterpriseReady = true,
   profileHref,
   messagesHref,
   notificationsHref,
@@ -170,6 +172,7 @@ export function EnterpriseAdminLayout({
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const [notificationActionFailed, setNotificationActionFailed] = useState(false);
+  const showEnterpriseChrome = enterpriseReady;
 
   useEffect(() => {
     document.body.style.overflow = mobileSidebarOpen ? "hidden" : "";
@@ -256,9 +259,10 @@ export function EnterpriseAdminLayout({
 
   return (
     <AppFrame
-      sidebar={<SidebarFrame desktopContent={sidebarContent()} mobileHeader={<><p className="text-sm font-bold text-[#06201c]">Menu</p><button type="button" onClick={() => setMobileSidebarOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f4faf7]" aria-label="Close sidebar"><svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button></>} mobileContent={sidebarContent(() => setMobileSidebarOpen(false))} mobileOpen={mobileSidebarOpen} onMobileSidebarClose={() => setMobileSidebarOpen(false)} />}
-      header={<HeaderFrame headerRef={headerRef} left={<><button type="button" onClick={() => setMobileSidebarOpen((current) => !current)} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] lg:hidden" aria-label="Open menu"><svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button><Brand roleLabel={headerRoleLabel} /></>} right={<div className="flex items-center gap-2 sm:gap-3">
-        {notificationsHref ? (
+      sidebar={showEnterpriseChrome ? <SidebarFrame desktopContent={sidebarContent()} mobileHeader={<><p className="text-sm font-bold text-[#06201c]">Menu</p><button type="button" onClick={() => setMobileSidebarOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f4faf7]" aria-label="Close sidebar"><svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button></>} mobileContent={sidebarContent(() => setMobileSidebarOpen(false))} mobileOpen={mobileSidebarOpen} onMobileSidebarClose={() => setMobileSidebarOpen(false)} /> : null}
+      sidebarVisible={showEnterpriseChrome}
+      header={<HeaderFrame headerRef={headerRef} left={<>{showEnterpriseChrome ? <button type="button" onClick={() => setMobileSidebarOpen((current) => !current)} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] lg:hidden" aria-label="Open menu"><svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button> : null}<Brand roleLabel={headerRoleLabel} /></>} right={<>
+        {showEnterpriseChrome && notificationsHref ? (
           <div className="relative">
             <button type="button" onClick={() => setOpenMenu((current) => current === "notifications" ? null : "notifications")} className="relative flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label="Notifications" title="Notifications" aria-expanded={openMenu === "notifications"}>
               <BellIcon />
@@ -316,10 +320,10 @@ export function EnterpriseAdminLayout({
             </div>
           </div>
         ) : null}
-        {messagesHref ? <Link href={messagesHref} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label="Messages" title="Messages"><MessageIcon /></Link> : null}
-        <div className="relative"><button type="button" onClick={() => setOpenMenu((current) => current === "settings" ? null : "settings")} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label="Settings" aria-expanded={openMenu === "settings"}><HeaderSettingsIcon /></button><div className={`absolute right-0 top-[calc(100%+10px)] w-64 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "settings" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}><Link href="/admin/settings" onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>Account Settings</span><ChevronRightIcon /></Link>{["Platform Preferences", "Billing Settings", "Integrations"].map((label) => <button key={label} type="button" disabled aria-disabled="true" className="flex w-full cursor-not-allowed items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#52736a] opacity-60"><span>{label}</span><ChevronRightIcon /></button>)}</div></div>
-        <div className="relative"><button type="button" onClick={() => setOpenMenu((current) => current === "profile" ? null : "profile")} className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e8f6ee] font-bold text-[#1f6a58] hover:bg-[#def0e7]" aria-label="Profile" aria-expanded={openMenu === "profile"}>{getInitials(user?.fullName, user?.email)}</button><div className={`absolute right-0 top-[calc(100%+10px)] w-60 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "profile" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}><Link href={profileHref} onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>View Profile</span><ChevronRightIcon /></Link><Link href="/admin/enterprise" onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>My Enterprise</span><ChevronRightIcon /></Link><button type="button" disabled aria-disabled="true" className="flex w-full cursor-not-allowed items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#52736a] opacity-60"><span>Help Center</span><ChevronRightIcon /></button><button type="button" onClick={() => { closeMenu(); void onLogout(); }} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>Logout</span><ChevronRightIcon /></button></div></div>
-      </div>} />}
+        {showEnterpriseChrome && messagesHref ? <Link href={messagesHref} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label="Messages" title="Messages"><MessageIcon /></Link> : null}
+        {showEnterpriseChrome ? <div className="relative"><button type="button" onClick={() => setOpenMenu((current) => current === "settings" ? null : "settings")} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label="Settings" aria-expanded={openMenu === "settings"}><HeaderSettingsIcon /></button><div className={`absolute right-0 top-[calc(100%+10px)] w-64 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "settings" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}><Link href="/admin/settings" onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>Account Settings</span><ChevronRightIcon /></Link>{["Platform Preferences", "Billing Settings", "Integrations"].map((label) => <button key={label} type="button" disabled aria-disabled="true" className="flex w-full cursor-not-allowed items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#52736a] opacity-60"><span>{label}</span><ChevronRightIcon /></button>)}</div></div> : null}
+        <div className="relative"><button type="button" onClick={() => setOpenMenu((current) => current === "profile" ? null : "profile")} className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e8f6ee] font-bold text-[#1f6a58] hover:bg-[#def0e7]" aria-label="Profile" aria-expanded={openMenu === "profile"}>{getInitials(user?.fullName, user?.email)}</button><div className={`absolute right-0 top-[calc(100%+10px)] w-60 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "profile" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}><Link href={profileHref} onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>View Profile</span><ChevronRightIcon /></Link>{showEnterpriseChrome ? <Link href="/admin/enterprise" onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>My Enterprise</span><ChevronRightIcon /></Link> : null}<button type="button" disabled aria-disabled="true" className="flex w-full cursor-not-allowed items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#52736a] opacity-60"><span>Help Center</span><ChevronRightIcon /></button><button type="button" onClick={() => { closeMenu(); void onLogout(); }} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]"><span>Logout</span><ChevronRightIcon /></button></div></div>
+      </>} />}
     >
       {notificationActionFailed ? (
         <p

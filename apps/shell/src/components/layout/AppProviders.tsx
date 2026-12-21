@@ -55,7 +55,11 @@ export function RealtimeCompatibilityProviders({ children }: { children: ReactNo
   const content = (
     <AuthProvider>
       <ChatAuthProvider>
-        <AdminSocketProvider>{children}</AdminSocketProvider>
+        <AdminSocketProvider>
+          <TenantProvider>
+            <CurrentEnterpriseProvider>{children}</CurrentEnterpriseProvider>
+          </TenantProvider>
+        </AdminSocketProvider>
       </ChatAuthProvider>
     </AuthProvider>
   );

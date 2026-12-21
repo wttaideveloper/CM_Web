@@ -41,6 +41,7 @@ vi.mock("./ServiceBookingCancellationDecisionControls", () => ({
 const request = (id: string, status: "pending" | "approved" | "rejected" = "pending"): ServiceBookingCancellationRequest => ({
   id,
   booking_id: `booking-${id}`,
+  reference: `BK-${id}`,
   customer: { user_id: `customer-${id}`, name: "Customer", email: null, phone: null },
   service_id: "service-1",
   service_name: "Consultation",
