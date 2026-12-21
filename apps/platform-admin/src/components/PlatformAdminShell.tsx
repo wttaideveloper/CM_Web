@@ -87,6 +87,8 @@ const platformOwnedNavigationRoutes = new Set([
   "/profile",
   "/account-settings",
   "/building-pages",
+  "/physician-setup",
+  "/physician-applications",
 ]);
 
 export default function PlatformAdminShell({ children }: { children: ReactNode }) {

@@ -6,6 +6,8 @@ const platformAdminSafeReturnPrefixes = [
   "/workflow-builder-new",
   "/dashboard",
   "/approval-queue",
+  "/physician-applications",
+  "/physician-setup",
   "/tenant-applications",
   "/onboarding-forms",
   "/form-configurations",
@@ -32,7 +34,7 @@ const platformAdminSafeReturnPrefixes = [
   "/commerce",
 ] as const;
 
-const shellSafeReturnPrefixes = ["/admin", "/trainings", "/training-forms"] as const;
+const shellSafeReturnPrefixes = ["/admin", "/onboarding", "/trainings", "/training-forms"] as const;
 
 const safePlatformQueryParamsByRoute = [
   { prefix: "/blog-approval-queue", params: ["post_id"] },

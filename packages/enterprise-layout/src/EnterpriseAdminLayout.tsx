@@ -20,7 +20,7 @@ import {
   notificationReason,
   resolveNotificationTarget,
 } from "@ihp/realtime";
-import { getEnterpriseHeaderRoleLabel, getEnterpriseSidebarRoleLabel, resolveEnterprisePortalRole } from "@ihp/auth";
+import { getEnterpriseHeaderRoleLabel, getEnterpriseSidebarRoleLabel, isInternalUserRole, resolveEnterprisePortalRole } from "@ihp/auth";
 import { AppFrame, HeaderFrame, SidebarFrame } from "@ihp/ui";
 
 import {
@@ -161,6 +161,9 @@ export function EnterpriseAdminLayout({
 }: EnterpriseAdminLayoutProps) {
   const pathname = usePathname();
   const portalRole = resolveEnterprisePortalRole(user?.tenantRole);
+  const notificationScope = isInternalUserRole(user?.tenantRole)
+    ? "provider"
+    : "enterprise";
   const sidebarRoleLabel = getEnterpriseSidebarRoleLabel(portalRole);
   const headerRoleLabel = getEnterpriseHeaderRoleLabel(portalRole);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -208,7 +211,7 @@ export function EnterpriseAdminLayout({
   const handleNotificationClick = (item: (typeof displayNotifications)[number]) => {
     setNotificationActionFailed(false);
     const target = (messagesHref ? getGroupChatNotificationTarget(item, messagesHref) : null)
-      ?? resolveNotificationTarget(item, "enterprise");
+      ?? resolveNotificationTarget(item, notificationScope);
     if (target) {
       closeMenu();
       if (onNotificationNavigate) onNotificationNavigate(target);

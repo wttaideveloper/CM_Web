@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ShellI18nProvider from "@/i18n/ShellI18nProvider";
 import SuperAdminPasswordResetFlow from "@/components/auth/SuperAdminPasswordResetFlow";
+import { ROUTE_PATHS } from "@/routing/route-ownership";
 import {
   buildAuthCallbackPath,
   getEnterpriseAdminAppOrigin,
@@ -23,10 +24,17 @@ function LoginPageContent() {
   const { t } = useTranslation("shell");
   const searchParams = useSearchParams();
   const { authenticated, isLoading } = useAuth();
+  const returnTo = searchParams.get("return_to");
+  const enterpriseAdminReturnUrl = getSafeEnterpriseAdminReturnUrl(returnTo);
+  const platformAdminReturnUrl = getSafePlatformAdminReturnUrl(returnTo);
+  const shellReturnPath = getSafeShellReturnPath(returnTo);
+  const registrationHref =
+    shellReturnPath === ROUTE_PATHS.public.individualProviderOnboarding
+      ? `${ROUTE_PATHS.public.auth.register}?return_to=${encodeURIComponent(shellReturnPath)}&provider_signup=individual`
+      : ROUTE_PATHS.public.auth.register;
   const [loginType, setLoginType] = useState<"super-admin" | "admin">(() =>
-    // A return_to aimed at the Enterprise Admin app means the visitor is an
-    // enterprise owner/staff member, so land them on the Enterprise tab.
-    getSafeEnterpriseAdminReturnUrl(searchParams.get("return_to"))
+    enterpriseAdminReturnUrl ||
+    shellReturnPath === ROUTE_PATHS.public.individualProviderOnboarding
       ? "admin"
       : "super-admin",
   );
@@ -37,13 +45,6 @@ function LoginPageContent() {
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [superAdminResetOpen, setSuperAdminResetOpen] = useState(false);
-  const enterpriseAdminReturnUrl = getSafeEnterpriseAdminReturnUrl(
-    searchParams.get("return_to"),
-  );
-  const platformAdminReturnUrl = getSafePlatformAdminReturnUrl(
-    searchParams.get("return_to"),
-  );
-  const shellReturnPath = getSafeShellReturnPath(searchParams.get("return_to"));
   const crossAppReturnUrl = enterpriseAdminReturnUrl ?? platformAdminReturnUrl;
   const isSuperAdmin = loginType === "super-admin";
 
@@ -131,6 +132,15 @@ function LoginPageContent() {
         }
 
         handleWebPortalLogin();
+        return;
+      }
+
+      if (shellReturnPath) {
+        const callbackPath = buildAuthCallbackPath(shellReturnPath);
+        startLogin({
+          ...(callbackPath === "/auth/validate" ? {} : { callbackPath }),
+          rememberMe,
+        });
         return;
       }
 
@@ -421,7 +431,7 @@ function LoginPageContent() {
                 </div>
               ) : (
                 <p className="space-y-2 text-center text-[13px] text-[#55746b]">
-                  <span className="block">Not registered yet?{" "}<Link href="/auth/register" className="font-semibold text-[#0b5b4e] underline-offset-2 hover:underline">Apply for access &rarr;</Link></span>
+                  <span className="block">Not registered yet?{" "}<Link href={registrationHref} className="font-semibold text-[#0b5b4e] underline-offset-2 hover:underline">Apply for access &rarr;</Link></span>
                 </p>
               )}
             </div> : null}

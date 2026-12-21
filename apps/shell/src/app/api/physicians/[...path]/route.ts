@@ -1,0 +1,136 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  firstConfiguredUpstream,
+  toApiV1Base,
+} from "@ihp/shared/upstream-config";
+
+const BACKEND_BASE_URL = firstConfiguredUpstream(process.env, [
+  "BACKEND_API_URL",
+  "CHAT_API_BASE_URL",
+  "NEXT_PUBLIC_API_BASE_URL",
+]);
+
+const PUBLIC_ROUTES: Array<{ method: string; pattern: RegExp }> = [
+  { method: "GET", pattern: /^professions$/ },
+  { method: "GET", pattern: /^countries$/ },
+  { method: "GET", pattern: /^id-types$/ },
+];
+
+const AUTH_ROUTES: Array<{ method: string; pattern: RegExp }> = [
+  { method: "GET", pattern: /^applications\/me$/ },
+  { method: "PUT", pattern: /^applications\/me$/ },
+  { method: "POST", pattern: /^applications\/me\/submit$/ },
+  { method: "GET", pattern: /^consent-notice$/ },
+  { method: "GET", pattern: /^applications\/me\/consents$/ },
+  { method: "POST", pattern: /^applications\/me\/consents$/ },
+  {
+    method: "DELETE",
+    pattern:
+      /^applications\/me\/consents\/(ai_document_review|credential_verification|online_verification)$/,
+  },
+  { method: "GET", pattern: /^applications\/me\/verification-fee$/ },
+  { method: "POST", pattern: /^documents$/ },
+  { method: "GET", pattern: /^documents\/[^/]+\/(link|content)$/ },
+];
+
+function buildShellAuthHeaders(request: NextRequest): Headers {
+  const headers = new Headers();
+  const authorization = request.headers.get("authorization");
+  if (authorization) {
+    headers.set("authorization", authorization);
+  } else {
+    const accessToken = request.cookies.get("access_token")?.value;
+    if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
+  }
+  const cookieHeader = request.headers.get("cookie");
+  if (cookieHeader) headers.set("cookie", cookieHeader);
+  return headers;
+}
+
+async function proxy(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+) {
+  const { path } = await context.params;
+  if (path.some((segment) =>
+    segment === ".." || segment.includes("/") || segment.includes("\\")
+  )) {
+    return NextResponse.json(
+      { code: "FORBIDDEN_PATH", message: "Invalid path segment" },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  if (!BACKEND_BASE_URL) {
+    return NextResponse.json(
+      { code: "SERVICE_NOT_CONFIGURED", message: "Backend API is not configured" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const subPath = path.join("/");
+  const isPublic = PUBLIC_ROUTES.some(
+    (route) => route.method === request.method && route.pattern.test(subPath),
+  );
+  const isAuthed = AUTH_ROUTES.some(
+    (route) => route.method === request.method && route.pattern.test(subPath),
+  );
+  if (!isPublic && !isAuthed) {
+    return NextResponse.json(
+      { code: "FORBIDDEN_PATH", message: "Endpoint not allowed" },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const headers = buildShellAuthHeaders(request);
+  if (isAuthed && !headers.has("authorization")) {
+    return NextResponse.json(
+      { code: "UNAUTHORIZED", message: "Authentication required" },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const contentType = request.headers.get("content-type");
+  if (contentType) headers.set("content-type", contentType);
+
+  const upstreamUrl =
+    `${toApiV1Base(BACKEND_BASE_URL)}/physicians/${subPath}${request.nextUrl.search}`;
+  const upstream = await fetch(
+    upstreamUrl,
+    {
+      method: request.method,
+      headers,
+      body: ["GET", "HEAD", "DELETE"].includes(request.method)
+        ? undefined
+        : await request.arrayBuffer(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    },
+  ).catch(() =>
+    new Response(
+      JSON.stringify({
+        code: "UPSTREAM_UNAVAILABLE",
+        message: "The physician service is unavailable.",
+      }),
+      { status: 503, headers: { "content-type": "application/json" } },
+    )
+  );
+
+  const responseHeaders: Record<string, string> = {
+    "content-type":
+      upstream.headers.get("content-type") || "application/json",
+  };
+  const disposition = upstream.headers.get("content-disposition");
+  if (disposition) responseHeaders["content-disposition"] = disposition;
+  responseHeaders["cache-control"] = "no-store";
+
+  return new NextResponse(await upstream.arrayBuffer(), {
+    status: upstream.status,
+    headers: responseHeaders,
+  });
+}
+
+export const GET = proxy;
+export const POST = proxy;
+export const PUT = proxy;
+export const DELETE = proxy;

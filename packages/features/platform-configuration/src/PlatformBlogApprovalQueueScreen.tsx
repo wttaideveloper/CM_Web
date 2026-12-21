@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { useOptionalAuth } from "@ihp/auth";
 import {
   getAdminBlogPost,
@@ -25,6 +27,7 @@ import { BlogFormFieldsDisplay, SafeRichText } from "@ihp/enterprise-dashboard";
 
 import { resolvePlatformReviewAssetUrl } from "./blog-review-assets";
 import { resolveReviewContent, type SourceBlogPost } from "./blog-review-content";
+import { resolveBlogSubmissionDisplay } from "./blog-submission-display";
 
 type ReviewStatus = "pending_review" | "changes_requested" | "approved" | "rejected";
 
@@ -124,8 +127,9 @@ function LinkedContextBadge({
 }
 
 const toReviewItem = (post: SourceBlogPost): ReviewItem => {
-  const custom = "custom_fields" in post && post.custom_fields && typeof post.custom_fields === "object" && !Array.isArray(post.custom_fields)
-    ? (post.custom_fields as Record<string, unknown>)
+  const submission = resolveBlogSubmissionDisplay(post);
+  const custom = submission.customFields && typeof submission.customFields === "object" && !Array.isArray(submission.customFields)
+    ? submission.customFields as Record<string, unknown>
     : {};
   const linkedId = ("linked_entity" in post && post.linked_entity?.id)
     || (typeof custom.linked_entity_id === "string" ? custom.linked_entity_id : null)
@@ -143,15 +147,15 @@ const toReviewItem = (post: SourceBlogPost): ReviewItem => {
 
   return {
     id: post.id,
-    title: post.title,
+    title: submission.title,
     type:
-      post.kind === "both" || custom?.post_type === "both"
+      submission.kind === "both" || custom?.post_type === "both"
         ? "Blog & News"
-        : post.kind === "news"
+        : submission.kind === "news"
         ? "News"
         : "Blog",
-    category: post.category ?? "Uncategorized",
-    categoryId: "category_id" in post ? post.category_id ?? null : null,
+    category: submission.category ?? "Uncategorized",
+    categoryId: submission.categoryId ?? null,
     enterprise: ("business_name" in post && post.business_name) ? post.business_name : "Platform Partner",
     enterpriseId: "enterprise_id" in post ? post.enterprise_id : null,
     tenantId: "tenant_id" in post ? post.tenant_id : null,
@@ -162,10 +166,10 @@ const toReviewItem = (post: SourceBlogPost): ReviewItem => {
       : ("updated_at" in post && typeof post.updated_at === "string" && post.updated_at)
       ? post.updated_at
       : new Date().toISOString(),
-    summary: post.excerpt ?? "",
+    summary: submission.excerpt ?? "",
     content: resolveReviewContent(post, custom),
-    coverImageUrl: post.cover_image_url ?? null,
-    tags: post.tags ?? [],
+    coverImageUrl: submission.coverImageUrl,
+    tags: submission.tags,
     status:
       rawStatus === "published" || rawStatus === "unpublished"
         ? "approved"
@@ -180,11 +184,9 @@ const toReviewItem = (post: SourceBlogPost): ReviewItem => {
     reviewerId: "reviewer_id" in post ? post.reviewer_id ?? null : null,
     reviewerName: "reviewer_name" in post ? post.reviewer_name ?? null : null,
     reviewedAt: "reviewed_at" in post ? post.reviewed_at ?? null : null,
-    customFields: "custom_fields" in post && post.custom_fields && !Array.isArray(post.custom_fields)
-      ? (post.custom_fields as Record<string, BlogCustomFieldValue>)
-      : undefined,
-    formId: "form_id" in post ? post.form_id ?? null : null,
-    formVersion: "form_version" in post ? post.form_version ?? null : null,
+    customFields: submission.customFields,
+    formId: submission.formId ?? null,
+    formVersion: submission.formVersion ?? null,
     module: linkedModuleFromPost(post),
     linkedEntityId: linkedId,
     linkedEntityType: linkedType,
@@ -227,6 +229,7 @@ const formatDate = (isoString: string): string => {
 export default function PlatformBlogApprovalQueueScreen() {
   const router = useRouter();
   const authContext = useOptionalAuth();
+  const { t } = useTranslation("platformConfiguration");
   const authUser = authContext?.user;
   const [platformUser, setPlatformUser] = useState<{ id?: string; fullName?: string; email?: string } | null>(null);
 
@@ -267,7 +270,6 @@ export default function PlatformBlogApprovalQueueScreen() {
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeItemDetail, setActiveItemDetail] = useState<ReviewItem | null>(null);
-  const [activeForm, setActiveForm] = useState<BlogForm | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
   // Decision state
@@ -280,6 +282,39 @@ export default function PlatformBlogApprovalQueueScreen() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+
+  const activeFormQuery = useQuery<BlogForm | null>({
+    queryKey: [
+      "platform",
+      "blogs",
+      "approval-form",
+      activeItemDetail?.formId ?? "",
+      activeItemDetail?.formVersion ?? "",
+      activeItemDetail?.type ?? "",
+    ],
+    enabled: Boolean(activeItemDetail),
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      if (!activeItemDetail) return null;
+      if (activeItemDetail.formId && activeItemDetail.formVersion) {
+        return getAdminBlogFormVersion(activeItemDetail.formId, activeItemDetail.formVersion);
+      }
+      const kind = activeItemDetail.type === "News"
+        ? "news"
+        : activeItemDetail.type === "Blog & News"
+        ? "both"
+        : "blog";
+      const forms = await listAdminBlogForms({ pageSize: 100 });
+      const resolved = resolveActiveBlogForm(forms.items, kind);
+      if (!resolved) return null;
+      try {
+        return await getAdminBlogForm(resolved.id);
+      } catch {
+        return resolved;
+      }
+    },
+  });
+  const activeForm = activeFormQuery.data ?? null;
 
   // Helper to resolve category name
   const getCategoryName = (item: ReviewItem): string => {
@@ -404,32 +439,6 @@ export default function PlatformBlogApprovalQueueScreen() {
     };
   }, [activeId]);
 
-  useEffect(() => {
-    if (activeItemDetail?.formId && activeItemDetail.formVersion) {
-      void getAdminBlogFormVersion(activeItemDetail.formId, activeItemDetail.formVersion)
-        .then(setActiveForm)
-        .catch(() => setActiveForm(null));
-      return;
-    }
-    if (!activeItemDetail) {
-      setActiveForm(null);
-      return;
-    }
-    void listAdminBlogForms({ pageSize: 100 })
-      .then((res) => {
-        const kind = activeItemDetail.type === "News" ? "news" : activeItemDetail.type === "Blog & News" ? "both" : "blog";
-        const resolved = resolveActiveBlogForm(res.items, kind);
-        if (resolved) {
-          void getAdminBlogForm(resolved.id)
-            .then(setActiveForm)
-            .catch(() => setActiveForm(resolved));
-        } else {
-          setActiveForm(null);
-        }
-      })
-      .catch(() => setActiveForm(null));
-  }, [activeItemDetail?.formId, activeItemDetail?.formVersion, activeItemDetail?.type]);
-
   // Escape key listener for review drawer/modal
   useEffect(() => {
     if (!activeId) return;
@@ -482,7 +491,6 @@ export default function PlatformBlogApprovalQueueScreen() {
   const handleCloseReview = () => {
     setActiveId(null);
     setActiveItemDetail(null);
-    setActiveForm(null);
     setConfirmModalOpen(false);
     setReasonError("");
     router.replace("/blog-approval-queue");
@@ -1050,11 +1058,26 @@ export default function PlatformBlogApprovalQueueScreen() {
                 <div className="rounded-2xl border border-[#dfe9e4] bg-white p-5 shadow-sm">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#52736a]">Submitted details</h3>
                   <div className="mt-4">
-                    <BlogFormFieldsDisplay
-                      sections={activeForm?.sections ?? []}
-                      values={activeItem.customFields}
-                      resolveMediaUrl={resolvePlatformReviewAssetUrl}
-                    />
+                    {activeForm ? (
+                      <BlogFormFieldsDisplay
+                        sections={activeForm.sections}
+                        values={activeItem.customFields}
+                        resolveMediaUrl={resolvePlatformReviewAssetUrl}
+                      />
+                    ) : (
+                      <div role={activeFormQuery.isError ? "alert" : "status"} className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                        <p>{t(activeFormQuery.isLoading ? "blogFormDisplay.loading" : activeFormQuery.isError ? "blogFormDisplay.loadError" : "blogFormDisplay.unavailable")}</p>
+                        {activeFormQuery.isError ? (
+                          <button
+                            type="button"
+                            onClick={() => void activeFormQuery.refetch()}
+                            className="mt-2 font-semibold text-[#1f6a58] underline"
+                          >
+                            {t("blogFormDisplay.retry")}
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

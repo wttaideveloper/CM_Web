@@ -104,6 +104,7 @@ export type ServiceDetailsScreenProps = {
 };
 
 export type ServiceEditScreenProps = {
+  mode?: ServiceMode;
   enterpriseFilterId?: string;
   listHref?: string;
   detailHrefBase?: string;

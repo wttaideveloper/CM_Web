@@ -17,6 +17,72 @@ const resubmittedEventId = "6784cc71-f2c7-4712-a732-29bcffdb849f";
 test("public realtime package exports event discussion notification details", () => {
   assert.equal(formatPublicEventDiscussionNotificationDetails, formatEventDiscussionNotificationDetails);
 });
+
+test("provider application notifications open the applicant and service workflows", () => {
+  for (const category of [
+    "provider_application_submitted",
+    "provider_application_changes_requested",
+    "provider_application_rejected",
+    "provider_application_suspended",
+    "provider_application_reinstated",
+    "provider_credential_expiring",
+  ]) {
+    assert.equal(
+      resolveNotificationTarget(
+        {
+          notification_type: "automatic",
+          category,
+          metadata: { entity_type: "provider_application", application_id: "app-1" },
+          data: {},
+        },
+        "enterprise",
+      ),
+      "/onboarding/individual",
+    );
+  }
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_application_approved",
+        metadata: { entity_type: "provider_application", application_id: "app-1" },
+        data: {},
+      },
+      "provider",
+    ),
+    "/admin/services/create",
+  );
+});
+
+test("queued provider applications open the Platform Admin review detail", () => {
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_application_queued",
+        metadata: {
+          entity_type: "provider_application",
+          application_id: "app-1",
+        },
+        data: {},
+      },
+      "platform",
+    ),
+    "/physician-applications/app-1",
+  );
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_application_queued",
+        metadata: { entity_type: "other", application_id: "app-1" },
+        data: {},
+      },
+      "platform",
+    ),
+    null,
+  );
+});
 test("Event notification targets use the Event metadata ID", () => {
   assert.equal(
     resolveNotificationTarget({ notification_type: "event_submitted", data: { event_id: "event-1" } }, "platform"),

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
+import { useTranslation } from "react-i18next";
 
 import {
   createDynamicAttribute,
@@ -233,6 +234,7 @@ function createAttributeRow(attribute?: DynamicAttributeDto): ServiceAttributeRo
 }
 
 export default function ServiceEditScreen({
+  mode,
   enterpriseFilterId,
   listHref = "/services",
   detailHrefBase = "/services",
@@ -242,6 +244,8 @@ export default function ServiceEditScreen({
   serviceUploadsApiPath,
 }: ServiceEditScreenProps = {}) {
   const router = useRouter();
+  const { t } = useTranslation("physicianOnboarding");
+  const isEnterpriseAdmin = mode === "enterprise-admin";
   const currenciesQuery = useQuery({ queryKey: ["service-currencies"], queryFn: () => listCurrencies(), retry: false, staleTime: 30_000 });
   const currencyOptions: { value: string; label: string }[] = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => ({ value: currency.code, label: currency.code })) ?? [];
   const taxClassesQuery = useQuery({ queryKey: ["commerce-tax-class-catalog"], queryFn: () => getTaxClassCatalog(), retry: false, staleTime: 30_000 });
@@ -260,6 +264,7 @@ export default function ServiceEditScreen({
   const [providerName, setProviderName] = useState("");
   const [providerUserId, setProviderUserId] = useState("");
   const [deliveryMode, setDeliveryMode] = useState<ServiceDeliveryMode | "">("");
+  const [isConsultation, setIsConsultation] = useState(false);
   const [venueInstructions, setVenueInstructions] = useState("");
   const [meetingProvider, setMeetingProvider] = useState("");
   const [meetingUrl, setMeetingUrl] = useState("");
@@ -295,7 +300,10 @@ export default function ServiceEditScreen({
   const [locationOptions, setLocationOptions] = useState<EnterpriseLocationDto[]>([]);
   const [isLoadingLocations, setIsLoadingLocations] = useState(false);
   const [providerMembers, setProviderMembers] = useState<ServiceProviderOption[]>([]);
-  const [isLoadingProviders, setIsLoadingProviders] = useState(false);
+  const [isLoadingProviders, setIsLoadingProviders] = useState(
+    isEnterpriseAdmin && Boolean(enterpriseFilterId && providerOptionsLoader),
+  );
+  const [providerOptionsLoadFailed, setProviderOptionsLoadFailed] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const [originalBannerImage, setOriginalBannerImage] = useState<string | null>(null);
@@ -400,6 +408,7 @@ export default function ServiceEditScreen({
       }
 
       setService(data);
+      setIsConsultation(Boolean(data.is_consultation));
       setServiceName(data.service_name || "");
       setServiceDescription(data.service_description || "");
       setServiceCategory(data.service_category || "");
@@ -549,6 +558,7 @@ export default function ServiceEditScreen({
 
     let active = true;
     setIsLoadingProviders(true);
+    setProviderOptionsLoadFailed(false);
 
     void providerOptionsLoader()
       .then((members) => {
@@ -559,6 +569,7 @@ export default function ServiceEditScreen({
       .catch(() => {
         if (active) {
           setProviderMembers([]);
+          setProviderOptionsLoadFailed(true);
         }
       })
       .finally(() => {
@@ -745,6 +756,7 @@ export default function ServiceEditScreen({
 
       await updateService(params.id, {
         enterprise_id: enterpriseFilterId ?? service.enterprise_id,
+        ...(isEnterpriseAdmin ? { is_consultation: isConsultation } : {}),
         service_name: trimmedName,
         service_description: trimmedDescription,
         service_category: trimmedCategory,
@@ -1077,6 +1089,21 @@ export default function ServiceEditScreen({
               </p>
             ) : null}
           </label>
+          {isEnterpriseAdmin ? (
+            <label htmlFor="service-is-consultation" className="flex items-start gap-2.5 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-3 md:col-span-2">
+              <input
+                id="service-is-consultation"
+                type="checkbox"
+                checked={isConsultation}
+                onChange={(event) => setIsConsultation(event.target.checked)}
+                className="mt-0.5"
+              />
+              <span className="text-sm text-[#06201c]">
+                <span className="block font-medium">{t("services.isConsultationLabel")}</span>
+                <span className="block text-xs text-[#52736a]">{t("services.isConsultationHelp")}</span>
+              </span>
+            </label>
+          ) : null}
           <label className="block">
             <FieldLabel>Provider/Instructor</FieldLabel>
             {enterpriseFilterId ? (
@@ -1092,10 +1119,12 @@ export default function ServiceEditScreen({
               >
                 <option value="">
                   {isLoadingProviders
-                    ? "Loading providers..."
-                    : providerMembers.length === 0
-                      ? "No internal users available"
-                      : "Select provider/instructor"}
+                    ? t("services.loadingEligibleProviders")
+                    : providerOptionsLoadFailed
+                      ? t("services.providerOptionsUnavailable")
+                      : providerMembers.length === 0
+                        ? t("services.noEligibleProvidersOption")
+                        : t("services.selectProvider")}
                 </option>
                 {providerMembers.map((member) => (
                   <option key={member.id} value={member.userId}>
@@ -1111,6 +1140,18 @@ export default function ServiceEditScreen({
                 className={inputClass()}
               />
             )}
+            {isEnterpriseAdmin && enterpriseFilterId && providerOptionsLoader && !providerUserId && !isLoadingProviders ? (
+              <p
+                className="mt-2 text-xs leading-5 text-[#52736a]"
+                role={providerOptionsLoadFailed ? "alert" : "status"}
+              >
+                {providerOptionsLoadFailed
+                  ? t("services.providerOptionsLoadFailed")
+                  : providerMembers.length === 0
+                    ? t("services.noEligibleProviders")
+                    : t("services.providerAssignmentOptional")}
+              </p>
+            ) : null}
           </label>
           <label className="block">
             <FieldLabel>Delivery Mode</FieldLabel>

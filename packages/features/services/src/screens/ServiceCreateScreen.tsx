@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import { useTranslation } from "react-i18next";
 
 import { createDynamicAttribute } from "@ihp/attributes";
 import { getEnterpriseLocations, getEnterprises, type EnterpriseDto, type EnterpriseLocationDto } from "@ihp/enterprises";
@@ -189,6 +190,7 @@ export default function ServiceCreateScreen({
   serviceUploadsApiPath,
 }: ServiceCreateScreenProps = {}) {
   const router = useRouter();
+  const { t } = useTranslation("physicianOnboarding");
   const currenciesQuery = useQuery({ queryKey: ["service-currencies"], queryFn: () => listCurrencies(), retry: false, staleTime: 30_000 });
   const currencyOptions: { value: string; label: string }[] = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => ({ value: currency.code, label: currency.code })) ?? [];
   const isEnterpriseAdmin = mode === "enterprise-admin";
@@ -211,6 +213,7 @@ export default function ServiceCreateScreen({
   const [providerName, setProviderName] = useState("");
   const [providerUserId, setProviderUserId] = useState("");
   const [deliveryMode, setDeliveryMode] = useState<ServiceDeliveryMode | "">("");
+  const [isConsultation, setIsConsultation] = useState(false);
   const [venueInstructions, setVenueInstructions] = useState("");
   const [meetingProvider, setMeetingProvider] = useState("");
   const [meetingUrl, setMeetingUrl] = useState("");
@@ -229,7 +232,10 @@ export default function ServiceCreateScreen({
   const [isLoadingEnterprises, setIsLoadingEnterprises] = useState(true);
   const [isLoadingLocations, setIsLoadingLocations] = useState(false);
   const [providerMembers, setProviderMembers] = useState<ServiceProviderOption[]>([]);
-  const [isLoadingProviders, setIsLoadingProviders] = useState(false);
+  const [isLoadingProviders, setIsLoadingProviders] = useState(
+    isEnterpriseAdmin && Boolean(providerOptionsLoader),
+  );
+  const [providerOptionsLoadFailed, setProviderOptionsLoadFailed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -386,6 +392,7 @@ export default function ServiceCreateScreen({
 
     let active = true;
     setIsLoadingProviders(true);
+    setProviderOptionsLoadFailed(false);
 
     void providerOptionsLoader()
       .then((members) => {
@@ -396,6 +403,7 @@ export default function ServiceCreateScreen({
       .catch(() => {
         if (active) {
           setProviderMembers([]);
+          setProviderOptionsLoadFailed(true);
         }
       })
       .finally(() => {
@@ -511,6 +519,7 @@ export default function ServiceCreateScreen({
 
       const createdService = await createService({
         ...(isEnterpriseAdmin && trimmedTenantId ? { tenant_id: trimmedTenantId } : {}),
+        ...(isEnterpriseAdmin ? { is_consultation: isConsultation } : {}),
         enterprise_id: trimmedEnterpriseId,
         ...(locationId.trim() ? { location_id: locationId.trim() } : {}),
         service_name: trimmedServiceName,
@@ -647,6 +656,21 @@ export default function ServiceCreateScreen({
                   className={inputClass()}
                 />
               </label>
+              {isEnterpriseAdmin ? (
+                <label htmlFor="service-is-consultation" className="flex items-start gap-2.5 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-3 md:col-span-2">
+                  <input
+                    id="service-is-consultation"
+                    type="checkbox"
+                    checked={isConsultation}
+                    onChange={(event) => setIsConsultation(event.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-sm text-[#06201c]">
+                    <span className="block font-medium">{t("services.isConsultationLabel")}</span>
+                    <span className="block text-xs text-[#52736a]">{t("services.isConsultationHelp")}</span>
+                  </span>
+                </label>
+              ) : null}
               <label className="block">
                 <FieldLabel>Category*</FieldLabel>
                 <select
@@ -790,10 +814,12 @@ export default function ServiceCreateScreen({
                   >
                     <option value="">
                       {isLoadingProviders
-                        ? "Loading providers..."
-                        : providerMembers.length === 0
-                          ? "No internal users available"
-                          : "Select provider/instructor"}
+                        ? t("services.loadingEligibleProviders")
+                        : providerOptionsLoadFailed
+                          ? t("services.providerOptionsUnavailable")
+                          : providerMembers.length === 0
+                            ? t("services.noEligibleProvidersOption")
+                            : t("services.selectProvider")}
                     </option>
                     {providerMembers.map((member) => (
                       <option key={member.id} value={member.userId}>
@@ -810,6 +836,18 @@ export default function ServiceCreateScreen({
                     className={inputClass()}
                   />
                 )}
+                {isEnterpriseAdmin && providerOptionsLoader && !providerUserId && !isLoadingProviders ? (
+                  <p
+                    className="mt-2 text-xs leading-5 text-[#52736a]"
+                    role={providerOptionsLoadFailed ? "alert" : "status"}
+                  >
+                    {providerOptionsLoadFailed
+                      ? t("services.providerOptionsLoadFailed")
+                      : providerMembers.length === 0
+                        ? t("services.noEligibleProviders")
+                        : t("services.providerAssignmentOptional")}
+                  </p>
+                ) : null}
               </label>
               <label className="block">
                 <FieldLabel>Delivery Mode</FieldLabel>

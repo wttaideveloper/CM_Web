@@ -35,6 +35,7 @@ export type ServiceGeneratedAvailabilityDay = {
 
 export type ServiceDto = {
   id: string;
+  is_consultation?: boolean;
   tenant_id?: string | null;
   enterprise_id: string;
   location_id?: string | null;
@@ -115,6 +116,7 @@ export interface ServiceReviewPreview {
 
 export type CreateServicePayload = {
   tenant_id?: string;
+  is_consultation?: boolean;
   enterprise_id: string;
   location_id?: string;
   service_name: string;
@@ -151,6 +153,7 @@ export type CreateServicePayload = {
 
 export type UpdateServicePayload = Partial<{
   enterprise_id: string;
+  is_consultation: boolean;
   location_id: string;
   service_name: string;
   service_description: string;

@@ -42,6 +42,26 @@ export function usePlatformWorkflowNotifications() {
 
 /** Resolves a workflow notification to the Platform screen that handles it. */
 export function workflowNotificationTarget(item: WorkflowNotification): string | null {
+  const metadata = item.metadata as Record<string, unknown> | undefined;
+  const applicationId =
+    typeof metadata?.application_id === "string"
+      ? metadata.application_id
+      : typeof metadata?.application_id === "number"
+        ? String(metadata.application_id)
+        : null;
+  if (
+    applicationId &&
+    item.category === "provider_application_queued" &&
+    metadata?.entity_type === "provider_application"
+  ) {
+    return `/physician-applications/${encodeURIComponent(applicationId)}`;
+  }
+  if (
+    applicationId &&
+    item.notification_type?.startsWith("physician_")
+  ) {
+    return `/physician-applications/${encodeURIComponent(applicationId)}`;
+  }
   return resolveNotificationTarget({
     notification_type: item.notification_type,
     category: item.category,

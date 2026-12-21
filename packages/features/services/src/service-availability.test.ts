@@ -97,4 +97,6 @@ test("removes unsafe detail banner paths instead of inventing a media URL", () =
 test("formats date-only availability without a timezone shift", () => {
   assert.equal(formatServiceAvailabilityDate("2026-06-22", "en-US"), "Jun 22, 2026");
   assert.equal(formatServiceAvailabilityDate("2026-02-30", "en-US"), null);
+  assert.equal(formatServiceAvailabilityDate(undefined), null);
+  assert.equal(formatServiceAvailabilityDate(null), null);
 });

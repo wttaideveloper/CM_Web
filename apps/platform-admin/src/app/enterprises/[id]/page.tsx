@@ -17,6 +17,7 @@ export default function PlatformEnterpriseDetailsPage() {
   return (
     <PlatformAdminShell>
       <EnterpriseDetailsScreen
+        allowEnterpriseSelector={false}
         enterpriseLoader={getPlatformEnterpriseById}
         enterprisesLoader={getPlatformEnterprises}
         enterpriseLocationsLoader={getPlatformEnterpriseLocations}

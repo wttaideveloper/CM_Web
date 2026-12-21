@@ -14,6 +14,21 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string) => ({
+      "services.isConsultationLabel": "This is a consultation service",
+      "services.isConsultationHelp": "Enables the platform Free First Consultation rule for this service.",
+      "services.loadingEligibleProviders": "Loading eligible providers...",
+      "services.selectProvider": "Select provider/instructor",
+      "services.noEligibleProvidersOption": "No eligible providers available",
+      "services.providerOptionsUnavailable": "Eligible providers could not be loaded",
+      "services.noEligibleProviders": "No eligible providers are currently available. Provider assignment is optional; saving without one will leave this service unassigned.",
+      "services.providerAssignmentOptional": "Provider assignment is optional. If you save without selecting a provider, this service will remain unassigned.",
+      "services.providerOptionsLoadFailed": "Eligible providers could not be loaded. Refresh and try again. If you save without an assignment, this service will remain unassigned.",
+    }[key] ?? key),
+  }),
+}));
 vi.mock("@ihp/attributes", () => ({ createDynamicAttribute: mocks.createDynamicAttribute }));
 vi.mock("@ihp/enterprises", () => ({
   getEnterprises: mocks.getEnterprises,
@@ -51,7 +66,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function renderScreen() {
+async function renderScreen(
+  providerOptionsLoader?: () => Promise<{ id: string; userId: string; fullName: string }[]>,
+) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -64,10 +81,21 @@ async function renderScreen() {
           enterpriseId="enterprise-1"
           enterpriseName="Enterprise One"
           tenantId="tenant-1"
+          providerOptionsLoader={providerOptionsLoader}
         />
       </QueryClientProvider>,
     );
   });
+}
+
+async function waitForText(text: string) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (container?.textContent?.includes(text)) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+  throw new Error(`Timed out waiting for text: ${text}`);
 }
 
 function button(label: string): HTMLButtonElement {
@@ -114,6 +142,29 @@ describe("Service Create advanced availability", () => {
     expect(container?.textContent).not.toContain("Booking Approval Required");
     expect(container?.textContent).not.toContain("Check Booking Impact");
     expect(mocks.createService).not.toHaveBeenCalled();
+  });
+
+  it("explains that an empty provider list is optional and saves unassigned", async () => {
+    await renderScreen(async () => []);
+    await waitForText("No eligible providers are currently available");
+
+    expect(container?.textContent).toContain("saving without one will leave this service unassigned");
+    const providerSelect = Array.from(container?.querySelectorAll("select") ?? []).find((select) =>
+      Array.from(select.options).some((option) => option.textContent?.includes("No eligible providers available")),
+    );
+    expect(providerSelect).toBeInstanceOf(HTMLSelectElement);
+    expect((providerSelect as HTMLSelectElement).disabled).toBe(true);
+    expect(container?.querySelector("[role='alert']")).toBeNull();
+  });
+
+  it("distinguishes a provider-list load failure from an empty eligible list", async () => {
+    await renderScreen(async () => {
+      throw new Error("Member request failed");
+    });
+
+    await waitForText("Eligible providers could not be loaded");
+    expect(container?.textContent).toContain("Refresh and try again");
+    expect(container?.textContent).toContain("this service will remain unassigned");
   });
 
   it("shows platform defaults and blocked-period review state", async () => {

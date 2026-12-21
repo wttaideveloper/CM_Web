@@ -258,7 +258,7 @@ export async function updateService(
     throw await serviceMutationError(response, "update");
   }
 
-  return response.json();
+  return normalizeServiceDetailResponse(await response.json());
 }
 
 /** Uploads one Service banner through the authenticated Marketplace API gateway. */

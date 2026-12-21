@@ -53,3 +53,26 @@ test("Platform navigation exposes read-only Calendar Sync monitoring", () => {
   const monitoring = platformNavigationGroups.find((group) => group.title === "MONITORING");
   assert.deepEqual(monitoring?.items, [{ label: "Calendar Sync", href: "/calendar-sync", icon: "integration" }]);
 });
+
+test("Platform navigation exposes physician application review and setup", () => {
+  const approvalsAndConfig = platformNavigationGroups.find(
+    (group) => group.title === "APPROVALS & CONFIG",
+  );
+  assert.ok(approvalsAndConfig);
+  assert.ok(
+    approvalsAndConfig.items.some(
+      (item) =>
+        item.label === "Provider Applications" &&
+        item.href === "/physician-applications" &&
+        item.icon === "queue",
+    ),
+  );
+  assert.ok(
+    approvalsAndConfig.items.some(
+      (item) =>
+        item.label === "Provider Setup" &&
+        item.href === "/physician-setup" &&
+        item.icon === "settings",
+    ),
+  );
+});

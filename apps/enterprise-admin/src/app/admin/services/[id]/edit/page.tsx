@@ -11,6 +11,7 @@ export default function EnterpriseServiceEditPage() {
       <CurrentEnterpriseGuard>
       {({ enterpriseId }) => (
         <ServiceEditScreen
+          mode="enterprise-admin"
           enterpriseFilterId={enterpriseId}
           listHref="/admin/services"
           detailHrefBase="/admin/services"

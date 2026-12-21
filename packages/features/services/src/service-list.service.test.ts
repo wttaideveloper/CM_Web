@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import {
   buildServiceListUrl,
   createService,
+  deactivateService,
   getServices,
   getServicesPage,
   getProviderAssignedServices,
@@ -318,6 +319,22 @@ test("serializes advanced availability through the existing Service PUT without 
       reason: "Provider unavailable",
     }],
   });
+});
+
+test("normalizes availability returned by Service deactivation", async () => {
+  globalThis.fetch = async () => jsonResponse({
+    id: "service-1",
+    availability: [
+      { day: "Monday", slots: ["09:00-10:00"] },
+      { day: "Tuesday", date: "2026-06-23", slots: ["10:00-11:00"] },
+    ],
+  });
+
+  const updatedService = await deactivateService("service-1");
+
+  assert.deepEqual(updatedService.availability, [
+    { day: "Tuesday", date: "2026-06-23", slots: ["10:00-11:00"] },
+  ]);
 });
 
 test("keeps the capacity conflict explicit when the existing Service PUT is rejected", async () => {

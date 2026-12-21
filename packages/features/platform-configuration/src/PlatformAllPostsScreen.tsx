@@ -3,10 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import {
   createAdminBlogPost,
   deleteAdminBlogPost,
   getAdminBlogForm,
+  getAdminBlogFormVersion,
   getAdminBlogHistory,
   getAdminBlogPost,
   listAdminBlogCategories,
@@ -47,6 +50,7 @@ import {
   matchesBlogPostSourceFilter,
   type BlogPostSourceFilter,
 } from "./platform-blog-governance";
+import { resolveBlogSubmissionDisplay } from "./blog-submission-display";
 
 type PostStatus =
   | "Published"
@@ -104,40 +108,49 @@ const EMPTY_CREATE_STATE: CreatePostFormState = {
   customFields: {},
 };
 
-const toDisplayPost = (post: BlogManageItem | BlogManageDetail): Post => ({
-  id: post.id,
-  title: post.title,
-  type: post.kind === "news" ? "News" : post.kind === "both" ? "Blog & News" : "Blog",
-  category: post.category ?? "Uncategorized",
-  categoryId: post.category_id ?? null,
-  author: post.author_name ?? "Platform Admin",
-  enterprise: post.business_name ?? "Platform Super Admin",
-  status:
-    post.status === "pending_approval"
-      ? "Pending Approval"
-      : post.status === "changes_requested" || post.status === "rejected"
-      ? "Rejected"
-      : post.status === "published"
-      ? "Published"
-      : post.status === "unpublished"
-      ? "Unpublished"
-      : "Draft",
-  summary: post.excerpt ?? "",
-  content: "content" in post && typeof post.content === "string" ? post.content : "",
-  coverImageUrl: post.cover_image_url ?? null,
-  tags: post.tags ?? [],
-  customFields: "custom_fields" in post ? (post.custom_fields as Record<string, BlogCustomFieldValue>) : undefined,
-  formId: "form_id" in post && typeof post.form_id === "string" ? post.form_id : null,
-  formVersion: "form_version" in post && typeof post.form_version === "number" ? post.form_version : null,
-  form: "form" in post && post.form ? (post.form as BlogForm) : null,
-  createdAt: "created_at" in post && typeof post.created_at === "string" ? post.created_at : post.updated_at,
-  updatedAt: post.updated_at,
-  pinned: post.is_pinned,
-  authorType: "author_type" in post && post.author_type ? post.author_type : ("enterprise_id" in post && post.enterprise_id ? "merchant" : "platform"),
-  enterpriseId: "enterprise_id" in post ? post.enterprise_id : null,
-  module: "module" in post ? post.module ?? null : null,
-  linkedEntity: "linked_entity" in post ? post.linked_entity ?? null : null,
-});
+const toDisplayPost = (post: BlogManageItem | BlogManageDetail): Post => {
+  const submission = resolveBlogSubmissionDisplay(post);
+  const embeddedForm = "form" in post && post.form ? post.form : null;
+  const formMatchesSubmission = Boolean(
+    embeddedForm
+    && (!submission.formId || embeddedForm.id === submission.formId)
+    && (submission.formVersion === null || submission.formVersion === undefined || embeddedForm.version === submission.formVersion),
+  );
+  return {
+    id: post.id,
+    title: submission.title,
+    type: submission.kind === "news" ? "News" : submission.kind === "both" ? "Blog & News" : "Blog",
+    category: submission.category ?? "Uncategorized",
+    categoryId: submission.categoryId ?? null,
+    author: post.author_name ?? "Platform Admin",
+    enterprise: post.business_name ?? "Platform Super Admin",
+    status:
+      post.status === "pending_approval"
+        ? "Pending Approval"
+        : post.status === "changes_requested" || post.status === "rejected"
+        ? "Rejected"
+        : post.status === "published"
+        ? "Published"
+        : post.status === "unpublished"
+        ? "Unpublished"
+        : "Draft",
+    summary: submission.excerpt ?? "",
+    content: submission.content,
+    coverImageUrl: submission.coverImageUrl,
+    tags: submission.tags,
+    customFields: submission.customFields,
+    formId: submission.formId ?? null,
+    formVersion: submission.formVersion ?? null,
+    form: formMatchesSubmission ? embeddedForm : null,
+    createdAt: "created_at" in post && typeof post.created_at === "string" ? post.created_at : post.updated_at,
+    updatedAt: post.updated_at,
+    pinned: post.is_pinned,
+    authorType: "author_type" in post && post.author_type ? post.author_type : ("enterprise_id" in post && post.enterprise_id ? "merchant" : "platform"),
+    enterpriseId: "enterprise_id" in post ? post.enterprise_id : null,
+    module: "module" in post ? post.module ?? null : null,
+    linkedEntity: "linked_entity" in post ? post.linked_entity ?? null : null,
+  };
+};
 
 const formatDate = (isoString: string): string => {
   const normalized = /^\d{4}-\d{2}-\d{2}T/.test(isoString) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(isoString) ? `${isoString}Z` : isoString;
@@ -199,6 +212,7 @@ function resolveImagePreviewUrl(url: string | null | undefined): string {
 }
 
 export default function PlatformAllPostsScreen() {
+  const { t } = useTranslation("platformConfiguration");
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialDetailsId = searchParams?.get("details");
@@ -231,6 +245,23 @@ export default function PlatformAllPostsScreen() {
   const [viewingPost, setViewingPost] = useState<Post | null>(null);
   const [inPageMediaPreview, setInPageMediaPreview] = useState<{ url: string; title: string; isPdf: boolean } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const viewingHistoricalFormQuery = useQuery({
+    queryKey: [
+      "platform",
+      "blogs",
+      "details-form-version",
+      viewingPost?.formId ?? "",
+      viewingPost?.formVersion ?? "",
+    ],
+    enabled: Boolean(viewingPost && !viewingPost.form && viewingPost.formId && viewingPost.formVersion),
+    staleTime: 5 * 60_000,
+    queryFn: () => {
+      if (!viewingPost?.formId || !viewingPost.formVersion) {
+        throw new Error("A historical Blog form version is required.");
+      }
+      return getAdminBlogFormVersion(viewingPost.formId, viewingPost.formVersion);
+    },
+  });
 
   // SECTION 14: CREATE PLATFORM BLOG OR NEWS STATE
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -469,10 +500,13 @@ export default function PlatformAllPostsScreen() {
   const viewingApplicableForm = useMemo(() => {
     if (!viewingPost) return null;
     if (viewingPost.form) return viewingPost.form;
+    if (viewingPost.formId && viewingPost.formVersion) {
+      return viewingHistoricalFormQuery.data ?? null;
+    }
     return resolveActiveBlogForm(activeForms, toBlogKind(viewingPost.type), {
       preferredFormId: viewingPost.formId,
     });
-  }, [activeForms, viewingPost]);
+  }, [activeForms, viewingHistoricalFormQuery.data, viewingPost]);
 
   // Escape key handler for open modals
   useEffect(() => {
@@ -2815,7 +2849,26 @@ export default function PlatformAllPostsScreen() {
                   </div>
 
                   {(() => {
-                    if (!viewingPost.customFields) return null;
+                    if (!viewingPost.customFields || Object.keys(viewingPost.customFields).length === 0) return null;
+                    if (!viewingApplicableForm) {
+                      return (
+                        <div
+                          role={viewingHistoricalFormQuery.isError ? "alert" : "status"}
+                          className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+                        >
+                          <p>{t(viewingHistoricalFormQuery.isLoading ? "blogFormDisplay.loading" : viewingHistoricalFormQuery.isError ? "blogFormDisplay.loadError" : "blogFormDisplay.unavailable")}</p>
+                          {viewingHistoricalFormQuery.isError ? (
+                            <button
+                              type="button"
+                              onClick={() => void viewingHistoricalFormQuery.refetch()}
+                              className="mt-2 font-semibold text-[#1f6a58] underline"
+                            >
+                              {t("blogFormDisplay.retry")}
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    }
                     const customValues = filterBlogCustomFieldValuesForAudience(
                       viewingApplicableForm?.sections,
                       viewingPost.customFields,
@@ -2828,7 +2881,7 @@ export default function PlatformAllPostsScreen() {
                       <div className="pt-2">
                         <div className="mt-2">
                           <BlogFormFieldsDisplay
-                            sections={viewingApplicableForm?.sections}
+                            sections={viewingApplicableForm.sections}
                             values={customValues}
                             resolveMediaUrl={resolveImagePreviewUrl}
                             renderImage={(url, label) => {

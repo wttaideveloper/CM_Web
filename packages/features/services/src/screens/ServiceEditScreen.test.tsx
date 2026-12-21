@@ -21,6 +21,21 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "service-1" }),
   useRouter: () => ({ push: mocks.push }),
 }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string) => ({
+      "services.isConsultationLabel": "This is a consultation service",
+      "services.isConsultationHelp": "Enables the platform Free First Consultation rule for this service.",
+      "services.loadingEligibleProviders": "Loading eligible providers...",
+      "services.selectProvider": "Select provider/instructor",
+      "services.noEligibleProvidersOption": "No eligible providers available",
+      "services.providerOptionsUnavailable": "Eligible providers could not be loaded",
+      "services.noEligibleProviders": "No eligible providers are currently available. Provider assignment is optional; saving without one will leave this service unassigned.",
+      "services.providerAssignmentOptional": "Provider assignment is optional. If you save without selecting a provider, this service will remain unassigned.",
+      "services.providerOptionsLoadFailed": "Eligible providers could not be loaded. Refresh and try again. If you save without an assignment, this service will remain unassigned.",
+    }[key] ?? key),
+  }),
+}));
 vi.mock("@ihp/auth", () => ({
   authenticatedFetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
 }));
@@ -162,7 +177,12 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function renderScreen() {
+async function renderScreen(
+  options: {
+    providerOptionsLoader?: () => Promise<{ id: string; userId: string; fullName: string }[]>;
+    enterpriseAdmin?: boolean;
+  } = {},
+) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -170,7 +190,15 @@ async function renderScreen() {
   await act(async () => {
     root?.render(
       <QueryClientProvider client={queryClient}>
-        <ServiceEditScreen />
+        <ServiceEditScreen
+          {...(options.enterpriseAdmin
+            ? {
+                mode: "enterprise-admin" as const,
+                enterpriseFilterId: "enterprise-1",
+                providerOptionsLoader: options.providerOptionsLoader,
+              }
+            : {})}
+        />
       </QueryClientProvider>,
     );
   });
@@ -187,6 +215,17 @@ function changeStartTime(value: string) {
 }
 
 describe("Service Edit availability impact preview", () => {
+  it("explains that an empty provider list is optional and leaves the service unassigned", async () => {
+    await renderScreen({
+      enterpriseAdmin: true,
+      providerOptionsLoader: async () => [],
+    });
+    await waitForText("No eligible providers are currently available");
+
+    expect(container?.textContent).toContain("saving without one will leave this service unassigned");
+    expect(container?.querySelector("[role='alert']")).toBeNull();
+  });
+
   it("shows an explicit preview button, previews without saving, and invalidates after another schedule change", async () => {
     await renderScreen();
     changeStartTime("10:00");

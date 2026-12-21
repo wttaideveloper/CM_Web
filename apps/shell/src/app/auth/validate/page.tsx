@@ -113,8 +113,12 @@ function ValidateLoginContent() {
     if (authenticated) {
       if (isGoogleOwnerSignup && membership === null) {
         const organizationSetupUrl = new URL("/auth/register", window.location.origin);
-        if (isGoogleOwnerSignup) {
-          organizationSetupUrl.searchParams.set("owner_signup", "google");
+        organizationSetupUrl.searchParams.set("owner_signup", "google");
+        if (shellReturnPath) {
+          organizationSetupUrl.searchParams.set("return_to", shellReturnPath);
+        }
+        if (searchParams.get("provider_signup") === "individual") {
+          organizationSetupUrl.searchParams.set("provider_signup", "individual");
         }
         window.location.replace(organizationSetupUrl.toString());
         return;
@@ -190,13 +194,16 @@ function ValidateLoginContent() {
     authenticated,
     callbackError,
     crossAppReturnUrl,
+    enterpriseAdminReturnUrl,
     shellReturnPath,
     hasCompletedSessionCode,
     isGoogleOwnerSignup,
     isLoading,
     membership,
+    platformAdminReturnUrl,
     refreshSession,
     sessionCode,
+    searchParams,
     user,
   ]);
 

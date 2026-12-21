@@ -33,7 +33,9 @@ export const platformNavigationGroups: readonly PlatformNavigationGroup[] = [
     title: "APPROVALS & CONFIG",
     items: [
       { label: "Approval Queue", href: "/approval-queue", icon: "queue" },
+      { label: "Provider Applications", href: "/physician-applications", icon: "queue" },
       { label: "Tenant Applications", href: "/tenant-applications", icon: "building" },
+      { label: "Provider Setup", href: "/physician-setup", icon: "settings" },
       { label: "Event Forms", href: "/form-configurations", icon: "forms" },
       { label: "Training Forms", href: "/training-form-configurations", icon: "forms" },
       { label: "Categories", href: "/categories", icon: "tag" },

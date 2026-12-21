@@ -244,7 +244,15 @@ function normalizeEmail(value: string) {
   return value.trim().toLowerCase();
 }
 
-export default function OwnerDetailsStep() {
+export default function OwnerDetailsStep({
+  loginHref,
+  returnTo,
+  providerSignup = false,
+}: {
+  loginHref: string;
+  returnTo: string | null;
+  providerSignup?: boolean;
+}) {
   const {
     fullName,
     email,
@@ -397,7 +405,10 @@ export default function OwnerDetailsStep() {
   }
 
   function handleGoogleOwnerSignup() {
-    startGoogleOwnerSignup({ returnTo: "/auth/validate?owner_signup=google" });
+    const callbackParams = new URLSearchParams({ owner_signup: "google" });
+    if (returnTo) callbackParams.set("return_to", returnTo);
+    if (providerSignup) callbackParams.set("provider_signup", "individual");
+    startGoogleOwnerSignup({ returnTo: `/auth/validate?${callbackParams.toString()}` });
   }
 
   function handleTextChange(field: "fullName" | "email" | "password" | "confirmPassword") {
@@ -654,6 +665,11 @@ export default function OwnerDetailsStep() {
             placeholder="Enter your full name"
             className="mt-1 h-11 w-full rounded-[14px] border border-[#d8e4df] bg-white px-4 text-sm text-[#06201c] outline-none transition placeholder:text-[#8aa19a] focus:border-[#1f6a58] focus:ring-4 focus:ring-[#1f6a58]/10"
           />
+          <span className="mt-1 block text-xs text-[#52736a]">
+            {providerSignup
+              ? "Your legal name used to pre-fill your individual provider application."
+              : "Your legal name as the primary organization account owner."}
+          </span>
           {getFieldError(fieldErrors.fullName)}
         </label>
 
@@ -666,6 +682,11 @@ export default function OwnerDetailsStep() {
             placeholder="Enter your email address"
             className="mt-1 h-11 w-full rounded-[14px] border border-[#d8e4df] bg-white px-4 text-sm text-[#06201c] outline-none transition placeholder:text-[#8aa19a] focus:border-[#1f6a58] focus:ring-4 focus:ring-[#1f6a58]/10"
           />
+          <span className="mt-1 block text-xs text-[#52736a]">
+            {providerSignup
+              ? "Used to verify your email, save your provider draft, and sign in to your workspace."
+              : "Used for email verification, login, and organization approval updates."}
+          </span>
           {getFieldError(fieldErrors.email)}
         </label>
 
@@ -690,6 +711,9 @@ export default function OwnerDetailsStep() {
               {showPassword ? <EyeOffIcon /> : <EyeIcon />}
             </button>
           </div>
+          <span className="mt-1 block text-xs text-[#52736a]">
+            Secures your portal account; must satisfy the password requirements shown below.
+          </span>
           {shouldShowPasswordPanel ? (
             <div
               ref={passwordRequirementsRef}
@@ -754,6 +778,9 @@ export default function OwnerDetailsStep() {
               {showConfirmPassword ? <EyeOffIcon /> : <EyeIcon />}
             </button>
           </div>
+          <span className="mt-1 block text-xs text-[#52736a]">
+            Re-enter your password to confirm there are no typos.
+          </span>
           {fieldErrors.confirmPassword ? (
             getFieldError(fieldErrors.confirmPassword)
           ) : confirmPasswordLiveMismatch ? (
@@ -785,6 +812,9 @@ export default function OwnerDetailsStep() {
               </option>
             ))}
           </select>
+          <span className="mt-1 block text-xs text-[#52736a]">
+            Sets the dialing prefix and national phone validation for your account.
+          </span>
           {getFieldError(fieldErrors.country)}
         </label>
 
@@ -816,6 +846,9 @@ export default function OwnerDetailsStep() {
               className="min-w-0 flex-1 bg-transparent px-4 text-sm text-[#06201c] outline-none placeholder:text-[#8aa19a] disabled:cursor-not-allowed disabled:text-[#8aa19a]"
             />
           </div>
+          <span className="mt-1 block text-xs text-[#52736a]">
+            Used for account security notifications and onboarding contact.
+          </span>
           {getFieldError(fieldErrors.phone)}
         </label>
 
@@ -849,6 +882,11 @@ export default function OwnerDetailsStep() {
               ? "Confirm Email Change"
               : "Create Account"}
         </button>
+        <p className="mt-1.5 text-center text-xs text-[#52736a]">
+          {providerSignup
+            ? "Creates your account and sends an email verification code before starting your provider application."
+            : "Creates your owner account and sends a verification code to continue setup."}
+        </p>
 
         {!socialOwnerSignup ? (
           <>
@@ -864,12 +902,17 @@ export default function OwnerDetailsStep() {
             >
               Continue with Google
             </button>
+            <p className="mt-1.5 text-center text-xs text-[#52736a]">
+              {providerSignup
+                ? "Sign up quickly with Google and return directly to Individual Provider Onboarding."
+                : "Sign up with your Google Workspace account and continue organization onboarding."}
+            </p>
           </>
         ) : null}
 
         <p className="mt-4 text-center text-sm text-[#52736a]">
           Already have an account?{" "}
-          <Link href="/auth/login" className="font-semibold text-[#1f6a58] hover:underline">
+          <Link href={loginHref} className="font-semibold text-[#1f6a58] hover:underline">
             Sign in
           </Link>
         </p>

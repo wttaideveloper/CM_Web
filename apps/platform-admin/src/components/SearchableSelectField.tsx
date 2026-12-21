@@ -20,6 +20,10 @@ export interface SearchableSelectFieldProps {
   disabled?: boolean;
   /** ID of the helper text that describes this selector. */
   descriptionId?: string;
+  /** HTML id used to associate an external label with the input. */
+  id?: string;
+  /** Accessible name for selectors without an associated HTML label. */
+  ariaLabel?: string;
 }
 
 /** Renders a keyboard-operable searchable selector with optional custom values. */
@@ -31,6 +35,8 @@ export default function SearchableSelectField({
   allowCustomValue = false,
   disabled = false,
   descriptionId,
+  id,
+  ariaLabel,
 }: SearchableSelectFieldProps) {
   const { t } = useTranslation("platformTaxRules");
   const [isOpen, setIsOpen] = useState(false);
@@ -116,7 +122,9 @@ export default function SearchableSelectField({
       <div className="relative">
         <input
           ref={inputRef}
+          id={id}
           role="combobox"
+          aria-label={ariaLabel}
           aria-autocomplete="list"
           aria-expanded={isOpen}
           aria-controls={listboxId}

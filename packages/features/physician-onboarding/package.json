@@ -1,0 +1,12 @@
+{
+  "name": "@ihp/physician-onboarding",
+  "version": "0.0.0",
+  "private": true,
+  "exports": {
+    "./types": "./types.ts",
+    "./service": "./service.ts",
+    "./form": "./form.ts",
+    "./id-pattern": "./id-pattern.ts",
+    "./locales/en/physicianOnboarding.json": "./locales/en/physicianOnboarding.json"
+  }
+}

@@ -1,6 +1,8 @@
 export const ROUTE_PATHS = {
   public: {
     home: "/",
+    onboarding: "/onboarding",
+    individualProviderOnboarding: "/onboarding/individual",
     auth: {
       login: "/auth/login",
       register: "/auth/register",
@@ -108,9 +110,14 @@ function isRouteOrDescendant(pathname: string, route: string) {
 export function isPublicAuthRoute(pathname: string) {
   return (
     pathname === ROUTE_PATHS.public.home ||
+    isRouteOrDescendant(pathname, ROUTE_PATHS.public.onboarding) ||
     isRouteOrDescendant(pathname, "/auth") ||
     isRouteOrDescendant(pathname, "/internal")
   );
+}
+
+export function isIndividualProviderOnboardingRoute(pathname: string) {
+  return pathname === ROUTE_PATHS.public.individualProviderOnboarding;
 }
 
 export function isRegistrationRoute(pathname: string) {

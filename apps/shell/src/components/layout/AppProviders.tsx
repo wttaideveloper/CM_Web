@@ -13,6 +13,7 @@ import { RegistrationProvider } from "@/contexts/RegistrationContext";
 import { TenantProvider } from "@/contexts/TenantContext";
 import {
   isEnterpriseRoute,
+  isIndividualProviderOnboardingRoute,
   isPublicAuthRoute,
   isRealtimeCompatibilityRoute,
   isRegistrationRoute,
@@ -72,8 +73,22 @@ function MessagingQueryProvider({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
+function IndividualProviderOnboardingProviders({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }));
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <PublicAuthProviders>{children}</PublicAuthProviders>
+    </QueryClientProvider>
+  );
+}
+
 function RouteScopedProviders({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+
+  if (isIndividualProviderOnboardingRoute(pathname)) {
+    return <IndividualProviderOnboardingProviders>{children}</IndividualProviderOnboardingProviders>;
+  }
 
   if (isRegistrationRoute(pathname)) {
     return <RegistrationRouteProviders>{children}</RegistrationRouteProviders>;

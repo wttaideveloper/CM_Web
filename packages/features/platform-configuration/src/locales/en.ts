@@ -1,5 +1,11 @@
 /** English labels for shared read-only Event detail presentations. */
 export const platformConfigurationEnglish = {
+  blogFormDisplay: {
+    loading: "Loading the saved Blog form…",
+    unavailable: "The saved Blog form configuration is unavailable.",
+    loadError: "Unable to load the saved Blog form configuration.",
+    retry: "Try again",
+  },
   trainingApproval: {
     configuredFields: {
       sectionFallback: "Section {{number}}",

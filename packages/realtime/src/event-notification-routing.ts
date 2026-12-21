@@ -75,6 +75,16 @@ const eventRegistrationTypes = new Set([
   "event_ticket_purchased",
 ]);
 const eventFeedbackTypes = new Set(["event_feedback", "event_feedback_submitted"]);
+const providerApplicationTypes = new Set([
+  "provider_application_submitted",
+  "provider_application_changes_requested",
+  "provider_application_rejected",
+  "provider_application_suspended",
+  "provider_application_reinstated",
+  "provider_credential_expiring",
+  "provider_application_approved",
+  "provider_application_queued",
+]);
 const eventDiscussionTypes = new Set([
   "event_discussion",
   "event_discussion_new",
@@ -384,6 +394,7 @@ function resolveNotificationEventName(notification: NotificationRouteInput): str
       || reviewSubmissionTypes.has(normalizedCandidate)
       || reviewModerationTypes.has(normalizedCandidate)
       || orderNotificationTypes.has(normalizedCandidate)
+      || providerApplicationTypes.has(normalizedCandidate)
       || blogModerationTypes.has(normalizedCandidate)
       || normalizedCandidate in PLATFORM_COMMERCE_NOTIFICATION_ROUTES
       || normalizedCandidate in ENTERPRISE_COMMERCE_NOTIFICATION_ROUTES;
@@ -492,6 +503,26 @@ export function resolveNotificationTarget(
   scope: "enterprise" | "provider" | "platform",
 ): string | null {
   const eventName = resolveNotificationEventName(notification);
+  if (providerApplicationTypes.has(eventName)) {
+    const data = notificationData(notification);
+    if (
+      scope === "platform" &&
+      eventName === "provider_application_queued" &&
+      readNonEmptyString(data.entity_type)?.toLocaleLowerCase() ===
+        "provider_application"
+    ) {
+      const applicationId =
+        readNonEmptyString(data.application_id) ??
+        readNonEmptyString(data.entity_id);
+      return applicationId
+        ? `/physician-applications/${encodeURIComponent(applicationId)}`
+        : null;
+    }
+    if (scope === "platform") return null;
+    return eventName === "provider_application_approved"
+      ? "/admin/services/create"
+      : "/onboarding/individual";
+  }
   const commerceTarget = resolveCommerceNotificationTarget(eventName, scope);
   if (commerceTarget) return commerceTarget;
   if (isServiceBookingNotification(notification)) {

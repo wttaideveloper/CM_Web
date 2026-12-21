@@ -72,7 +72,11 @@ export function normalizeServiceGeneratedAvailability(
  * Formats a contract date-only value without applying a browser timezone shift.
  * The UTC formatter is intentional because the backend field has no time zone.
  */
-export function formatServiceAvailabilityDate(value: string, locale?: string): string | null {
+export function formatServiceAvailabilityDate(value: unknown, locale?: string): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
   const normalizedValue = value.trim();
 
   if (!isDateOnly(normalizedValue)) {
