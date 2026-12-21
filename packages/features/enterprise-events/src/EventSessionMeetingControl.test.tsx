@@ -45,11 +45,12 @@ describe("EventSessionMeetingControl", () => {
   it("summarizes pending automatic, generated, failed, manual and unconfigured session modes", () => {
     const value = { provider: "google_meet" as const, autoGenerate: true, manualLink: "" };
     expect(sessionMeetingSummary(value)).toBe("Automatic · Google Meet");
-    expect(sessionMeetingSummary({ ...value, autoGenerate: false }, { kind: "event_session", resource_id: "e", session_id: "s", virtual: true, auto_generate: false, connection_status: "connected", status: "manual", link_source: "manual", manual_link: "https://m.example" })).toBe("Manual link configured");
-    expect(sessionMeetingSummary(value, { kind: "event_session", resource_id: "e", session_id: "s", virtual: true, provider: "google_meet", auto_generate: true, connection_status: "connected", status: "manual", link_source: "manual", manual_link: "https://m.example" })).toBe("Manual link configured");
+    expect(sessionMeetingSummary({ ...value, autoGenerate: false }, { kind: "event_session", resource_id: "e", session_id: "s", virtual: true, auto_generate: false, connection_status: "connected", status: "manual", link_source: "manual", manual_link: "https://m.example" })).toBe("Manual link in use");
+    expect(sessionMeetingSummary(value, { kind: "event_session", resource_id: "e", session_id: "s", virtual: true, provider: "google_meet", auto_generate: true, connection_status: "connected", status: "manual", link_source: "manual", manual_link: "https://m.example" })).toBe("Manual link in use");
     expect(sessionMeetingSummary(value, { kind: "event_session", resource_id: "e", session_id: "s", virtual: true, provider: "google_meet", auto_generate: true, connection_status: "connected", status: "created", link_source: "generated" })).toBe("Meeting generated");
     expect(sessionMeetingSummary(value, { kind: "event_session", resource_id: "e", session_id: "s", virtual: true, provider: "google_meet", auto_generate: true, connection_status: "connected", status: "failed", link_source: "none" })).toBe("Generation failed");
-    expect(sessionMeetingSummary({ provider: null, autoGenerate: false, manualLink: "" })).toBe("No separate meeting configured");
+    expect(sessionMeetingSummary({ provider: null, autoGenerate: false, manualLink: "" })).toBe("No separate meeting — attendees use the Event's meeting, if available.");
+    expect(sessionMeetingSummary({ provider: null, autoGenerate: false, manualLink: "" }, { kind: "event_session", resource_id: "e", session_id: "s", virtual: true, provider: "zoom", auto_generate: false, connection_status: "connected", status: "created", link_source: "generated" })).toBe("Generated meeting retained; automatic generation off");
   });
 
   it("matches reordered persisted sessions by identity and refuses ambiguous matches", () => {
@@ -75,6 +76,7 @@ describe("EventSessionMeetingControl", () => {
     const mode = container?.querySelector("select[aria-label='Session meeting mode']") as HTMLSelectElement;
     expect(Array.from(mode.options).map((option) => option.textContent)).toEqual(["No separate meeting", "Manual meeting link", "Automatically generate meeting"]);
     act(() => { mode.value = "manual"; mode.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(container?.textContent).toContain("This session uses its configured manual link.");
     expect(container?.querySelector("input[type='url']")).not.toBeNull();
     expect(container?.querySelector("select[aria-label='Meeting provider']")).toBeNull();
     const url = container?.querySelector("input[type='url']") as HTMLInputElement;
@@ -82,6 +84,23 @@ describe("EventSessionMeetingControl", () => {
     const save = Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Save settings") as HTMLButtonElement;
     act(() => save.click());
     expect(onSave).toHaveBeenCalledWith({ provider: null, autoGenerate: false, manualLink: "https://manual.example/session" });
+  });
+
+  it("explains Event meeting fallback and preserves a generated meeting after automatic mode is disabled", () => {
+    render({ sessionLabel: "Fallback session", value: { provider: null, autoGenerate: false, manualLink: "" } });
+    act(() => (container?.querySelector("button") as HTMLButtonElement).click());
+    expect(container?.textContent).toContain("Configure how attendees join this session.");
+    expect(container?.textContent).toContain("No separate meeting — attendees use the Event's meeting, if available.");
+
+    if (root) act(() => root?.unmount());
+    container?.remove();
+    container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
+    act(() => root?.render(<EventSessionMeetingControl sessionLabel="Retained session" value={{ provider: "zoom", autoGenerate: false, manualLink: "" }} persistedMeeting={{ kind: "event_session", resource_id: "e", session_id: "s", virtual: true, provider: "zoom", auto_generate: false, connection_status: "connected", status: "created", link_source: "generated", meeting_link: "https://generated.example/session" }} />));
+    expect(container?.textContent).toContain("Generated meeting retained; automatic generation off");
+    act(() => (Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Configure meeting") as HTMLButtonElement).click());
+    expect(container?.textContent).toContain("Automatic generation off");
+    expect(container?.textContent).toContain("The existing session meeting remains available until you explicitly delete it.");
+    expect(container?.querySelector("a[href='https://generated.example/session']")).not.toBeNull();
   });
 
   it("uses the shared confirmation dialog before clearing a manual link and preserves protected links", () => {

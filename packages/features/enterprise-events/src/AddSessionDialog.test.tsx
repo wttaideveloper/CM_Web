@@ -30,7 +30,7 @@ function render(deliveryMode: string, mode: "add" | "edit" = "edit") {
 describe("AddSessionDialog meeting integration", () => {
   it.each(["online", "hybrid"])("offers persisted meeting configuration for %s Edit Session without replacing the manual link", (deliveryMode) => {
     render(deliveryMode);
-    expect(host?.textContent).toContain("Manual link configured");
+    expect(host?.textContent).toContain("Manual link in use");
     expect(host?.querySelector("input[type='url']")).toBeNull();
     expect(Array.from(host?.querySelectorAll("button") ?? []).some((button) => button.textContent === "Configure meeting")).toBe(true);
     expect(host?.textContent).not.toContain("Connected");

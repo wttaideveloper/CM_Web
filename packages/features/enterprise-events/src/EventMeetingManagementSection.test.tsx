@@ -152,6 +152,14 @@ describe("EventMeetingManagementSection", () => {
     expect(container?.textContent).toContain("Event is published and no generated meeting is ready");
     expect(Array.from(container?.querySelectorAll("button") ?? []).some((button) => button.textContent === "Generate now")).toBe(true);
     expect(container?.textContent).not.toContain("when you publish this Event");
+    expect(container?.textContent).toContain("Automatic meeting generation is enabled");
+  });
+
+  it("uses published-state wording when automatic generation is currently disabled", async () => {
+    currentMeeting = { ...baseMeeting, auto_generate: false };
+    await renderSection({ ...event, status: "published" });
+    expect(container?.textContent).toContain("Enable automatic meeting generation");
+    expect(container?.textContent).not.toContain("Generate automatically when the Event is published");
   });
 
   it("requires confirmation before clearing a manual link for automatic generation", async () => {

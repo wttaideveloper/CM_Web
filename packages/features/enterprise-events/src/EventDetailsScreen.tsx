@@ -102,12 +102,13 @@ import EventMeetingManagementSection from "./EventMeetingManagementSection";
 import EventSessionMeetingManagementSection from "./EventSessionMeetingManagementSection";
 import EventSessionMeetingControl, { buildSessionMeetingUpdate, sessionMeetingValue, resolvePersistedSessionId, type SessionMeetingDraftValue } from "./EventSessionMeetingControl";
 import { getEventSessionMeetings, getMeetingProviders, meetingIntegrationQueryKeys, updateEventSessionMeeting, type EventMeetingUpdate, type SessionMeeting } from "@ihp/enterprise-settings";
+import { isEventMeetingConfigurationEligible, resolveInitialEventDetailsTab, shouldShowEventMeetingConfigurationTab, type EventDetailsTabId } from "./event-details-tabs";
 
 type DetailItem = {
   label: string;
   value: string | number | boolean | null | undefined;
 };
-type EventDetailsTab = "overview" | "details" | "sessions" | "registrations" | "attendance" | "reviews" | "discussion" | "reports" | "orders" | "fulfilment" | "blogs";
+type EventDetailsTab = EventDetailsTabId;
 type RegistrationsSubview = "registered" | "waitlist";
 
 function AdminNoteBanner({ eventId, status }: { eventId: string; status: string }) {
@@ -164,6 +165,7 @@ function isEventBlogsEnabled(): boolean {
 const eventDetailsTabs: ReadonlyArray<{ id: EventDetailsTab; label: string; badge?: string | number }> =
   [
     { id: "overview", label: "Overview" },
+    { id: "meeting-configuration", label: "Meeting Configuration" },
     { id: "details", label: "Details" },
     { id: "sessions", label: "Sessions" },
     { id: "registrations", label: "Registrations" },
@@ -231,9 +233,11 @@ function EventDetailsContent() {
   const queryClient = useQueryClient();
   const [statusFeedback, setStatusFeedback] = useState<string | null>(() => searchParams.get("notice") === "approval-submitted" ? "Event changes submitted for Super Admin approval." : null);
   const requestedInitialTab = searchParams.get("tab");
+  const userSelectedTab = useRef(false);
   const [activeTab, setActiveTab] = useState<EventDetailsTab>(
-    () => (eventDetailsTabs.some((tab) => tab.id === requestedInitialTab) ? (requestedInitialTab as EventDetailsTab) : "overview"),
+    () => resolveInitialEventDetailsTab(requestedInitialTab, false, eventDetailsTabs.map((tab) => tab.id)),
   );
+  const selectTab = (tab: EventDetailsTab) => { userSelectedTab.current = true; setActiveTab(tab); };
   const [notificationReviewId, setNotificationReviewId] = useState<string | undefined>(() => searchParams.get("review_id") ?? undefined);
   const [openReviewAudit, setOpenReviewAudit] = useState(() => searchParams.get("show_audit") === "true");
   const [eventBlogsActive, setEventBlogsActive] = useState(isEventBlogsEnabled);
@@ -294,6 +298,14 @@ function EventDetailsContent() {
       setActiveTab("overview");
     }
   }, [activeTab, eventQuery.data?.status]);
+  const meetingConfigurationEligible = eventQuery.data
+    ? isEventMeetingConfigurationEligible(eventQuery.data.delivery_mode, eventQuery.data.modules?.online_meeting !== false)
+    : false;
+  useEffect(() => {
+    const requestedTab = searchParams.get("tab");
+    if (!eventQuery.data || eventDetailsTabs.some((tab) => tab.id === requestedTab) || userSelectedTab.current || activeTab !== "overview" || !meetingConfigurationEligible) return;
+    setActiveTab(resolveInitialEventDetailsTab(null, meetingConfigurationEligible, eventDetailsTabs.map((tab) => tab.id)));
+  }, [activeTab, eventQuery.data, meetingConfigurationEligible, searchParams]);
 
   if (eventQuery.isLoading) return <EventDetailsSkeleton />;
   if (eventQuery.isError)
@@ -311,8 +323,8 @@ function EventDetailsContent() {
   const sessionsVisible = sessionsOperational || event.sessions.length > 0;
   const hasHistoricalAttendance = attendanceHistoryQuery.data?.participants.length ? attendanceHistoryQuery.data.participants.length > 0 : false;
   const visibleTabs = hasOperationalDataAccess
-    ? eventDetailsTabs.filter((tab) => (tab.id !== "attendance" || event.modules?.check_in !== false || hasHistoricalAttendance) && (tab.id !== "sessions" || sessionsVisible) && (tab.id !== "blogs" || eventBlogsActive))
-    : eventDetailsTabs.slice(0, 2);
+    ? eventDetailsTabs.filter((tab) => (tab.id !== "meeting-configuration" || shouldShowEventMeetingConfigurationTab(meetingConfigurationEligible, hasOperationalDataAccess)) && (tab.id !== "attendance" || event.modules?.check_in !== false || hasHistoricalAttendance) && (tab.id !== "sessions" || sessionsVisible) && (tab.id !== "blogs" || eventBlogsActive))
+    : eventDetailsTabs.filter((tab) => tab.id === "overview" || tab.id === "details");
   const effectiveActiveTab = visibleTabs.some((tab) => tab.id === activeTab) ? activeTab : "overview";
   const coordinates = event.venue?.coordinates;
   return (
@@ -398,17 +410,15 @@ function EventDetailsContent() {
           <EventCalendarDownloadAction eventId={event.id} />
         </div>
       </div>
-      <EventMeetingManagementSection event={event} />
-      <EventSessionMeetingManagementSection event={event} />
-      <EventDetailsTabs tabs={visibleTabs} activeTab={effectiveActiveTab} onChange={setActiveTab} />
+      <EventDetailsTabs tabs={visibleTabs} activeTab={effectiveActiveTab} onChange={selectTab} />
       {effectiveActiveTab === "overview" ? (
         <section id="event-overview-panel" role="tabpanel" aria-labelledby="event-overview-tab" className="mt-6">
           <EventOverviewSection
             event={event}
             timeZone={event.time_zone}
             operationalDataEnabled={hasOperationalDataAccess}
-            onViewDetails={() => setActiveTab("details")}
-            onViewRegistrations={() => setActiveTab("registrations")}
+            onViewDetails={() => selectTab("details")}
+            onViewRegistrations={() => selectTab("registrations")}
           />
         </section>
       ) : null}
@@ -578,6 +588,7 @@ function EventDetailsContent() {
         </>}
         <EventServicesDetails event={event} />
       </div>
+      {effectiveActiveTab === "meeting-configuration" && meetingConfigurationEligible ? <section id="event-meeting-configuration-panel" role="tabpanel" aria-labelledby="event-meeting-configuration-tab" className="mt-6 space-y-5"><EventMeetingManagementSection event={event} /><EventSessionMeetingManagementSection event={event} /></section> : null}
       {effectiveActiveTab === "registrations" ? (
         <section
           id="event-registrations-panel"
@@ -671,7 +682,7 @@ function EventDetailsTabs({
           aria-controls={`event-${tab.id}-panel`}
           tabIndex={activeTab === tab.id ? 0 : -1}
           onClick={() => onChange(tab.id)}
-          onKeyDown={(event) => handleTabKeyDown(event, index, onChange)}
+          onKeyDown={(event) => handleTabKeyDown(event, index, tabs.length, onChange)}
           className={`mr-6 border-b-2 px-1 pb-3 text-sm font-bold outline-none transition focus-visible:ring-2 focus-visible:ring-[#1f6a58] focus-visible:ring-offset-2 ${activeTab === tab.id ? "border-[#1f6a58] text-[#1f6a58]" : "border-transparent text-[#52736a] hover:text-[#06201c]"}`}
         >
           <span>{tab.label}</span>{tab.badge !== undefined ? <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-[#86f2e4]/30 text-[#006a61] text-[11px] font-mono font-bold">{tab.badge}</span> : null}
@@ -684,14 +695,15 @@ function EventDetailsTabs({
 function handleTabKeyDown(
   event: React.KeyboardEvent<HTMLButtonElement>,
   currentIndex: number,
+  tabCount: number,
   onChange: (tab: EventDetailsTab) => void,
 ) {
-  const lastIndex = eventDetailsTabs.length - 1;
+  const lastIndex = tabCount - 1;
   const nextIndex =
     event.key === "ArrowRight"
-      ? (currentIndex + 1) % eventDetailsTabs.length
+      ? (currentIndex + 1) % tabCount
       : event.key === "ArrowLeft"
-        ? (currentIndex - 1 + eventDetailsTabs.length) % eventDetailsTabs.length
+        ? (currentIndex - 1 + tabCount) % tabCount
         : event.key === "Home"
           ? 0
           : event.key === "End"

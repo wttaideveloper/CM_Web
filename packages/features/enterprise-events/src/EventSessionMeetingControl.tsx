@@ -7,6 +7,8 @@ import { isProtectedMeetingLink } from "./event-meeting-link";
 import type { EventSessionRecord } from "./events.service";
 
 export type SessionMeetingDraftValue = { provider: MeetingProvider | null; autoGenerate: boolean; manualLink: string };
+/** Copy used when a session relies on its parent's meeting resource. */
+export const NO_SEPARATE_EVENT_SESSION_MEETING_MESSAGE = "No separate meeting — attendees use the Event's meeting, if available.";
 export type SessionMeetingControlProps = {
   sessionLabel: string;
   value: SessionMeetingDraftValue;
@@ -23,6 +25,7 @@ export type SessionMeetingControlProps = {
   onDeleteGenerated?: () => void;
   generationLabel?: string;
   eventStatus?: string;
+  showSummary?: boolean;
 };
 
 export function sessionMeetingValue(meeting?: SessionMeeting | null): SessionMeetingDraftValue {
@@ -40,13 +43,13 @@ export function buildSessionMeetingUpdate(value: SessionMeetingDraftValue, initi
 
 export function sessionMeetingSummary(value: SessionMeetingDraftValue, meeting?: SessionMeeting | null, providerItems?: MeetingProvidersResponse["items"]): string {
   const provider = value.provider ? providerItems?.find((item) => item.provider === value.provider)?.label ?? value.provider.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) : "Enterprise default";
-  if (meeting?.link_source === "manual" || Boolean(meeting?.manual_link && !meeting.auto_generate)) return "Manual link configured";
+  if (meeting?.link_source === "manual" || Boolean(meeting?.manual_link && !meeting.auto_generate)) return "Manual link in use";
   if (meeting?.status === "failed") return "Generation failed";
-  if (meeting?.link_source === "generated" && meeting.status === "created") return "Meeting generated";
+  if (meeting?.link_source === "generated" && meeting.status === "created") return value.autoGenerate ? "Meeting generated" : "Generated meeting retained; automatic generation off";
   if (meeting?.auto_generate || value.autoGenerate) return `Automatic · ${provider}`;
-  if (meeting?.status === "none" && meeting.provider == null && !meeting.auto_generate && !meeting.manual_link) return "No separate meeting configured";
-  if (value.manualLink.trim()) return "Manual link configured";
-  return "No separate meeting configured";
+  if (meeting?.status === "none" && meeting.provider == null && !meeting.auto_generate && !meeting.manual_link) return NO_SEPARATE_EVENT_SESSION_MEETING_MESSAGE;
+  if (value.manualLink.trim()) return "Manual link in use";
+  return NO_SEPARATE_EVENT_SESSION_MEETING_MESSAGE;
 }
 
 /** Creates a conservative identity for matching newly persisted sessions without relying on array order. */
@@ -76,10 +79,10 @@ function safeUrl(value: string | null | undefined): string | null {
 }
 
 /** Renders a compact per-session meeting summary and configuration modal. */
-export default function EventSessionMeetingControl({ sessionLabel, value, providers, providersLoading = false, providersError = false, persistedMeeting, eventProvider, disabled = false, readOnly = false, saving = false, onSave, onGenerate, onDeleteGenerated, generationLabel = "Generate now", eventStatus = "draft" }: SessionMeetingControlProps) {
+export default function EventSessionMeetingControl({ sessionLabel, value, providers, providersLoading = false, providersError = false, persistedMeeting, eventProvider, disabled = false, readOnly = false, saving = false, onSave, onGenerate, onDeleteGenerated, generationLabel = "Generate now", eventStatus = "draft", showSummary = true }: SessionMeetingControlProps) {
   const [open, setOpen] = React.useState(false);
   const [draft, setDraft] = React.useState(value);
-  const [selectedMode, setSelectedMode] = React.useState<"none" | "manual" | "automatic">(value.autoGenerate ? "automatic" : value.manualLink.trim() ? "manual" : "none");
+  const [selectedMode, setSelectedMode] = React.useState<"none" | "manual" | "automatic">(value.manualLink.trim() ? "manual" : value.autoGenerate ? "automatic" : "none");
   const [confirmation, setConfirmation] = React.useState<"clear-manual" | "leave-automatic" | "delete-generated" | null>(null);
   const protectedLink = isProtectedMeetingLink(value.manualLink) || isProtectedMeetingLink(persistedMeeting?.manual_link) || isProtectedMeetingLink(persistedMeeting?.meeting_link);
   const generatedReady = persistedMeeting?.link_source === "generated" && persistedMeeting.status === "created";
@@ -89,7 +92,7 @@ export default function EventSessionMeetingControl({ sessionLabel, value, provid
   const unavailable = draft.provider && !connectedProviders.some((item) => item.provider === draft.provider) ? providers?.items.find((item) => item.provider === draft.provider) : undefined;
   const eventProviderLabel = eventProvider ? providerText(eventProvider, providers) : null;
   const eventProviderConnected = Boolean(eventProvider && connectedProviders.some((item) => item.provider === eventProvider));
-  const openEditor = () => { setDraft(value); setSelectedMode(value.autoGenerate ? "automatic" : value.manualLink.trim() ? "manual" : "none"); setOpen(true); };
+  const openEditor = () => { setDraft(value); setSelectedMode(value.manualLink.trim() ? "manual" : value.autoGenerate ? "automatic" : "none"); setOpen(true); };
   const mode = selectedMode;
   const manualUrlIsValid = !draft.manualLink.trim() || Boolean(safeUrl(draft.manualLink.trim()));
   const changeMode = (nextMode: "none" | "manual" | "automatic") => {
@@ -120,17 +123,20 @@ export default function EventSessionMeetingControl({ sessionLabel, value, provid
   const save = () => { onSave?.(draft); setOpen(false); };
   const summary = sessionMeetingSummary(value, persistedMeeting, providers?.items);
 
-  return <div className="flex min-w-44 flex-col gap-1 text-xs">
-    <span className="font-semibold text-[#52736a]">{summary}</span>
+  return <div className="flex min-w-36 flex-col gap-1 text-xs">
+    {showSummary ? <span className="font-semibold text-[#52736a]">{summary}</span> : null}
     <button type="button" disabled={disabled || readOnly} onClick={openEditor} className="self-start font-semibold text-[#1f6a58] underline disabled:opacity-50">Configure meeting</button>
     {open ? <div className="fixed inset-0 z-[80] flex items-end bg-[#06201c]/35 p-3 sm:items-center sm:justify-center sm:p-5" role="presentation">
       <div role="dialog" aria-modal="true" aria-label={`${sessionLabel} meeting configuration`} className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-4"><div><h2 className="text-lg font-bold text-[#06201c]">Configure session meeting</h2><p className="mt-1 text-sm text-[#52736a]">This meeting is independent of the whole-Event meeting for {sessionLabel}.</p></div><button type="button" onClick={() => setOpen(false)} className="rounded-full border border-[#d7e5df] px-3 py-1 text-sm font-semibold">Close</button></div>
+        <div className="flex items-start justify-between gap-4"><div><h2 className="text-lg font-bold text-[#06201c]">Configure session meeting</h2><p className="mt-1 text-sm text-[#52736a]">Configure how attendees join this session.</p></div><button type="button" onClick={() => setOpen(false)} className="rounded-full border border-[#d7e5df] px-3 py-1 text-sm font-semibold">Close</button></div>
         {providersLoading ? <p role="status" className="mt-4 text-sm text-[#52736a]">Loading connected providers...</p> : null}
         {providersError ? <p role="status" className="mt-4 text-sm text-[#735c1e]">Connected provider choices could not be refreshed. Existing settings are preserved.</p> : null}
         {mode === "automatic" ? <p className="mt-3 text-xs text-[#52736a]">{eventStatus === "draft" ? "Automatic generation is scheduled for Event publication. Saving settings does not generate a meeting." : eventStatus === "published" ? "Saving settings does not generate a meeting. Use Generate now after saving when this session is eligible." : "Saving settings does not generate a meeting."}</p> : null}
         <label className="mt-4 block text-sm font-semibold text-[#06201c]">Session meeting mode<select aria-label="Session meeting mode" value={mode} disabled={protectedLink || saving || readOnly} onChange={(event) => requestMode(event.target.value as "none" | "manual" | "automatic")} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] bg-white px-3 text-sm font-normal"><option value="none">No separate meeting</option><option value="manual">Manual meeting link</option><option value="automatic">Automatically generate meeting</option></select></label>
-        {mode === "none" ? <p className="mt-2 text-xs text-[#52736a]">No separate meeting is configured for this session. Attendee access depends on the Event and registration settings.</p> : null}
+        {generatedReady && !value.autoGenerate ? <p role="status" className="mt-2 text-xs font-semibold text-[#735c1e]">Automatic generation off — existing meeting retained until explicitly deleted.</p> : null}
+        {mode === "none" ? <p className="mt-2 text-xs text-[#52736a]">{generatedReady ? "The existing session meeting remains available until you explicitly delete it." : NO_SEPARATE_EVENT_SESSION_MEETING_MESSAGE}</p> : null}
+        {mode === "manual" ? <p className="mt-2 text-xs text-[#52736a]">This session uses its configured manual link.</p> : null}
+        {mode === "automatic" ? <p className="mt-2 text-xs text-[#52736a]">This session uses its own generated meeting when available.</p> : null}
         {protectedLink ? <p className="mt-2 text-xs font-semibold text-[#735c1e]">The existing protected link is preserved and cannot be changed here.</p> : null}
         {mode === "automatic" ? <label className="mt-4 block text-sm font-semibold text-[#06201c]">Meeting provider<select className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] bg-white px-3 text-sm font-normal" value={draft.provider ?? ""} disabled={saving || readOnly} onChange={(event) => setDraft({ ...draft, provider: event.target.value ? event.target.value as MeetingProvider : null })}><option value="">Enterprise default</option>{eventProviderConnected ? <option value={eventProvider ?? ""}>{`Event provider (${eventProviderLabel})`}</option> : null}{unavailable ? <option value={unavailable.provider} disabled>{unavailable.label} (unavailable)</option> : null}{connectedProviders.map((item) => <option key={item.provider} value={item.provider}>{item.label}</option>)}</select><span className="mt-1 block text-xs font-normal text-[#52736a]">The selected provider is saved explicitly for this session.</span>{providers?.items.find((item) => item.provider === draft.provider)?.status ? <span className="mt-1 block text-xs text-[#52736a]">Connection: {displayStatus(providers.items.find((item) => item.provider === draft.provider)?.status ?? "unknown")}</span> : null}</label> : null}
         {mode === "manual" ? <label className="mt-4 block text-sm font-semibold text-[#06201c]">Manual meeting link<input type="url" className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] bg-white px-3 text-sm font-normal" value={protectedLink ? "" : draft.manualLink} disabled={protectedLink || saving} placeholder="https://..." aria-invalid={!manualUrlIsValid} onChange={(event) => setDraft({ ...draft, manualLink: event.target.value })} /><span className="mt-1 block text-xs font-normal text-[#52736a]">A manual link does not require a connected provider.</span>{!manualUrlIsValid ? <span role="alert" className="mt-1 block text-xs font-semibold text-[#b42318]">Enter a valid HTTP or HTTPS meeting link.</span> : null}</label> : null}

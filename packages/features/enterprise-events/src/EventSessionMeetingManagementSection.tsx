@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   deleteGeneratedEventSessionMeeting,
   generateEventSessionMeeting,
+  getEventMeeting,
   getEventSessionMeetings,
   getMeetingProviders,
   meetingIntegrationErrorMessage,
@@ -14,7 +15,7 @@ import {
   type MeetingProvider,
   type SessionMeeting,
 } from "@ihp/enterprise-settings";
-import EventSessionMeetingControl, { buildSessionMeetingUpdate, sessionMeetingValue, type SessionMeetingDraftValue } from "./EventSessionMeetingControl";
+import EventSessionMeetingControl, { buildSessionMeetingUpdate, sessionMeetingSummary, sessionMeetingValue, type SessionMeetingDraftValue } from "./EventSessionMeetingControl";
 import { isProtectedMeetingLink } from "./event-meeting-link";
 import type { Event, EventSessionRecord } from "./events.service";
 
@@ -75,8 +76,9 @@ function getError(error: unknown): string {
 }
 
 export function sessionMeetingEffectiveValue(meeting?: SessionMeeting | null): SessionMeetingDraftValue {
+  // The backend intentionally allows automatic generation and a manual link together; the manual link is effective.
   const value = sessionMeetingValue(meeting);
-  if (meeting?.link_source === "manual" && meeting.manual_link) return { ...value, autoGenerate: false, manualLink: meeting.manual_link };
+  if (meeting?.link_source === "manual" && meeting.manual_link) return { ...value, manualLink: meeting.manual_link };
   return value;
 }
 
@@ -97,6 +99,13 @@ export default function EventSessionMeetingManagementSection({ event }: Props) {
     retry: false,
     staleTime: 15_000,
   });
+  const eventMeetingQuery = useQuery({
+    queryKey: meetingIntegrationQueryKeys.event(event.id),
+    queryFn: ({ signal }) => getEventMeeting(event.id, signal),
+    enabled: eligible && Boolean(event.id),
+    retry: false,
+    staleTime: 15_000,
+  });
   const providersQuery = useQuery({
     queryKey: meetingIntegrationQueryKeys.providers,
     queryFn: ({ signal }) => getMeetingProviders(signal),
@@ -107,6 +116,7 @@ export default function EventSessionMeetingManagementSection({ event }: Props) {
   const [drafts, setDrafts] = useState<Record<string, SessionMeetingDraftValue>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const [expandedSessions, setExpandedSessions] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!sessionsQuery.data) return;
@@ -160,9 +170,9 @@ export default function EventSessionMeetingManagementSection({ event }: Props) {
   if (sessionsQuery.isError || !sessionsQuery.data) return <MeetingShell><div role="alert" className="text-sm text-[#b42318]">{getError(sessionsQuery.error)}<button type="button" onClick={() => void sessionsQuery.refetch()} className="ml-3 font-bold underline">Retry</button></div></MeetingShell>;
   if (malformed) return <MeetingShell><div role="alert" className="text-sm text-[#b42318]">Session meeting settings did not include a session ID. No session meeting writes are enabled until the response can be matched safely.</div></MeetingShell>;
 
-  const eventProvider = undefined;
+  const eventProvider = eventMeetingQuery.data?.provider ?? null;
   return <MeetingShell>
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7f9d94]">Event sessions</p><h2 className="mt-1 text-lg font-bold text-[#06201c]">Session meeting management</h2><p className="mt-1 text-sm text-[#52736a]">Each session meeting is independent of the whole-Event meeting. Saving settings does not generate a meeting.</p></div></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7f9d94]">Event sessions</p><h2 className="mt-1 text-lg font-bold text-[#06201c]">Session meeting management</h2><p className="mt-1 text-sm text-[#52736a]">Configure a separate meeting for each session when needed. Saving settings does not generate a meeting.</p></div></div>
     {feedback ? <p role="status" className="mt-4 rounded-xl border border-[#cfe4da] bg-[#f4fbf7] px-4 py-3 text-sm font-semibold text-[#31594d]">{feedback}</p> : null}
     {providersQuery.isError ? <p role="status" className="mt-4 rounded-xl border border-[#eadbb8] bg-[#fffaf0] px-4 py-3 text-sm text-[#735c1e]">Connected provider choices could not be refreshed. Existing session settings are preserved.</p> : null}
     <div className="mt-4 space-y-4">{persistedSessions.map((session) => {
@@ -174,15 +184,24 @@ export default function EventSessionMeetingManagementSection({ event }: Props) {
       const update = buildSessionMeetingUpdate(value, initial);
       const manualActive = Boolean(displayMeeting.manual_link || displayMeeting.link_source === "manual");
       const generatedReady = displayMeeting.link_source === "generated" && displayMeeting.status === "created";
+      const summary = sessionMeetingSummary(value, displayMeeting, providersQuery.data?.items);
+      const providerSummary = displayMeeting.provider_label ?? (displayMeeting.provider ? display(displayMeeting.provider) : "Enterprise default");
       const canGenerate = value.autoGenerate && !manualActive && !generatedReady && displayMeeting.connection_status === "connected" && !Object.keys(update).length && !updateMutation.isPending && !generateMutation.isPending && !deleteMutation.isPending;
       const url = safeUrl(displayMeeting.manual_link || displayMeeting.meeting_link);
+      const expanded = expandedSessions[sessionId] ?? false;
+      const panelId = `event-session-meeting-${sessionId}`;
       return <article key={sessionId} className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-[#06201c]">{sessionLabel(session, displayMeeting)}</h3><p className="mt-1 text-sm text-[#52736a]">{sessionTime(session)}{session?.speaker ? ` · ${session.speaker}` : ""}</p></div><span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-[#1f6a58]">{display(displayMeeting.status)}</span></div>
-        <p className="mt-2 text-sm text-[#52736a]">{manualActive ? "Manual link in use" : `${displayMeeting.provider_label ?? (displayMeeting.provider ? display(displayMeeting.provider) : "Enterprise default")} · ${value.autoGenerate ? "Automatic generation" : "No separate meeting configured"} · ${display(displayMeeting.connection_status)}`}</p>
-        {isProtectedMeetingLink(displayMeeting.manual_link) || isProtectedMeetingLink(displayMeeting.meeting_link) ? <p className="mt-3 text-sm font-semibold text-[#735c1e]">Protected meeting link</p> : url ? <div className="mt-3"><a href={url} target="_blank" rel="noreferrer" className="break-all font-semibold text-[#1f6a58] underline">{url}</a><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={async () => { if (!navigator.clipboard) return; await navigator.clipboard.writeText(url); setCopyFeedback("Meeting link copied."); }} className="rounded-full border border-[#1f6a58] px-3 py-1 text-xs font-bold text-[#1f6a58]">Copy link</button><a href={url} target="_blank" rel="noreferrer" className="rounded-full bg-[#1f6a58] px-3 py-1 text-xs font-bold text-white">Open link</a>{copyFeedback ? <span role="status" className="self-center text-xs text-[#52736a]">{copyFeedback}</span> : null}</div></div> : <p className="mt-3 text-sm text-[#52736a]">No meeting link is ready.</p>}
-        {!manualActive && (displayMeeting.passcode || displayMeeting.generated_at || (displayMeeting.attempts ?? 0) > 0 || dialIn(displayMeeting.dial_in).length) ? <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold text-[#52736a]">Meeting details</summary><div className="mt-2 flex flex-wrap gap-3">{displayMeeting.passcode ? <Metric label="Passcode" value={displayMeeting.passcode} /> : null}{displayMeeting.generated_at ? <Metric label="Generated" value={timestamp(displayMeeting.generated_at)} /> : null}{(displayMeeting.attempts ?? 0) > 0 ? <Metric label="Attempts" value={String(displayMeeting.attempts)} /> : null}{dialIn(displayMeeting.dial_in).map((item) => <Metric key={item} label="Dial-in" value={item} />)}</div></details> : null}
-        {!manualActive && displayMeeting.status === "failed" ? <div role="alert" className="mt-3 rounded-xl border border-[#f0d5d1] bg-[#fff8f7] p-3 text-sm text-[#8f241b]"><p className="font-bold">Session meeting generation failed.</p>{displayMeeting.last_error ? <p className="mt-1 whitespace-pre-wrap">{displayMeeting.last_error}</p> : null}{(displayMeeting.attempts ?? 0) > 0 ? <p className="mt-1">Attempts: {displayMeeting.attempts}</p> : null}</div> : null}
-        <div className="mt-4"><EventSessionMeetingControl sessionLabel={sessionLabel(session, displayMeeting)} value={value} persistedMeeting={meeting} providers={providersQuery.data} providersLoading={providersQuery.isLoading} providersError={providersQuery.isError} eventProvider={eventProvider} eventStatus={event.status} saving={updateMutation.isPending || generateMutation.isPending || deleteMutation.isPending} onSave={(next) => { setDrafts((current) => ({ ...current, [sessionId]: next })); const nextUpdate = buildSessionMeetingUpdate(next, initial, next.autoGenerate && Boolean(value.manualLink.trim()) && !next.manualLink); if (Object.keys(nextUpdate).length) updateMutation.mutate({ sessionId, update: nextUpdate }); }} onGenerate={canGenerate ? () => generateMutation.mutate(sessionId) : undefined} onDeleteGenerated={generatedReady ? () => deleteMutation.mutate(sessionId) : undefined} generationLabel={displayMeeting.status === "failed" ? "Retry generation" : "Generate now"} /></div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-48 flex-1"><h3 className="font-bold text-[#06201c]">{sessionLabel(session, displayMeeting)}</h3><p className="mt-1 text-sm text-[#52736a]">{sessionTime(session)}{session?.speaker ? ` · ${session.speaker}` : ""}</p><p className="mt-1 text-xs font-semibold text-[#52736a]">{manualActive ? summary : `${providerSummary} · ${summary}`}</p></div>
+          <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-[#1f6a58]">{display(displayMeeting.status)}</span>
+          <EventSessionMeetingControl sessionLabel={sessionLabel(session, displayMeeting)} value={value} persistedMeeting={meeting} providers={providersQuery.data} providersLoading={providersQuery.isLoading} providersError={providersQuery.isError} eventProvider={eventProvider} eventStatus={event.status} saving={updateMutation.isPending || generateMutation.isPending || deleteMutation.isPending} showSummary={false} onSave={(next) => { setDrafts((current) => ({ ...current, [sessionId]: next })); const nextUpdate = buildSessionMeetingUpdate(next, initial, next.autoGenerate && Boolean(value.manualLink.trim()) && !next.manualLink); if (Object.keys(nextUpdate).length) updateMutation.mutate({ sessionId, update: nextUpdate }); }} onGenerate={canGenerate ? () => generateMutation.mutate(sessionId) : undefined} onDeleteGenerated={generatedReady ? () => deleteMutation.mutate(sessionId) : undefined} generationLabel={displayMeeting.status === "failed" ? "Retry generation" : "Generate now"} />
+          <button type="button" aria-expanded={expanded} aria-controls={expanded ? panelId : undefined} onClick={() => setExpandedSessions((current) => ({ ...current, [sessionId]: !expanded }))} className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[#d7e5df] px-3 text-xs font-bold text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">{expanded ? "Hide details" : "Show details"}<span aria-hidden="true" className="text-base leading-none">{expanded ? "⌃" : "⌄"}</span></button>
+        </div>
+        {expanded ? <div id={panelId} className="mt-4 border-t border-[#e1ebe6] pt-3">
+          {isProtectedMeetingLink(displayMeeting.manual_link) || isProtectedMeetingLink(displayMeeting.meeting_link) ? <p className="text-sm font-semibold text-[#735c1e]">Protected meeting link</p> : url ? <div><a href={url} target="_blank" rel="noreferrer" className="break-all font-semibold text-[#1f6a58] underline">{url}</a><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={async () => { if (!navigator.clipboard) return; await navigator.clipboard.writeText(url); setCopyFeedback("Meeting link copied."); }} className="rounded-full border border-[#1f6a58] px-3 py-1 text-xs font-bold text-[#1f6a58]">Copy link</button><a href={url} target="_blank" rel="noreferrer" className="rounded-full bg-[#1f6a58] px-3 py-1 text-xs font-bold text-white">Open link</a>{copyFeedback ? <span role="status" className="self-center text-xs text-[#52736a]">{copyFeedback}</span> : null}</div></div> : <p className="text-sm text-[#52736a]">No meeting link is ready.</p>}
+          {!manualActive && (displayMeeting.passcode || displayMeeting.generated_at || (displayMeeting.attempts ?? 0) > 0 || dialIn(displayMeeting.dial_in).length) ? <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold text-[#52736a]">Meeting details</summary><div className="mt-2 flex flex-wrap gap-3">{displayMeeting.passcode ? <Metric label="Passcode" value={displayMeeting.passcode} /> : null}{displayMeeting.generated_at ? <Metric label="Generated" value={timestamp(displayMeeting.generated_at)} /> : null}{(displayMeeting.attempts ?? 0) > 0 ? <Metric label="Attempts" value={String(displayMeeting.attempts)} /> : null}{dialIn(displayMeeting.dial_in).map((item) => <Metric key={item} label="Dial-in" value={item} />)}</div></details> : null}
+          {!manualActive && displayMeeting.status === "failed" ? <div role="alert" className="mt-3 rounded-xl border border-[#f0d5d1] bg-[#fff8f7] p-3 text-sm text-[#8f241b]"><p className="font-bold">Session meeting generation failed.</p>{displayMeeting.last_error ? <p className="mt-1 whitespace-pre-wrap">{displayMeeting.last_error}</p> : null}{(displayMeeting.attempts ?? 0) > 0 ? <p className="mt-1">Attempts: {displayMeeting.attempts}</p> : null}</div> : null}
+        </div> : null}
       </article>;
     })}</div>
   </MeetingShell>;
