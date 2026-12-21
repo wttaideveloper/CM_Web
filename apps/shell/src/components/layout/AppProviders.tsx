@@ -25,10 +25,14 @@ export function PublicAuthProviders({ children }: { children: ReactNode }) {
 }
 
 export function RegistrationRouteProviders({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }));
+
   return (
-    <AuthProvider>
-      <RegistrationProvider>{children}</RegistrationProvider>
-    </AuthProvider>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <RegistrationProvider>{children}</RegistrationProvider>
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }
 

@@ -205,7 +205,15 @@ async function requestJson(path: string, payload: unknown, fallback: string): Pr
 
 async function requestJsonWithMethod(path: string, method: "GET" | "POST", payload: unknown, fallback: string) {
   if (method === "GET") {
-    const response = await fetch(path, { credentials: "include" });
+    let response: Response;
+    try {
+      response = await fetch(path, { credentials: "include", cache: "no-store" });
+    } catch {
+      throw new RegistrationApiError(
+        "Unable to connect to the registration service. Check your connection and try again.",
+        "network_failure",
+      );
+    }
     const { text, json } = await readResponseBody(response);
     if (!response.ok) throw apiError(response, text, json, fallback);
     if (!isRecord(json)) throw new RegistrationApiError(fallback, "invalid_response", response.status);
@@ -251,8 +259,28 @@ export async function initTenantApplicationUpload(applicationId: string, userId:
 }
 
 export async function uploadTenantApplicationFile(uploadUrl: string, file: File) {
-  const response = await fetch(uploadUrl, { method: "PUT", headers: file.type ? { "Content-Type": file.type } : undefined, body: file });
-  if (!response.ok) throw new RegistrationApiError("Unable to upload document.", "unknown", response.status);
+  let response: Response;
+  try {
+    response = await fetch(uploadUrl, {
+      method: "PUT",
+      mode: "cors",
+      credentials: "omit",
+      headers: file.type ? { "Content-Type": file.type } : undefined,
+      body: file,
+    });
+  } catch {
+    throw new RegistrationApiError(
+      "The document could not reach file storage. Check your connection and try again.",
+      "network_failure",
+    );
+  }
+  if (!response.ok) {
+    throw new RegistrationApiError(
+      "The document storage rejected the upload.",
+      "unknown",
+      response.status,
+    );
+  }
 }
 
 export async function completeTenantApplicationUpload(applicationId: string, userId: string, payload: { documentType: string; storageKey: string; fileName: string; contentType: string; fileSizeBytes: number }): Promise<TenantApplication> {

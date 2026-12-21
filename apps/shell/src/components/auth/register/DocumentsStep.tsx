@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
 import { useRegistration } from "@/contexts/RegistrationContext";
@@ -20,7 +21,7 @@ type DocumentsStepProps = {
 
 /** Collects the required application documents and exposes a new-tab preview for each file. */
 export default function DocumentsStep({ onBack, onContinue }: DocumentsStepProps) {
-  const { userId, tenantApplication, documentRequirements, updateRegistration } = useRegistration();
+  const { userId, tenantApplication, updateRegistration } = useRegistration();
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState<Set<string>>(() => new Set());
   const [completedDocuments, setCompletedDocuments] = useState<Record<string, TenantApplicationDocument>>({});
@@ -28,12 +29,14 @@ export default function DocumentsStep({ onBack, onContinue }: DocumentsStepProps
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const localPreviewUrlsRef = useRef<Record<string, string>>({});
 
-  useEffect(() => {
-    if (documentRequirements.length) return;
-    void getDocumentRequirements()
-      .then((requirements) => updateRegistration({ documentRequirements: requirements }))
-      .catch((reason) => setError(reason instanceof Error ? reason.message : "Unable to load document requirements."));
-  }, [documentRequirements.length, updateRegistration]);
+  const requirementsQuery = useQuery({
+    queryKey: ["registration", "tenant-application", "document-requirements"],
+    queryFn: getDocumentRequirements,
+    retry: 2,
+    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000),
+    staleTime: 5 * 60 * 1000,
+  });
+  const documentRequirements = requirementsQuery.data ?? [];
 
   useEffect(() => () => {
     for (const url of Object.values(localPreviewUrlsRef.current)) URL.revokeObjectURL(url);
@@ -78,7 +81,11 @@ export default function DocumentsStep({ onBack, onContinue }: DocumentsStepProps
       setCompletedDocuments((current) => ({ ...current, [documentType]: completed }));
       updateRegistration({ tenantApplication: application });
     } catch (reason) {
-      setError(reason instanceof RegistrationApiError || reason instanceof Error ? reason.message : "Unable to upload document.");
+      setError(
+        reason instanceof RegistrationApiError || reason instanceof Error
+          ? reason.message
+          : "Unable to upload document.",
+      );
     } finally {
       setUploading((current) => {
         const next = new Set(current);
@@ -108,6 +115,20 @@ export default function DocumentsStep({ onBack, onContinue }: DocumentsStepProps
         <p className="text-sm leading-6 text-[#52736a]">Upload the documents required for your application.</p>
       </div>
       {error ? <p role="alert" className="mt-4 rounded-2xl bg-[#fff6f6] p-3 text-sm text-[#b42318]">{error}</p> : null}
+      {requirementsQuery.isLoading ? <p role="status" className="mt-4 text-sm text-[#52736a]">Loading document requirements...</p> : null}
+      {requirementsQuery.isError ? (
+        <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#fff6f6] p-3 text-sm text-[#b42318]">
+          <span>{requirementsQuery.error instanceof Error ? requirementsQuery.error.message : "Unable to load document requirements."}</span>
+          <button
+            type="button"
+            onClick={() => void requirementsQuery.refetch()}
+            disabled={requirementsQuery.isFetching}
+            className="h-9 rounded-xl border border-[#d8e4df] bg-white px-3 text-xs font-bold text-[#1f6a58] disabled:opacity-60"
+          >
+            {requirementsQuery.isFetching ? "Retrying..." : "Try again"}
+          </button>
+        </div>
+      ) : null}
       <div className="mt-5 space-y-3">
         {documentRequirements.map((item) => {
           const document = documents.get(item.documentType);

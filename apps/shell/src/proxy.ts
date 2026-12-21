@@ -31,7 +31,10 @@ export function proxy(request: NextRequest): NextResponse {
     isDevelopment: process.env.NODE_ENV === "development",
     connectOrigins: [
       process.env.NEXT_PUBLIC_CHAT_SOCKET_URL,
-      resolveConfiguredHttpsOrigin(process.env.NEXT_PUBLIC_TENANT_APPLICATION_UPLOAD_ORIGIN),
+      resolveConfiguredHttpsOrigin(process.env.NEXT_PUBLIC_TENANT_APPLICATION_UPLOAD_ORIGIN)
+        ?? (process.env.NODE_ENV === "development"
+          ? "https://ih-dev-tenant-applications.s3.amazonaws.com"
+          : undefined),
     ],
   });
   const headerName = cspHeaderName(process.env.CSP_REPORT_ONLY === "true");
