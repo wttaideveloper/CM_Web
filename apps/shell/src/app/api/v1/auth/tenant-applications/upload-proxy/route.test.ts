@@ -12,19 +12,26 @@ function jsonResponse(value: unknown): Response {
   return new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
-function createRequest(origin = shellOrigin, fileSize = "3", body = "pdf"): NextRequest {
+function createRequest(
+  origin = shellOrigin,
+  fileSize = "3",
+  body = "pdf",
+  cookie: string | null = "access_token=test-token",
+): NextRequest {
+  const headers = new Headers({
+    Origin: origin,
+    "Content-Type": "application/pdf",
+    "X-Tenant-Application-Id": applicationId,
+    "X-Tenant-User-Id": userId,
+    "X-Document-Type": "business_registration",
+    "X-File-Name": "proof.pdf",
+    "X-File-Size-Bytes": fileSize,
+  });
+  if (cookie) headers.set("Cookie", cookie);
+
   return new NextRequest(`${shellOrigin}/api/v1/auth/tenant-applications/upload-proxy`, {
     method: "POST",
-    headers: {
-      Origin: origin,
-      Cookie: "access_token=test-token",
-      "Content-Type": "application/pdf",
-      "X-Tenant-Application-Id": applicationId,
-      "X-Tenant-User-Id": userId,
-      "X-Document-Type": "business_registration",
-      "X-File-Name": "proof.pdf",
-      "X-File-Size-Bytes": fileSize,
-    },
+    headers,
     body,
   });
 }
@@ -69,6 +76,7 @@ describe("tenant application upload route", () => {
     const [initUrl, initRequest] = fetchMock.mock.calls[0]!;
     expect(String(initUrl)).toBe(`https://api.example.test/api/v1/auth/tenant-applications/${applicationId}/documents/upload/init?userId=${userId}`);
     expect(new Headers(initRequest?.headers).get("authorization")).toBe("Bearer test-token");
+    expect(new Headers(initRequest?.headers).get("cookie")).toBe("access_token=test-token");
 
     const [storageUrl, storageRequest] = fetchMock.mock.calls[1]!;
     expect(String(storageUrl)).toBe(uploadUrl);
@@ -79,6 +87,28 @@ describe("tenant application upload route", () => {
     const [completeUrl] = fetchMock.mock.calls[2]!;
     expect(String(completeUrl)).toBe(`https://api.example.test/api/v1/auth/tenant-applications/${applicationId}/documents/upload/complete?userId=${userId}`);
     expect(JSON.stringify(responseBody)).not.toContain("Signature");
+  });
+
+  it("supports pre-login registration uploads without an access-token cookie", async () => {
+    const uploadUrl = `${uploadOrigin}/${storageKey}?Signature=temporary`;
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({
+        data: { uploadUrl, storageKey, documentType: "business_registration", expiresInSeconds: 300 },
+      }))
+      .mockImplementationOnce(async (_input, init) => {
+        await new Response(init?.body).arrayBuffer();
+        return new Response(null, { status: 200 });
+      })
+      .mockResolvedValueOnce(jsonResponse({ data: { id: applicationId, documents: [] } }));
+
+    const { POST } = await import("./route");
+    const response = await POST(createRequest(shellOrigin, "3", "pdf", null));
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const [, initRequest] = fetchMock.mock.calls[0]!;
+    expect(new Headers(initRequest?.headers).has("authorization")).toBe(false);
+    expect(new Headers(initRequest?.headers).has("cookie")).toBe(false);
   });
 
   it("rejects a streamed body that differs from its declared size", async () => {

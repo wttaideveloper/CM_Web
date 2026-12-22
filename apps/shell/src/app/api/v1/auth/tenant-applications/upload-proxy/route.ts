@@ -40,15 +40,17 @@ function getAllowedShellOrigins(): Set<string> {
   return origins;
 }
 
-function authHeaders(token: string): Headers {
-  return new Headers({
-    Authorization: `Bearer ${token}`,
+function authHeaders(token: string | undefined, cookies: string | null): Headers {
+  const headers = new Headers({
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
   });
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (cookies) headers.set("Cookie", cookies);
+  return headers;
 }
 
-/** Initializes, streams, and completes an authenticated tenant document upload without browser-to-S3 CORS. */
+/** Relays tenant document uploads through the registration API without browser-to-S3 CORS. */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const origin = request.headers.get("origin");
   if (!origin || !getAllowedShellOrigins().has(origin)) {
@@ -56,7 +58,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const token = request.cookies.get("access_token")?.value;
-  if (!token) return jsonError(401, "Authentication is required to upload documents.");
   if (!AUTH_API_BASE_URL) return jsonError(503, "The registration service is not configured.");
 
   let fileName: string | null = null;
@@ -92,7 +93,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     initResponse = await fetch(initUrl, {
       method: "POST",
-      headers: authHeaders(token),
+      headers: authHeaders(token, request.headers.get("cookie")),
       body: JSON.stringify({
         userId: metadata.userId,
         documentType: metadata.documentType,
@@ -186,7 +187,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     completeResponse = await fetch(completeUrl, {
       method: "POST",
-      headers: authHeaders(token),
+      headers: authHeaders(token, request.headers.get("cookie")),
       body: JSON.stringify({
         userId: metadata.userId,
         documentType: metadata.documentType,
