@@ -252,39 +252,39 @@ export async function getMyTenantApplication(userId?: string): Promise<TenantApp
   return unwrapApplication(await requestJsonWithMethod(`/api/v1/auth/tenant-applications/mine${query}`, "GET", null, "Invalid tenant application response."), "Invalid tenant application response.");
 }
 
-export async function initTenantApplicationUpload(applicationId: string, userId: string, payload: { documentType: string; fileName: string; contentType: string; fileSizeBytes: number }) {
-  const raw = await requestJson(`/api/v1/auth/tenant-applications/${encodeURIComponent(applicationId)}/documents/upload/init?userId=${encodeURIComponent(userId)}`, { userId, ...payload }, "Unable to initialize document upload.");
-  if (!isRecord(raw.data) || typeof raw.data.uploadUrl !== "string" || typeof raw.data.storageKey !== "string" || typeof raw.data.documentType !== "string" || typeof raw.data.expiresInSeconds !== "number") throw new RegistrationApiError("Invalid upload-init response.", "invalid_response");
-  return raw.data as { uploadUrl: string; storageKey: string; documentType: string; expiresInSeconds: number };
-}
-
-export async function uploadTenantApplicationFile(uploadUrl: string, file: File) {
+export async function uploadTenantApplicationDocument(
+  applicationId: string,
+  userId: string,
+  payload: { documentType: string; fileName: string; contentType: string; fileSizeBytes: number },
+  file: File,
+): Promise<TenantApplication> {
   let response: Response;
   try {
-    response = await fetch(uploadUrl, {
-      method: "PUT",
-      mode: "cors",
-      credentials: "omit",
-      headers: file.type ? { "Content-Type": file.type } : undefined,
+    response = await fetch("/api/v1/auth/tenant-applications/upload-proxy", {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        "Content-Type": payload.contentType,
+        "X-Tenant-Application-Id": applicationId,
+        "X-Tenant-User-Id": userId,
+        "X-Document-Type": payload.documentType,
+        "X-File-Name": encodeURIComponent(payload.fileName),
+        "X-File-Size-Bytes": String(payload.fileSizeBytes),
+      },
       body: file,
     });
   } catch {
     throw new RegistrationApiError(
-      "The document could not reach file storage. Check your connection and try again.",
+      "Unable to connect to the document upload service. Check your connection and try again.",
       "network_failure",
     );
   }
-  if (!response.ok) {
-    throw new RegistrationApiError(
-      "The document storage rejected the upload.",
-      "unknown",
-      response.status,
-    );
-  }
-}
 
-export async function completeTenantApplicationUpload(applicationId: string, userId: string, payload: { documentType: string; storageKey: string; fileName: string; contentType: string; fileSizeBytes: number }): Promise<TenantApplication> {
-  return unwrapApplication(await requestJson(`/api/v1/auth/tenant-applications/${encodeURIComponent(applicationId)}/documents/upload/complete?userId=${encodeURIComponent(userId)}`, { userId, ...payload }, "Unable to complete document upload."), "Invalid upload-complete response.");
+  const { text, json } = await readResponseBody(response);
+  if (!response.ok) throw apiError(response, text, json, "Unable to upload document.");
+  if (!isRecord(json)) throw new RegistrationApiError("Invalid document upload response.", "invalid_response", response.status);
+  return unwrapApplication(json, "Invalid document upload response.");
 }
 
 export async function submitTenantApplication(applicationId: string, userId: string): Promise<TenantApplication> {

@@ -5,13 +5,11 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
 import { useRegistration } from "@/contexts/RegistrationContext";
 import {
-  completeTenantApplicationUpload,
   getDocumentRequirements,
   getMyTenantApplication,
-  initTenantApplicationUpload,
   RegistrationApiError,
   type TenantApplicationDocument,
-  uploadTenantApplicationFile,
+  uploadTenantApplicationDocument,
 } from "@/services/registration-ui.service";
 
 type DocumentsStepProps = {
@@ -58,20 +56,12 @@ export default function DocumentsStep({ onBack, onContinue }: DocumentsStepProps
     setError(null);
     try {
       const contentType = file.type || "application/octet-stream";
-      const init = await initTenantApplicationUpload(tenantApplication.id, userId, {
+      let application = await uploadTenantApplicationDocument(tenantApplication.id, userId, {
         documentType,
         fileName: file.name,
         contentType,
         fileSizeBytes: file.size,
-      });
-      await uploadTenantApplicationFile(init.uploadUrl, file);
-      let application = await completeTenantApplicationUpload(tenantApplication.id, userId, {
-        documentType,
-        storageKey: init.storageKey,
-        fileName: file.name,
-        contentType,
-        fileSizeBytes: file.size,
-      });
+      }, file);
       let completed = application.documents.find((document) => document.documentType === documentType);
       if (!completed) {
         application = await getMyTenantApplication(userId);
