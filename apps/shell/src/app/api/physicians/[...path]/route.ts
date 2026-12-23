@@ -3,6 +3,7 @@ import {
   firstConfiguredUpstream,
   toApiV1Base,
 } from "@ihp/shared/upstream-config";
+import { readRequestBodyBounded } from "../../../../lib/bounded-request-body";
 
 const BACKEND_BASE_URL = firstConfiguredUpstream(process.env, [
   "BACKEND_API_URL",
@@ -32,6 +33,32 @@ const AUTH_ROUTES: Array<{ method: string; pattern: RegExp }> = [
   { method: "POST", pattern: /^documents$/ },
   { method: "GET", pattern: /^documents\/[^/]+\/(link|content)$/ },
 ];
+
+const DEFAULT_PROVIDER_DOCUMENT_MAX_MB = 10;
+const MULTIPART_BODY_OVERHEAD_BYTES = 1024 * 1024;
+const MAX_JSON_BODY_BYTES = 1024 * 1024;
+
+function getRequestBodyLimit(path: string) {
+  if (path !== "documents") return MAX_JSON_BODY_BYTES;
+  const configuredMegabytes = Number(process.env.PROVIDER_DOCUMENT_MAX_MB);
+  const maxMegabytes =
+    Number.isSafeInteger(configuredMegabytes) && configuredMegabytes > 0
+      ? configuredMegabytes
+      : DEFAULT_PROVIDER_DOCUMENT_MAX_MB;
+  return maxMegabytes * 1024 * 1024 + MULTIPART_BODY_OVERHEAD_BYTES;
+}
+
+function requestTooLargeResponse() {
+  return NextResponse.json(
+    {
+      detail: {
+        code: "DOCUMENT_TOO_LARGE",
+        message: "The request body exceeds the allowed size limit.",
+      },
+    },
+    { status: 413, headers: { "Cache-Control": "no-store" } },
+  );
+}
 
 function buildShellAuthHeaders(request: NextRequest): Headers {
   const headers = new Headers();
@@ -93,6 +120,12 @@ async function proxy(
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
 
+  const bodyLimit = getRequestBodyLimit(subPath);
+  const body = ["GET", "HEAD", "DELETE"].includes(request.method)
+    ? undefined
+    : await readRequestBodyBounded(request, bodyLimit);
+  if (body === null) return requestTooLargeResponse();
+
   const upstreamUrl =
     `${toApiV1Base(BACKEND_BASE_URL)}/physicians/${subPath}${request.nextUrl.search}`;
   const upstream = await fetch(
@@ -100,9 +133,7 @@ async function proxy(
     {
       method: request.method,
       headers,
-      body: ["GET", "HEAD", "DELETE"].includes(request.method)
-        ? undefined
-        : await request.arrayBuffer(),
+      body,
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     },

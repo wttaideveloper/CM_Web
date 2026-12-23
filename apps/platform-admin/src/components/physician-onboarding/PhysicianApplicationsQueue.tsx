@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { DateCell, ShortId, StatusPill } from "@ihp/ui";
 import SearchableSelectField from "@/components/SearchableSelectField";
 import {
+  getPhysicianQueueStatusLabelKey,
   physicianQueryKeys,
   platformAdminPhysicianService,
 } from "@ihp/physician-onboarding/service";
@@ -109,7 +110,7 @@ export function PhysicianApplicationsQueue() {
         </label>
         <div>
           <span className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterStatus")}</span>
-          <SearchableSelectField value={query.status ?? ""} placeholder={t("queue.allStatuses")} options={[{ value: "", label: t("queue.allStatuses") }, ...STATUSES.map((status) => ({ value: status, label: t(`status.${status}`) }))]} onChange={(value) => setQuery({ ...query, status: value as ApplicationStatus | "", page: 1 })} />
+          <SearchableSelectField value={query.status ?? ""} placeholder={t("queue.allStatuses")} options={[{ value: "", label: t("queue.allStatuses") }, ...STATUSES.map((status) => ({ value: status, label: t(getPhysicianQueueStatusLabelKey(status)) }))]} onChange={(value) => setQuery({ ...query, status: value as ApplicationStatus | "", page: 1 })} />
         </div>
         <div>
           <span className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterCountry")}</span>
@@ -189,7 +190,7 @@ export function PhysicianApplicationsQueue() {
                   <td className="px-4 py-3">{item.profession ?? "—"}</td>
                   <td className="px-4 py-3">{item.country ?? "—"}</td>
                   <td className="px-4 py-3 font-mono text-xs">{item.registration_number ?? "—"}</td>
-                  <td className="px-4 py-3"><StatusPill status={item.status} label={t(`status.${item.status}`)} /></td>
+                  <td className="px-4 py-3"><StatusPill status={item.status} label={t(getPhysicianQueueStatusLabelKey(item.status))} /></td>
                   <td className="px-4 py-3">
                     {item.portal_access
                       ? t(`portalAccess.states.${item.portal_access}`)

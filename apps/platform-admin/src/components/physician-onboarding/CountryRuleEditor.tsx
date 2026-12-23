@@ -10,6 +10,7 @@ import {
 } from "@ihp/physician-onboarding/types";
 import {
   isPersonalIdExampleValid,
+  isPortablePersonalIdPattern,
   isValidPersonalIdPattern,
 } from "@ihp/physician-onboarding/id-pattern";
 import type {
@@ -111,6 +112,10 @@ export function CountryRuleEditor({
 
     for (const idType of rule.id_types) {
       const pattern = idType.pattern?.trim() ?? "";
+      if (pattern && !isPortablePersonalIdPattern(pattern)) {
+        setError(t("setup.invalidIdPattern"));
+        return;
+      }
       if (pattern && !isValidPersonalIdPattern(pattern)) {
         setError(t("setup.invalidIdPattern"));
         return;

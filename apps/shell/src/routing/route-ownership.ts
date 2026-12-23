@@ -68,6 +68,7 @@ export type RouteArea = "public" | "platform" | "enterprise" | "realtime" | "unk
 export type GatewayRouteOwner = "shell" | "platform-admin" | "enterprise-admin";
 
 const platformRouteRoots = [
+  "/admin/provider-applications",
   ROUTE_PATHS.platform.dashboard,
   ROUTE_PATHS.platform.approvalQueue,
   ROUTE_PATHS.platform.onboardingForms,
@@ -145,12 +146,12 @@ export function getRouteArea(pathname: string): RouteArea {
     return "public";
   }
 
-  if (isEnterpriseRoute(pathname)) {
-    return "enterprise";
-  }
-
   if (isPlatformRoute(pathname)) {
     return "platform";
+  }
+
+  if (isEnterpriseRoute(pathname)) {
+    return "enterprise";
   }
 
   return "unknown";

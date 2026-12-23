@@ -119,7 +119,7 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
     if (groupTarget) {
       const navigate = () => router.push(groupTarget);
       if (notification.is_read) navigate();
-      else markRead.mutate(notification.id, { onSuccess: navigate });
+      else markRead.mutate(notification.id, { onSettled: navigate });
       return;
     }
     const conversationId = getNotificationConversationId(notification);
@@ -128,7 +128,7 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
         router.push(`${messagesRoute}?conversationId=${encodeURIComponent(conversationId)}`);
       } else {
         markRead.mutate(notification.id, {
-          onSuccess: () => router.push(`${messagesRoute}?conversationId=${encodeURIComponent(conversationId)}`),
+          onSettled: () => router.push(`${messagesRoute}?conversationId=${encodeURIComponent(conversationId)}`),
         });
       }
       return;
@@ -137,7 +137,7 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
     const target = resolveNotificationTarget(input, notificationScope);
     const navigate = () => { if (target) router.push(target); };
     if (notification.is_read) navigate();
-    else markRead.mutate(notification.id, { onSuccess: navigate });
+    else markRead.mutate(notification.id, { onSettled: navigate });
   };
 
   return (
@@ -224,6 +224,8 @@ export default function EnterpriseNotificationHistoryScreen({ audience, messages
                     <span className="shrink-0 text-right text-xs font-semibold text-[#7f9d94]">
                       <span>{formatRelativeBackendTimestamp(notification.created_at)}</span>
                       {notification.created_at ? <span className="mt-0.5 block text-[11px] font-normal text-[#8ca69e]">{formatNotificationDateTime(notification.created_at)}</span> : null}
+                        {notification.delivered_at ? <span className="mt-0.5 block text-[11px] font-normal text-[#8ca69e]">In-app delivered: {formatNotificationDateTime(notification.delivered_at)}</span> : null}
+                        {notification.read_at ? <span className="mt-0.5 block text-[11px] font-normal text-[#8ca69e]">Read: {formatNotificationDateTime(notification.read_at)}</span> : null}
                     </span>
                   </span>
                   <span className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#7f9d94]">

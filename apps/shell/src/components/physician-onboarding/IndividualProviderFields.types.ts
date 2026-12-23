@@ -6,6 +6,6 @@ export type IndividualProviderUploadControl = (
   id: string,
   label: string,
   kind: DocumentKind,
-  documentId?: string,
+  documentId?: string | null,
   required?: boolean,
 ) => ReactNode;

@@ -96,6 +96,35 @@ describe("PhysicianVerificationPanel", () => {
 
   it("enables consented checks and renders structured findings without raw JSON", async () => {
     mocks.summary.ai_enabled = true;
+    mocks.summary.consents = [
+      {
+        purpose: "online_verification",
+        granted: true,
+        granted_at: "2026-12-17T00:00:00Z",
+        revoked_at: null,
+        notice_version: "1",
+      },
+    ];
+    mocks.summary.online = {
+      id: "online-check-1",
+      kind: "online",
+      status: "completed",
+      provider: "gemini",
+      reference_id: null,
+      confidence: 0.72,
+      result: {
+        summary: "Public sources support the applicant profile.",
+        findings: ["Name matches a public professional profile."],
+        sources: [
+          { title: "Professional Registry", url: "https://registry.example.test/profile" },
+        ],
+        risk_flags: ["low_signal"],
+      },
+      error: null,
+      requested_by: "admin-1",
+      created_at: "2026-12-17T00:00:00Z",
+      completed_at: "2026-12-17T00:00:05Z",
+    } as never;
     mocks.summary.document_ai = {
       id: "check-1",
       kind: "document_ai",
@@ -137,6 +166,14 @@ describe("PhysicianVerificationPanel", () => {
       "Registration number matches uploaded license.",
     );
     expect(container?.textContent).toContain("Medical Registry");
+    expect(container?.textContent).toContain(
+      "Public sources support the applicant profile.",
+    );
+    expect(container?.textContent).toContain("Professional Registry");
+    expect(container?.textContent).toContain("verification.completedAt");
+    expect(container?.textContent).toContain(
+      "verification.sourceTimestampHint",
+    );
     expect(container?.querySelector("pre")).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Dispatch, FormEvent, SetStateAction } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -14,9 +14,11 @@ import {
 import {
   createDraftInputFromApplication,
   getProviderApplicationIssues,
+  pruneDraftExtraFieldsForCountry,
 } from "@ihp/physician-onboarding/form";
 import type {
   ApplicationStatus,
+  FieldError,
   PhysicianApplicationDraftInput,
 } from "@ihp/physician-onboarding/types";
 import {
@@ -55,10 +57,16 @@ export function useIndividualProviderForm(loginPath: string) {
   });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<ProviderApplicationNotice | null>(null);
+  const [submitServerErrors, setSubmitServerErrors] = useState<FieldError[]>([]);
+  const [isStartingNewDraft, setIsStartingNewDraft] = useState(false);
 
   const { professionsQuery, countriesQuery, applicationQuery } =
     useProviderApplicationData();
-  const application = applicationQuery.data ?? null;
+  const fetchedApplication = applicationQuery.data ?? null;
+  const application =
+    fetchedApplication?.status === "rejected" && isStartingNewDraft
+      ? null
+      : fetchedApplication;
   const authFullName = auth?.user?.fullName?.trim() ?? "";
   const authEmail = auth?.user?.email?.trim() ?? "";
   const form = useMemo<PhysicianApplicationDraftInput>(() => {
@@ -106,6 +114,12 @@ export function useIndividualProviderForm(loginPath: string) {
     enabled: Boolean(form.country),
     retry: retryPhysicianQuery,
   });
+  const idTypesCountryMismatch = Boolean(
+    form.country &&
+      idTypesQuery.data &&
+      idTypesQuery.data.country.toUpperCase() !== form.country.toUpperCase(),
+  );
+  const idTypes = idTypesCountryMismatch ? undefined : idTypesQuery.data;
 
   const selectedProfession = useMemo(
     () =>
@@ -117,16 +131,18 @@ export function useIndividualProviderForm(loginPath: string) {
   const selectedCountry = useMemo(
     () =>
       (countriesQuery.data ?? []).find(
-        (item) => item.country === form.country,
+        (item) => item.country.toUpperCase() === form.country?.toUpperCase(),
       ),
     [countriesQuery.data, form.country],
   );
+  const buildSavePayload = () =>
+    pruneDraftExtraFieldsForCountry(form, selectedCountry);
   const applicationIssues = useMemo(
     () =>
       getProviderApplicationIssues(form, {
         profession: selectedProfession,
         country: selectedCountry,
-        idTypes: idTypesQuery.data,
+        idTypes,
         savedPersonalId: application
           ? {
               maskedNumber: application.personal_id_number_masked,
@@ -135,13 +151,9 @@ export function useIndividualProviderForm(loginPath: string) {
             }
           : undefined,
       }),
-    [application, form, idTypesQuery.data, selectedCountry, selectedProfession],
+    [application, form, idTypes, selectedCountry, selectedProfession],
   );
-  const locked = Boolean(
-    application &&
-      !application.can_edit &&
-      application.status !== "rejected",
-  );
+  const locked = Boolean(application && !application.can_edit);
 
   const mapError = (caught: unknown) => {
     if (!(caught instanceof PhysicianServiceError)) return t("errors.generic");
@@ -159,10 +171,13 @@ export function useIndividualProviderForm(loginPath: string) {
     });
   };
   const saveMutation = useMutation({
-    mutationFn: () => applicantPhysicianService.saveMyDraft(form),
+    mutationFn: () =>
+      applicantPhysicianService.saveMyDraft(buildSavePayload()),
     onSuccess: (updated) => {
       queryClient.setQueryData(physicianQueryKeys.myApplication, updated);
+      setIsStartingNewDraft(false);
       setForm((current) => ({ ...current, personal_id_number: undefined }));
+      setSubmitServerErrors([]);
       setError(null);
       setNotice("draftSaved");
     },
@@ -170,17 +185,30 @@ export function useIndividualProviderForm(loginPath: string) {
   });
   const submitMutation = useMutation({
     mutationFn: async () => {
-      const saved = await applicantPhysicianService.saveMyDraft(form);
+      const saved = await applicantPhysicianService.saveMyDraft(
+        buildSavePayload(),
+      );
       try {
         return await applicantPhysicianService.submitMyApplication();
       } catch (caught) {
         queryClient.setQueryData(physicianQueryKeys.myApplication, saved);
+        setIsStartingNewDraft(false);
         setForm((current) => ({ ...current, personal_id_number: undefined }));
+        if (
+          caught instanceof PhysicianServiceError &&
+          caught.code === "APPLICATION_INCOMPLETE" &&
+          caught.errors?.length
+        ) {
+          setSubmitServerErrors(caught.errors);
+        } else {
+          setSubmitServerErrors([]);
+        }
         throw caught;
       }
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(physicianQueryKeys.myApplication, updated);
+      setIsStartingNewDraft(false);
       setForm((current) => ({ ...current, personal_id_number: undefined }));
       setError(null);
       setNotice("submittedSuccess");
@@ -215,18 +243,19 @@ export function useIndividualProviderForm(loginPath: string) {
   );
   const personalIdRequired =
     Boolean(selectedCountry?.requires_personal_id) ||
-    Boolean(idTypesQuery.data?.required);
+    Boolean(idTypes?.required);
   const personalIdConfigurationUnavailable =
+    idTypesCountryMismatch ||
     (personalIdRequired &&
       (idTypesQuery.isLoading ||
         idTypesQuery.isError ||
-        !idTypesQuery.data?.id_types.length)) ||
+        !idTypes?.id_types.length)) ||
     Boolean(
       form.personal_id_type &&
         (idTypesQuery.isLoading ||
           idTypesQuery.isError ||
-          (idTypesQuery.data &&
-            !idTypesQuery.data.id_types.some(
+          (idTypes &&
+            !idTypes.id_types.some(
               (idType) => idType.code === form.personal_id_type,
             ))),
     );
@@ -240,11 +269,11 @@ export function useIndividualProviderForm(loginPath: string) {
     application?.status,
   );
 
-  useEffect(() => {
-    if (applicationRequiresSignIn) router.replace(loginPath);
-  }, [applicationRequiresSignIn, loginPath, router]);
   const patch = (value: Partial<PhysicianApplicationDraftInput>) =>
-    setForm((current) => ({ ...current, ...value }));
+    {
+      setSubmitServerErrors([]);
+      setForm((current) => ({ ...current, ...value }));
+    };
   const handleApplicationSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
@@ -268,6 +297,14 @@ export function useIndividualProviderForm(loginPath: string) {
     void countriesQuery.refetch();
     void applicationQuery.refetch();
   };
+  const startNewApplication = () => {
+    if (fetchedApplication?.status !== "rejected" || isStartingNewDraft) return;
+    setDraftState({ applicationId: null, value: {} });
+    setError(null);
+    setNotice(null);
+    setSubmitServerErrors([]);
+    setIsStartingNewDraft(true);
+  };
 
   return {
     application,
@@ -286,11 +323,16 @@ export function useIndividualProviderForm(loginPath: string) {
     hasQueryError,
     applicationRequiresSignIn,
     personalIdConfigurationUnavailable,
+    idTypesCountryMismatch,
+    retryIdTypes: () => void idTypesQuery.refetch(),
+    isStartingNewDraft,
     applicationIssues,
     saveMutation,
     submitMutation,
+    submitServerErrors,
     uploadControl,
     handleApplicationSubmit,
+    startNewApplication,
     retryQueries,
     patch,
   };

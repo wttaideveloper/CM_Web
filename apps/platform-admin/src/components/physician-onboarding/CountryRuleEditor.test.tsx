@@ -111,6 +111,44 @@ describe("CountryRuleEditor", () => {
     expect(onRequestSave).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["Python anchors", "\\A[A-Z]{5}\\Z"],
+    ["Python named groups", "(?P<id>[A-Z]{5})"],
+  ])("rejects non-portable %s in an ID pattern", async (_label, pattern) => {
+    const onRequestSave = vi.fn();
+    const ruleWithNonPortablePattern: CountryRule = {
+      ...existingCountryRule,
+      id_types: [
+        {
+          ...existingCountryRule.id_types[0],
+          pattern,
+          example: "ABCDE",
+        },
+      ],
+    };
+
+    await act(async () => {
+      root?.render(
+        <CountryRuleEditor
+          initial={ruleWithNonPortablePattern}
+          onCancel={vi.fn()}
+          onRequestSave={onRequestSave}
+        />,
+      );
+    });
+
+    await act(async () => {
+      container
+        ?.querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(container?.querySelector('[role="alert"]')?.textContent).toBe(
+      "setup.invalidIdPattern",
+    );
+    expect(onRequestSave).not.toHaveBeenCalled();
+  });
+
   it("blocks extra-field keys that do not match the backend key format", async () => {
     const onRequestSave = vi.fn();
     const ruleWithInvalidExtraFieldKey: CountryRule = {

@@ -64,6 +64,50 @@ describe("Platform Super Admin physician BFF", () => {
     );
   });
 
+  it("allows application audit reads and forwards supported query parameters", async () => {
+    const response = await GET(
+      new NextRequest(
+        "http://platform.test/api/platform-super-admin/physicians/applications/application-1/audit?source=document&page=2&page_size=25",
+      ),
+      {
+        params: Promise.resolve({
+          path: ["applications", "application-1", "audit"],
+        }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(upstream.resolveMarketplaceUrl).toHaveBeenCalledWith(
+      "/api/v1/physicians/applications/application-1/audit",
+      "?source=document&page=2&page_size=25",
+    );
+    expect(upstream.requestSuperAdminUpstreamJson).toHaveBeenCalledWith(
+      "https://marketplace.example.test/api/v1/physicians/applications/application-1/audit?source=document&page=2&page_size=25",
+      { method: "GET" },
+    );
+  });
+
+  it("continues to reject unlisted application endpoints", async () => {
+    const response = await GET(
+      new NextRequest(
+        "http://platform.test/api/platform-super-admin/physicians/applications/application-1/private-data",
+      ),
+      {
+        params: Promise.resolve({
+          path: ["applications", "application-1", "private-data"],
+        }),
+      },
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      code: "FORBIDDEN_PATH",
+      message: "Endpoint not allowed",
+    });
+    expect(upstream.resolveMarketplaceUrl).not.toHaveBeenCalled();
+    expect(upstream.requestSuperAdminUpstreamJson).not.toHaveBeenCalled();
+  });
+
   it("returns a no-store service error when the Marketplace URL is unavailable", async () => {
     upstream.resolveMarketplaceUrl.mockReturnValue(null);
 

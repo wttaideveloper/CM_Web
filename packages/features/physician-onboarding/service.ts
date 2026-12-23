@@ -1,4 +1,5 @@
 import type {
+  ApplicationStatus,
   ApplicationsQueueQuery,
   ApplicantConsent,
   ApplicantVerificationFee,
@@ -21,6 +22,8 @@ import type {
   PhysicianApplicationDraftInput,
   ProfessionConfig,
   ProfessionUpdateInput,
+  ProviderAuditPage,
+  ProviderAuditSource,
   VerifyApplicationInput,
   VerificationCheckRecord,
   VerificationFeeSettings,
@@ -40,6 +43,8 @@ export const physicianQueryKeys = {
     ["physician-applications", query] as const,
   applicationDetail: (id: string) =>
     ["physician-application", id] as const,
+  applicationAudit: (id: string, page: number, pageSize: number, source?: ProviderAuditSource) =>
+    ["physician-application-audit", id, { page, pageSize, source }] as const,
   documentAccessLog: (documentId: string) =>
     ["physician-document-access-log", documentId] as const,
   consentNotice: ["physician-consent-notice"] as const,
@@ -71,6 +76,12 @@ export function sanitizeDraftPayload(
     ...payload,
     country: payload.country ? payload.country.toUpperCase() : undefined,
   };
+  const legacyPublicDocumentFields = cleaned as PhysicianApplicationDraftInput & {
+    license_document_url?: string;
+    identity_document_url?: string;
+  };
+  delete legacyPublicDocumentFields.license_document_url;
+  delete legacyPublicDocumentFields.identity_document_url;
   const optionalDateFields = [
     "registration_issued_on",
     "registration_expires_on",
@@ -186,6 +197,20 @@ export function checkStatusToPillStatus(status: string): string {
     case "unavailable":
     default:
       return "pending";
+  }
+}
+
+/** Maps machine provider-application statuses to queue-facing labels. */
+export function getPhysicianQueueStatusLabelKey(
+  status: ApplicationStatus,
+): string {
+  switch (status) {
+    case "submitted":
+      return "queue.waiting";
+    case "changes_requested":
+      return "queue.sentBack";
+    default:
+      return `status.${status}`;
   }
 }
 
@@ -356,6 +381,21 @@ export function createPhysicianOnboardingService(
         `/applications/${encodeURIComponent(id)}`,
       );
     },
+    getApplicationAudit(
+      id: string,
+      page = 1,
+      pageSize = 50,
+      source?: ProviderAuditSource,
+    ) {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+      });
+      if (source) params.set("source", source);
+      return request<ProviderAuditPage>(
+        `/applications/${encodeURIComponent(id)}/audit?${params.toString()}`,
+      );
+    },
     verifyApplication(id: string, payload: VerifyApplicationInput) {
       return request<PhysicianApplication>(
         `/applications/${encodeURIComponent(id)}/verify`,
@@ -371,22 +411,46 @@ export function createPhysicianOnboardingService(
         },
       );
     },
-    requestChanges(id: string, reason: string) {
+    requestChanges(id: string, reason: string, notificationReason?: string) {
       return request<PhysicianApplication>(
         `/applications/${encodeURIComponent(id)}/request-changes`,
-        { method: "POST", body: JSON.stringify({ reason: reason.trim() }) },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            reason: reason.trim(),
+            ...(notificationReason?.trim()
+              ? { notification_reason: notificationReason.trim() }
+              : {}),
+          }),
+        },
       );
     },
-    rejectApplication(id: string, reason: string) {
+    rejectApplication(id: string, reason: string, notificationReason?: string) {
       return request<PhysicianApplication>(
         `/applications/${encodeURIComponent(id)}/reject`,
-        { method: "POST", body: JSON.stringify({ reason: reason.trim() }) },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            reason: reason.trim(),
+            ...(notificationReason?.trim()
+              ? { notification_reason: notificationReason.trim() }
+              : {}),
+          }),
+        },
       );
     },
-    suspendProvider(id: string, reason: string) {
+    suspendProvider(id: string, reason: string, notificationReason?: string) {
       return request<PhysicianApplication>(
         `/applications/${encodeURIComponent(id)}/suspend`,
-        { method: "POST", body: JSON.stringify({ reason: reason.trim() }) },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            reason: reason.trim(),
+            ...(notificationReason?.trim()
+              ? { notification_reason: notificationReason.trim() }
+              : {}),
+          }),
+        },
       );
     },
     reinstateProvider(id: string, note?: string) {

@@ -22,6 +22,14 @@ interface RazorpayInstance {
   on: (event: "payment.failed", callback: (event: { error?: { description?: string } }) => void) => void;
 }
 
+/** Identifies a user dismissal separately from a failed payment attempt. */
+export class RazorpayCheckoutCancelledError extends Error {
+  constructor() {
+    super("Razorpay checkout was cancelled.");
+    this.name = "RazorpayCheckoutCancelledError";
+  }
+}
+
 declare global {
   interface Window {
     Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayInstance;
@@ -79,7 +87,7 @@ export async function collectRazorpayVerification(
       },
       modal: {
         ondismiss: () => {
-          if (!settled) reject(new Error("Razorpay checkout was cancelled."));
+          if (!settled) reject(new RazorpayCheckoutCancelledError());
         },
       },
     });

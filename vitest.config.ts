@@ -27,6 +27,10 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@/routing/route-ownership": path.resolve(
+        __dirname,
+        "apps/shell/src/routing/route-ownership.ts",
+      ),
       "@ihp/shared": path.resolve(__dirname, "packages/shared/src"),
       "@ihp/auth": path.resolve(__dirname, "packages/auth/src"),
       "node:test": path.resolve(__dirname, "vitest.node-test-shim.ts"),

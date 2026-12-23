@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IndividualProviderFields } from "./IndividualProviderFields";
 import type { IndividualProviderFieldsProps } from "./IndividualProviderFields";
+import { normalizeServerIssueField } from "./IndividualProviderIssueList";
 import type {
   CountryIdTypesResponse,
   CountryRule,
@@ -20,7 +21,11 @@ vi.mock("react-i18next", () => ({
         ? `Saved ID: ${values?.masked ?? ""}`
         : key === "applicant.personalIdInvalidFormat"
           ? `Enter a valid ID matching example ${values?.example ?? ""}.`
-        : key,
+          : key === "applicant.invalidLinkedinProfile"
+            ? "Enter a valid HTTPS LinkedIn public profile URL in the /in/ format."
+            : key === "applicant.invalidYearsExperience"
+              ? "Enter a whole number from 0 to 80."
+              : key,
   }),
 }));
 
@@ -133,6 +138,11 @@ afterEach(() => {
 });
 
 describe("IndividualProviderFields", () => {
+  it("normalizes legacy backend document fields to frontend document IDs", () => {
+    expect(normalizeServerIssueField("license_document_url")).toBe("license_document_id");
+    expect(normalizeServerIssueField("identity_document_url")).toBe("identity_document_id");
+  });
+
   it("renders profile, Track A, country requirements, and a masked personal ID", async () => {
     await act(async () => root?.render(renderFields()));
 
@@ -154,6 +164,35 @@ describe("IndividualProviderFields", () => {
       Array.from(container?.querySelectorAll('input[type="file"]') ?? [])
         .filter((input) => (input as HTMLInputElement).required),
     ).toHaveLength(1);
+  });
+
+  it("shows profile limits and inline invalid LinkedIn and experience feedback", async () => {
+    const invalidProfileForm: PhysicianApplicationDraftInput = {
+      profession: "physician",
+      country: "IN",
+      full_name: "A Provider",
+      email: "provider@example.test",
+      phone: "+911234567890",
+      specialty: "General practice",
+      qualification: "MBBS",
+      linkedin_url: "https://linkedin.com/company/acme",
+      years_experience: 81,
+      bio: "x".repeat(4001),
+    };
+    await act(async () =>
+      root?.render(
+        renderFields({
+          form: invalidProfileForm,
+        }),
+      ),
+    );
+
+    expect(container?.textContent).toContain("Enter a valid HTTPS LinkedIn public profile");
+    expect(container?.textContent).toContain("Enter a whole number from 0 to 80.");
+    const experienceInput = container?.querySelector<HTMLInputElement>('input[max="80"]');
+    expect(experienceInput?.getAttribute("step")).toBe("1");
+    const bioInput = container?.querySelector("textarea");
+    expect(bioInput?.getAttribute("maxlength")).toBe("4000");
   });
 
   it("shows inline format feedback and uppercases uppercase-only ID formats", async () => {
@@ -232,10 +271,217 @@ describe("IndividualProviderFields", () => {
     expect(onPatch).toHaveBeenCalledWith(
       expect.objectContaining({
         country: "US",
-        registration_number: "",
-        license_document_id: undefined,
+        registration_number: null,
+        license_document_id: null,
+        identity_document_id: null,
+        personal_id_type: null,
+        personal_id_document_id: null,
         personal_id_number: undefined,
       }),
+    );
+  });
+
+  it("clears profession-specific credential fields when the applicant changes profession", async () => {
+    await act(async () =>
+      root?.render(
+        renderFields({
+          professions: [
+            profession,
+            { ...profession, code: "coach", label: "Coach", requires_credentials: false },
+          ],
+        }),
+      ),
+    );
+    const professionSelect = container?.querySelector("select");
+
+    await act(async () => {
+      if (!professionSelect) throw new Error("Profession field was not rendered.");
+      Object.defineProperty(professionSelect, "value", { value: "coach" });
+      professionSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    expect(onPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profession: "coach",
+        registration_number: null,
+        license_document_id: null,
+        certification_name: null,
+        certificate_document_id: null,
+      }),
+    );
+    expect(onPatch.mock.calls[0][0]).not.toHaveProperty("personal_id_type");
+    expect(onPatch.mock.calls[0][0]).not.toHaveProperty(
+      "personal_id_document_id",
+    );
+  });
+
+  it("leaves an optional Personal ID section unmounted when no ID rules are usable", async () => {
+    await act(async () =>
+      root?.render(
+        renderFields({
+          form: { country: "AU", profession: "physician" },
+          selectedCountry: {
+            ...country,
+            country: "AU",
+            country_name: "Australia",
+            requires_personal_id: false,
+            requires_identity_document: false,
+          },
+          idTypes: undefined,
+          idTypesError: false,
+          maskedPersonalId: null,
+        }),
+      ),
+    );
+
+    expect(container?.textContent).not.toContain("PAN");
+    expect(container?.textContent).not.toContain("applicant.personalIdTitle");
+    expect(container?.querySelector('select option[value="pan"]')).toBeNull();
+  });
+
+  it("makes the Track A registration issue date optional and clears saved value with null", async () => {
+    await act(async () => root?.render(renderFields()));
+    const issuedDate = container?.querySelectorAll<HTMLInputElement>(
+      'input[type="date"]',
+    )[0];
+
+    expect(issuedDate?.required).toBe(false);
+
+    await act(async () => {
+      if (!issuedDate) throw new Error("Registration issue date was not rendered.");
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(issuedDate, "");
+      issuedDate.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(onPatch).toHaveBeenCalledWith({ registration_issued_on: null });
+  });
+
+  it("clears saved registration, certification, and Personal-ID dates with null", async () => {
+    await act(async () =>
+      root?.render(
+        renderFields({
+          form: {
+            country: "IN",
+            profession: "physician",
+            registration_issued_on: "2020-01-01",
+            registration_expires_on: "2030-01-01",
+            personal_id_type: "pan",
+            personal_id_expires_on: "2030-01-01",
+            personal_id_document_id: "saved-id-document",
+          },
+          idTypes: {
+            ...idTypes,
+            id_types: [
+              { ...idTypes.id_types[0], requires_expiry: true },
+            ],
+          },
+        }),
+      ),
+    );
+    const trackADates = container?.querySelectorAll<HTMLInputElement>(
+      'input[type="date"]',
+    );
+    if (!trackADates || trackADates.length < 3) {
+      throw new Error("Track A expiry date inputs were not rendered.");
+    }
+
+    for (const [input, field] of [
+      [trackADates[1], "registration_expires_on"],
+      [trackADates[2], "personal_id_expires_on"],
+    ] as const) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(input, "");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(onPatch).toHaveBeenLastCalledWith({ [field]: null });
+    }
+
+    onPatch.mockClear();
+    const trackBProfession = {
+      ...profession,
+      requires_credentials: false,
+    };
+    await act(async () =>
+      root?.render(
+        renderFields({
+          selectedProfession: trackBProfession,
+          form: {
+            certification_issued_on: "2020-01-01",
+            certification_expires_on: "2030-01-01",
+          },
+        }),
+      ),
+    );
+    const trackBDates = container?.querySelectorAll<HTMLInputElement>(
+      'input[type="date"]',
+    );
+    if (!trackBDates || trackBDates.length < 2) {
+      throw new Error("Track B date inputs were not rendered.");
+    }
+
+    for (const [input, field] of [
+      [trackBDates[0], "certification_issued_on"],
+      [trackBDates[1], "certification_expires_on"],
+    ] as const) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(input, "");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(onPatch).toHaveBeenLastCalledWith({ [field]: null });
+    }
+  });
+
+  it("clears the Personal-ID expiry when changing ID types", async () => {
+    await act(async () =>
+      root?.render(
+        renderFields({
+          form: {
+            country: "IN",
+            profession: "physician",
+            personal_id_type: "pan",
+            personal_id_expires_on: "2030-01-01",
+          },
+          idTypes: {
+            ...idTypes,
+            id_types: [
+              { ...idTypes.id_types[0], requires_expiry: true },
+              {
+                ...idTypes.id_types[0],
+                code: "passport",
+                label: "Passport",
+                example: "A1234567",
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    const typeSelect = Array.from(
+      container?.querySelectorAll<HTMLSelectElement>("select") ?? [],
+    ).find((select) => select.querySelector('option[value="passport"]'));
+    if (!typeSelect) throw new Error("Personal-ID type selector was not rendered.");
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLSelectElement.prototype,
+        "value",
+      )?.set?.call(typeSelect, "passport");
+      typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    expect(onPatch).toHaveBeenCalledWith(
+      expect.objectContaining({ personal_id_expires_on: null }),
     );
   });
 
@@ -282,5 +528,35 @@ describe("IndividualProviderFields", () => {
     );
 
     expect(container?.querySelector("#identity-document-b")).not.toBeNull();
+  });
+
+  it("hides country extra fields for Track B and always renders certificate upload", async () => {
+    const certificateProfession = {
+      ...profession,
+      requires_credentials: false,
+    };
+    await act(async () =>
+      root?.render(
+        renderFields({
+          selectedProfession: certificateProfession,
+          selectedCountry: {
+            ...country,
+            requires_license_document: false,
+            requires_identity_document: false,
+            requires_personal_id: false,
+            extra_fields: [{ key: "state_code", label: "State code", required: true }],
+          },
+          idTypes: { country: "IN", required: false, id_types: [] },
+          maskedPersonalId: null,
+          form: {
+            profession: "coach",
+            country: "IN",
+          },
+        }),
+      ),
+    );
+
+    expect(container?.textContent).not.toContain("State code");
+    expect(container?.querySelector("#certificate-document")).not.toBeNull();
   });
 });

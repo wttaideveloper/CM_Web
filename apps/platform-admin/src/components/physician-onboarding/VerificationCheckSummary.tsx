@@ -200,8 +200,17 @@ export function VerificationCheckSummary({
                 })}
               </span>
             )}
-            {record.completed_at && <DateCell value={record.completed_at} />}
+            {record.completed_at && (
+              <span>
+                {t("verification.completedAt")}: <DateCell value={record.completed_at} />
+              </span>
+            )}
           </div>
+          {record.completed_at && (
+            <p className="text-[11px] text-[#7f9d94]">
+              {t("verification.sourceTimestampHint")}
+            </p>
+          )}
           {record.error && <p className="text-red-600">{record.error}</p>}
           {record.result != null && (
             <div className="rounded-lg bg-[#f8fbf9] p-3 text-xs text-[#06201c]">

@@ -11,6 +11,7 @@ import { verifyVerificationPayment } from "./provider-verification-payment";
 
 interface ProviderPaymentReturn {
   clientData: Record<string, string> | null;
+  cancelled: boolean;
   cleanUrl: string;
 }
 
@@ -18,7 +19,25 @@ interface ProviderPaymentReturn {
 export function parseProviderPaymentReturn(
   url: URL,
 ): ProviderPaymentReturn | null {
-  if (url.searchParams.get("provider_payment_return") !== "1") return null;
+  const cancellationStatus = ["redirect_status", "payment_status"].some(
+    (parameter) =>
+      ["cancelled", "canceled", "abandoned"].includes(
+        url.searchParams.get(parameter)?.toLowerCase() ?? "",
+      ),
+  );
+  const cancellationFlag = ["cancel", "cancelled", "canceled", "abandoned"].some(
+    (parameter) =>
+      ["1", "true", "yes", "cancelled", "canceled", "abandoned"].includes(
+        url.searchParams.get(parameter)?.toLowerCase() ?? "",
+      ),
+  );
+  const cancelled = cancellationStatus || cancellationFlag;
+  if (
+    url.searchParams.get("provider_payment_return") !== "1" &&
+    !cancelled
+  ) {
+    return null;
+  }
 
   const paymentIntentId = url.searchParams.get("payment_intent");
   const paypalOrderId = url.searchParams.get("token");
@@ -34,15 +53,21 @@ export function parseProviderPaymentReturn(
     "payment_intent",
     "payment_intent_client_secret",
     "redirect_status",
+    "payment_status",
     "token",
     "PayerID",
     "payer_id",
+    "cancel",
+    "cancelled",
+    "canceled",
+    "abandoned",
   ]) {
     url.searchParams.delete(parameter);
   }
 
   return {
     clientData,
+    cancelled,
     cleanUrl: `${url.pathname}${url.search}${url.hash}`,
   };
 }
@@ -60,6 +85,7 @@ export function useProviderVerificationPaymentReturn(
   const pendingReturn = useRef<ProviderPaymentReturn | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -75,6 +101,29 @@ export function useProviderVerificationPaymentReturn(
     returnHandled.current = true;
     const result = pendingReturn.current;
     if (!result) return;
+    if (result.cancelled) {
+      let active = true;
+      setError(null);
+      setCancelled(true);
+      setNotice(t("fee.paymentCancelled"));
+      void Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: physicianQueryKeys.myVerificationFee,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: physicianQueryKeys.myApplication,
+        }),
+      ]).catch((caught: unknown) => {
+        if (active) {
+          setError(
+            caught instanceof Error ? caught.message : t("errors.generic"),
+          );
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
     if (feeQueryFailed) {
       void Promise.resolve().then(() => {
         setError(t("fee.paymentReturnUnavailable"));
@@ -92,6 +141,7 @@ export function useProviderVerificationPaymentReturn(
     setBusy(true);
     setError(null);
     setNotice(null);
+    setCancelled(false);
     void verifyVerificationPayment(paymentId, result.clientData)
       .then(async (verification) => {
         await Promise.all([
@@ -126,5 +176,5 @@ export function useProviderVerificationPaymentReturn(
     };
   }, [feeQueryFailed, feeQuerySettled, paymentId, queryClient, router, t]);
 
-  return { error, notice, busy };
+  return { error, notice, cancelled, busy };
 }

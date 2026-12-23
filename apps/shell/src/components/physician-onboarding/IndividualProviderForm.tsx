@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useTranslation } from "react-i18next";
 import { RequireAuthenticated } from "@ihp/auth";
 import { StatusPill } from "@ihp/ui";
@@ -39,15 +40,27 @@ function IndividualProviderFormContent() {
   const state = useIndividualProviderForm(INDIVIDUAL_PROVIDER_LOGIN_PATH);
   const issues = state.applicationIssues;
 
-  if (state.loading) {
-    return <div className="h-64 animate-pulse rounded-2xl bg-[#f0f5f2]" />;
-  }
   if (state.applicationRequiresSignIn) {
     return (
-      <div role="status" className="h-64 animate-pulse rounded-2xl bg-[#f0f5f2]">
-        <span className="sr-only">{t("common.loading")}</span>
+      <div
+        role="alert"
+        className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"
+      >
+        <h2 className="font-semibold">
+          {t("applicant.sessionExpiredTitle")}
+        </h2>
+        <p>{t("applicant.sessionExpired")}</p>
+        <Link
+          href={INDIVIDUAL_PROVIDER_LOGIN_PATH}
+          className="inline-flex rounded-xl bg-[#1f6a58] px-4 py-2 font-semibold text-white transition hover:bg-[#175546] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]"
+        >
+          {t("chrome.signIn")}
+        </Link>
       </div>
     );
+  }
+  if (state.loading) {
+    return <div className="h-64 animate-pulse rounded-2xl bg-[#f0f5f2]" />;
   }
   if (state.hasQueryError) {
     return (
@@ -112,16 +125,41 @@ function IndividualProviderFormContent() {
           {t("status.changesRequestedBanner")} {state.application.review_note}
         </div>
       ) : null}
-      {state.application?.status === "rejected" ? (
+      {state.application?.status === "suspended" ? (
         <div
           role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm"
+          className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm"
         >
-          {t("status.rejectedBanner")}
+          {t("status.suspendedBanner")}
           {state.application.review_note
             ? ` — ${state.application.review_note}`
             : ""}
         </div>
+      ) : null}
+      {state.application?.status === "rejected" ? (
+        <div
+          role="alert"
+          className="space-y-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm"
+        >
+          <p>
+            {t("status.rejectedBanner")}
+            {state.application.review_note
+              ? ` — ${state.application.review_note}`
+              : ""}
+          </p>
+          <button
+            type="button"
+            onClick={state.startNewApplication}
+            className="rounded-xl border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-800 transition hover:bg-red-100"
+          >
+            {t("applicant.startNewApplication")}
+          </button>
+        </div>
+      ) : null}
+      {state.isStartingNewDraft ? (
+        <p role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+          {t("applicant.newDraftStarted")}
+        </p>
       ) : null}
       {state.application ? (
         <ProviderPortalAccessStatus application={state.application} />
@@ -139,6 +177,21 @@ function IndividualProviderFormContent() {
           {state.error}
         </div>
       ) : null}
+      {state.idTypesCountryMismatch ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+        >
+          <span>{t("applicant.personalIdCountryMismatch")}</span>
+          <button
+            type="button"
+            onClick={state.retryIdTypes}
+            className="rounded-xl border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-100"
+          >
+            {t("common.retry")}
+          </button>
+        </div>
+      ) : null}
       {state.notice ? (
         <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
           {t(`applicant.${state.notice}`)}
@@ -147,7 +200,10 @@ function IndividualProviderFormContent() {
       {!state.locked ? (
         <IndividualProviderIssueList
           issues={issues}
-          serverMissing={state.application?.missing ?? []}
+          serverMissing={[
+            ...(state.application?.missing ?? []),
+            ...(state.submitServerErrors ?? []),
+          ]}
           extraFields={state.selectedCountry?.extra_fields ?? []}
           draft={state.form}
           application={state.application}
@@ -172,9 +228,15 @@ function IndividualProviderFormContent() {
           selectedCountry={state.selectedCountry}
           savedCountry={state.application?.country}
           savedProfession={state.application?.profession}
-          idTypes={state.idTypesQuery.data}
+          idTypes={
+            state.idTypesCountryMismatch
+              ? undefined
+              : state.idTypesQuery.data
+          }
           idTypesLoading={state.idTypesQuery.isLoading}
-          idTypesError={state.idTypesQuery.isError}
+          idTypesError={
+            state.idTypesQuery.isError
+          }
           maskedPersonalId={state.application?.personal_id_number_masked}
           savedPersonalIdType={state.application?.personal_id_type}
           savedPersonalIdCountry={state.application?.country}

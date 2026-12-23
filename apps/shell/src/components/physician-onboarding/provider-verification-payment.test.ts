@@ -108,6 +108,7 @@ describe("provider verification payments", () => {
 
     expect(parseProviderPaymentReturn(url)).toEqual({
       clientData: { payment_intent_id: "pi_123" },
+      cancelled: false,
       cleanUrl: "/onboarding/individual?tab=profile",
     });
     expect(url.searchParams.has("payment_intent_client_secret")).toBe(false);
@@ -120,6 +121,7 @@ describe("provider verification payments", () => {
 
     expect(parseProviderPaymentReturn(url)).toEqual({
       clientData: { order_id: "order-123" },
+      cancelled: false,
       cleanUrl: "/onboarding/individual",
     });
     expect(url.searchParams.has("token")).toBe(false);
@@ -130,5 +132,18 @@ describe("provider verification payments", () => {
     const url = new URL("https://shell.test/onboarding/individual?tab=profile");
     expect(parseProviderPaymentReturn(url)).toBeNull();
     expect(url.search).toBe("?tab=profile");
+  });
+
+  it("recognizes abandoned returns and removes their cancellation indicators", () => {
+    const url = new URL(
+      "https://shell.test/onboarding/individual?tab=profile&abandoned=true",
+    );
+
+    expect(parseProviderPaymentReturn(url)).toEqual({
+      clientData: null,
+      cancelled: true,
+      cleanUrl: "/onboarding/individual?tab=profile",
+    });
+    expect(url.searchParams.has("abandoned")).toBe(false);
   });
 });

@@ -51,6 +51,7 @@ test("workflow history preserves Event notification type, category, and metadata
       message: "Please update the Event.",
       is_read: false,
       read_at: null,
+      delivered_at: "2026-10-07T10:00:01Z",
       created_at: "2026-10-07T10:00:00Z",
     }],
     pagination: { page: 1, page_size: 20, total: 1, total_pages: 1 },
@@ -66,6 +67,7 @@ test("workflow history preserves Event notification type, category, and metadata
   assert.equal(item.message, "Please update the Event.");
   assert.equal(item.is_read, false);
   assert.equal(item.read_at, null);
+  assert.equal(item.delivered_at, "2026-10-07T10:00:01Z");
   assert.equal(item.created_at, "2026-10-07T10:00:00Z");
 });
 

@@ -65,4 +65,120 @@ describe("Shell physician BFF", () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("rejects oversized upload Content-Length before reading or forwarding the body", async () => {
+    vi.stubEnv("PROVIDER_DOCUMENT_MAX_MB", "1");
+    const { POST } = await import("./route");
+    const response = await POST(
+      new NextRequest(
+        "http://shell.test/api/physicians/documents",
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer test-access-token",
+            "content-type": "multipart/form-data; boundary=test-boundary",
+            "content-length": String(2 * 1024 * 1024 + 1),
+          },
+        },
+      ),
+      { params: Promise.resolve({ path: ["documents"] }) },
+    );
+
+    expect(response.status).toBe(413);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      detail: {
+        code: "DOCUMENT_TOO_LARGE",
+        message: "The request body exceeds the allowed size limit.",
+      },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("stops forwarding a document upload when its streamed body exceeds the cap", async () => {
+    vi.stubEnv("PROVIDER_DOCUMENT_MAX_MB", "1");
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls <= 40) {
+          controller.enqueue(new Uint8Array(64 * 1024));
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const { POST } = await import("./route");
+    const response = await POST(
+      new NextRequest("http://shell.test/api/physicians/documents", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-access-token",
+          "content-type": "multipart/form-data; boundary=test-boundary",
+        },
+        body,
+        duplex: "half",
+      }),
+      { params: Promise.resolve({ path: ["documents"] }) },
+    );
+
+    expect(response.status).toBe(413);
+    expect(pulls).toBeGreaterThanOrEqual(33);
+    expect(pulls).toBeLessThanOrEqual(34);
+    expect(cancelled).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards a document upload within the file limit and multipart allowance", async () => {
+    vi.stubEnv("PROVIDER_DOCUMENT_MAX_MB", "1");
+    const uploadBytes = new Uint8Array(1024 * 1024 + 64 * 1024);
+    const { POST } = await import("./route");
+    const response = await POST(
+      new NextRequest("http://shell.test/api/physicians/documents", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-access-token",
+          "content-type": "multipart/form-data; boundary=test-boundary",
+        },
+        body: uploadBytes,
+      }),
+      { params: Promise.resolve({ path: ["documents"] }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(init?.body).toBeInstanceOf(ArrayBuffer);
+    expect((init?.body as ArrayBuffer).byteLength).toBe(uploadBytes.byteLength);
+    expect(new Headers(init?.headers).get("content-type")).toContain(
+      "multipart/form-data; boundary=test-boundary",
+    );
+  });
+
+  it("forwards normal bounded draft JSON bodies unchanged", async () => {
+    const payload = JSON.stringify({ full_name: "Alex Provider" });
+    const { PUT } = await import("./route");
+    const response = await PUT(
+      new NextRequest("http://shell.test/api/physicians/applications/me", {
+        method: "PUT",
+        headers: {
+          authorization: "Bearer test-access-token",
+          "content-type": "application/json",
+        },
+        body: payload,
+      }),
+      { params: Promise.resolve({ path: ["applications", "me"] }) },
+    );
+
+    expect(response.status).toBe(200);
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(new TextDecoder().decode(init?.body as ArrayBuffer)).toBe(payload);
+    expect(new Headers(init?.headers).get("content-type")).toBe(
+      "application/json",
+    );
+  });
 });

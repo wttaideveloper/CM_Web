@@ -11,15 +11,36 @@ import type {
 const mocks = vi.hoisted(() => ({
   application: null as PhysicianApplication | null,
   verification: null as ApplicationVerificationSummary | null,
+  audit: {
+    application_id: "application-1",
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 25,
+  },
+  approveApplication: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+  useMutation: (options: {
+    mutationFn: (...args: unknown[]) => unknown;
+    onError?: (error: unknown) => void;
+    onSuccess?: (...args: unknown[]) => void;
+  }) => ({
+    mutate: (...args: unknown[]) => {
+      void Promise.resolve(options.mutationFn(...args))
+        .then((result) => options.onSuccess?.(result, ...args))
+        .catch((error: unknown) => options.onError?.(error));
+    },
+    isPending: false,
+  }),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
     data:
       queryKey[0] === "physician-application"
         ? mocks.application
-        : mocks.verification,
+        : queryKey[0] === "physician-application-audit"
+          ? mocks.audit
+          : mocks.verification,
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -47,7 +68,18 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("@ihp/ui", () => ({
-  ConfirmationDialog: () => null,
+  ConfirmationDialog: ({
+    open,
+    onConfirm,
+  }: {
+    open: boolean;
+    onConfirm: () => void;
+  }) =>
+    open ? (
+      <button type="button" onClick={onConfirm}>
+        Confirm action
+      </button>
+    ) : null,
   DateCell: () => null,
   ShortId: () => <span>application-id</span>,
   StatusPill: ({ label }: { label: string }) => <span>{label}</span>,
@@ -60,12 +92,29 @@ vi.mock("@ihp/physician-onboarding/service", () => ({
       "physician-application-verification",
       id,
     ],
+    applicationAudit: (
+      id: string,
+      page: number,
+      pageSize: number,
+      source?: string,
+    ) => ["physician-application-audit", id, { page, pageSize, source }],
   },
   platformAdminPhysicianService: {
     getApplicationById: vi.fn(),
     getApplicationVerification: vi.fn(),
+    approveApplication: mocks.approveApplication,
   },
-  PhysicianServiceError: class PhysicianServiceError extends Error {},
+  PhysicianServiceError: class PhysicianServiceError extends Error {
+    code: string;
+
+    constructor(
+      _status: number,
+      payload: { code: string; message: string },
+    ) {
+      super(payload.message);
+      this.code = payload.code;
+    }
+  },
 }));
 
 vi.mock("./PhysicianDocumentsPanel", () => ({
@@ -76,6 +125,7 @@ vi.mock("./PhysicianVerificationPanel", () => ({
 }));
 
 import { PhysicianReviewDetail } from "./PhysicianReviewDetail";
+import { PhysicianServiceError } from "@ihp/physician-onboarding/service";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -114,6 +164,8 @@ beforeEach(() => {
     fee: null,
     history: [],
   };
+  mocks.approveApplication.mockReset();
+  mocks.approveApplication.mockResolvedValue(mocks.application);
   container = window.document.createElement("div");
   window.document.body.appendChild(container);
   root = createRoot(container);
@@ -136,13 +188,90 @@ describe("PhysicianReviewDetail", () => {
       container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
     ).find((button) => button.textContent === "review.approve");
 
-    expect(approveButton?.disabled).toBe(true);
+    expect(approveButton?.disabled).toBe(false);
     expect(container?.textContent).toContain("review.notSaved");
     expect(container?.textContent).toContain("review.reasonRequiredForDecisions");
     expect(container?.textContent).toContain("Cardiology");
     expect(container?.textContent).toContain("MBBS");
     expect(container?.textContent).toContain("XXXXX1234X");
     expect(container?.textContent).toContain("status.submitted");
+  });
+
+  it.each(["approved", "suspended", "rejected", "changes_requested"] as const)(
+    "makes verification checkpoints read-only for %s applications",
+    async (status) => {
+      mocks.application = {
+        ...mocks.application!,
+        status,
+      };
+
+      await act(async () =>
+        root?.render(<PhysicianReviewDetail applicationId="application-1" />),
+      );
+
+      const checkpointSave = Array.from(
+        container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+      ).find((button) => button.textContent === "review.saveCheckpoints");
+      const checkboxes = Array.from(
+        container?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [],
+      );
+      const note = container?.querySelector<HTMLInputElement>("#decision-note");
+
+      expect(checkpointSave).toBeUndefined();
+      expect(checkboxes.length).toBeGreaterThan(0);
+      expect(checkboxes.every((checkbox) => checkbox.disabled)).toBe(true);
+      expect(note?.disabled).toBe(true);
+    },
+  );
+
+  it("submits approval when neither verification checkbox is selected", async () => {
+    await act(async () =>
+      root?.render(<PhysicianReviewDetail applicationId="application-1" />),
+    );
+
+    const approveButton = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent === "review.approve");
+    expect(approveButton?.disabled).toBe(false);
+
+    await act(async () => approveButton?.click());
+    const confirmButton = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent === "Confirm action");
+    await act(async () => confirmButton?.click());
+
+    expect(mocks.approveApplication).toHaveBeenCalledWith("application-1", "");
+  });
+
+  it.each([
+    "VERIFICATION_REQUIRED",
+    "VERIFICATION_FEE_REQUIRED",
+    "APPLICATION_NO_LONGER_VALID",
+  ])("shows the backend %s approval error inline", async (code) => {
+    const backendError = new PhysicianServiceError(
+      409,
+      {
+        code,
+        message: `Backend rejected approval: ${code}.`,
+      },
+    );
+    mocks.approveApplication.mockRejectedValue(backendError);
+
+    await act(async () =>
+      root?.render(<PhysicianReviewDetail applicationId="application-1" />),
+    );
+    const approveButton = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent === "review.approve");
+    await act(async () => approveButton?.click());
+    const confirmButton = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent === "Confirm action");
+    await act(async () => confirmButton?.click());
+
+    expect(container?.textContent).toContain(
+      `Backend rejected approval: ${code}.`,
+    );
   });
 
   it("keeps approval disabled when an approval-required fee is not cleared", async () => {
@@ -187,5 +316,38 @@ describe("PhysicianReviewDetail", () => {
     expect(container?.textContent).toContain("portalAccess.states.not_set_up");
     expect(container?.textContent).toContain("portalAccess.retry");
     expect(container?.textContent).toContain("portalAccess.link");
+  });
+
+  it("shows an optional reinstatement note for suspended providers", async () => {
+    mocks.application = {
+      ...mocks.application!,
+      status: "suspended",
+    };
+
+    await act(async () =>
+      root?.render(<PhysicianReviewDetail applicationId="application-1" />),
+    );
+
+    const reason = container?.querySelector<HTMLTextAreaElement>(
+      "#decision-reason",
+    );
+    expect(reason?.placeholder).toBe("review.placeholders.reinstateReason");
+    expect(reason?.getAttribute("aria-required")).toBeNull();
+    expect(container?.textContent).toContain("review.help.reinstateReason");
+  });
+
+  it("offers a separate optional notification message for applicant-facing decisions", async () => {
+    await act(async () =>
+      root?.render(<PhysicianReviewDetail applicationId="application-1" />),
+    );
+
+    const notificationReason = container?.querySelector<HTMLTextAreaElement>(
+      "#notification-reason",
+    );
+    expect(notificationReason?.maxLength).toBe(300);
+    expect(container?.textContent).toContain("review.notificationReason");
+    expect(container?.textContent).toContain(
+      "review.help.notificationReason",
+    );
   });
 });

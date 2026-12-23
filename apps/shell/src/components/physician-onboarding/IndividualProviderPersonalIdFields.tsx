@@ -150,7 +150,7 @@ export function IndividualProviderPersonalIdFields({
                 onPatch({
                   personal_id_type: personalIdType,
                   personal_id_number: undefined,
-                  personal_id_expires_on: "",
+                  personal_id_expires_on: null,
                   personal_id_document_id: undefined,
                 });
               }}
@@ -185,7 +185,6 @@ export function IndividualProviderPersonalIdFields({
                 onPatch({
                   personal_id_number: normalizePersonalIdNumberInput(
                     event.target.value,
-                    selectedIdType?.pattern,
                   ),
                 })
               }
@@ -228,7 +227,9 @@ export function IndividualProviderPersonalIdFields({
                 disabled={locked}
                 value={form.personal_id_expires_on ?? ""}
                 onChange={(event) =>
-                  onPatch({ personal_id_expires_on: event.target.value })
+                  onPatch({
+                    personal_id_expires_on: event.target.value || null,
+                  })
                 }
                 className={inputClass}
               />

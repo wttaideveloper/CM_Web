@@ -85,7 +85,7 @@ export function VerificationFeeReviewPanel({
               {t("review.paymentRecord")}: <ShortId value={fee.payment_id} />
             </span>
             <Link
-              href="/commerce/transactions"
+              href={`/commerce/transactions?id=${encodeURIComponent(fee.payment_id)}`}
               className="rounded-xl border border-[#d8e4df] bg-white px-3 py-1.5 text-xs font-semibold text-[#06201c] transition hover:border-[#9cc9b6] hover:bg-[#f4faf7]"
             >
               {t("review.viewCommerceTransaction")}

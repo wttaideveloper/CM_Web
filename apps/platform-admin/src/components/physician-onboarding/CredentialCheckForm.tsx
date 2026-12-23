@@ -32,6 +32,10 @@ const STATUSES: CredentialCheckStatus[] = [
 const inputClass =
   "w-full rounded-xl border border-[#e1ebe6] bg-white px-3 py-2 text-sm text-[#06201c] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1f6a58]";
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Records a credential check returned by a registry or verification service. */
 export function CredentialCheckForm({
   applicationId,
@@ -128,6 +132,14 @@ export function CredentialCheckForm({
               · <DateCell value={latest.completed_at} />
             </>
           )}
+          {isPlainRecord(latest.result) &&
+          typeof latest.result.note === "string" &&
+          latest.result.note.trim() ? (
+            <p className="mt-1 text-[#52736a]">
+              {t("verification.note")}:{" "}
+              <span className="text-[#06201c]">{latest.result.note.trim()}</span>
+            </p>
+          ) : null}
         </div>
       ) : (
         provider !== "none" && hasConsent ? (

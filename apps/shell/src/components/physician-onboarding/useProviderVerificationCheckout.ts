@@ -15,6 +15,7 @@ import {
 } from "./provider-verification-payment";
 import {
   collectRazorpayVerification,
+  RazorpayCheckoutCancelledError,
   type RazorpayCheckoutResult,
 } from "./razorpay-verification-checkout";
 
@@ -35,6 +36,7 @@ export function useProviderVerificationCheckout(
   const [payment, setPayment] = useState<VerificationPaymentCreated | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [razorpayResult, setRazorpayResult] =
     useState<RazorpayCheckoutResult | null>(null);
@@ -63,6 +65,13 @@ export function useProviderVerificationCheckout(
     ]);
   }, [queryClient]);
 
+  const clearCheckout = () => {
+    setPayment(null);
+    setQuote(null);
+    setRazorpayResult(null);
+    idempotencyKey.current = null;
+  };
+
   const verify = useCallback(
     async (paymentId: string, clientData: Record<string, string>) => {
       const result = await verifyVerificationPayment(paymentId, clientData);
@@ -76,6 +85,7 @@ export function useProviderVerificationCheckout(
       setQuote(null);
       setRazorpayResult(null);
       idempotencyKey.current = null;
+      setCancelled(false);
       setNotice(t("fee.paymentSuccess"));
       setError(null);
     },
@@ -96,6 +106,7 @@ export function useProviderVerificationCheckout(
     setBusy(true);
     setError(null);
     setNotice(null);
+    setCancelled(false);
     try {
       const nextQuote = await getVerificationPaymentQuote(request);
       if (nextQuote.gateway === "stripe" || nextQuote.gateway === "razorpay" ||
@@ -119,6 +130,7 @@ export function useProviderVerificationCheckout(
     setBusy(true);
     setError(null);
     setNotice(null);
+    setCancelled(false);
     try {
       const returnUrl = new URL(
         "/onboarding/individual?provider_payment_return=1",
@@ -158,10 +170,14 @@ export function useProviderVerificationCheckout(
             email: applicant.email,
           });
         } catch (caught) {
-          setPayment(null);
-          setQuote(null);
-          setRazorpayResult(null);
-          idempotencyKey.current = null;
+          if (caught instanceof RazorpayCheckoutCancelledError) {
+            clearCheckout();
+            setCancelled(true);
+            setNotice(t("fee.paymentCancelled"));
+            await refreshFee();
+            return;
+          }
+          clearCheckout();
           throw caught;
         }
         setRazorpayResult(result);
@@ -178,13 +194,27 @@ export function useProviderVerificationCheckout(
     }
   };
 
-  const verifyStripe = (paymentIntentId: string) => {
-    if (!payment) return Promise.resolve();
-    return verify(payment.payment.id, { payment_intent_id: paymentIntentId });
+  const verifyStripe = async (paymentIntentId: string) => {
+    if (!payment || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await verify(payment.payment.id, { payment_intent_id: paymentIntentId });
+    } finally {
+      setBusy(false);
+    }
   };
-  const verifyTest = (token: string) => {
-    if (!payment) return Promise.resolve();
-    return verify(payment.payment.id, { test_token: token });
+  const verifyTest = async (token: string) => {
+    if (!payment || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await verify(payment.payment.id, { test_token: token });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t("errors.generic"));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const retryRazorpayVerification = async () => {
@@ -204,11 +234,30 @@ export function useProviderVerificationCheckout(
     }
   };
 
+  const cancelCheckout = async () => {
+    if (busy) return;
+    clearCheckout();
+    setError(null);
+    setCancelled(true);
+    setNotice(t("fee.paymentCancelled"));
+    setBusy(true);
+    try {
+      await refreshFee();
+    } catch (caught) {
+      setCancelled(false);
+      setNotice(null);
+      setError(caught instanceof Error ? caught.message : t("errors.generic"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return {
     quote,
     payment,
     error,
     notice,
+    cancelled,
     busy,
     startQuote,
     confirmQuote,
@@ -216,5 +265,6 @@ export function useProviderVerificationCheckout(
     verifyTest,
     razorpayResult,
     retryRazorpayVerification,
+    cancelCheckout,
   };
 }

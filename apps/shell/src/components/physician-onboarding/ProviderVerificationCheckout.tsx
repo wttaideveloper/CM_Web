@@ -50,10 +50,25 @@ export function ProviderVerificationCheckout({
           {flow.error}
         </p>
       ) : null}
-      {flow.notice ? (
+      {flow.notice && flow.cancelled ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          {flow.notice}
+        </p>
+      ) : null}
+      {flow.notice && !flow.cancelled ? (
         <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
           {flow.notice}
         </p>
+      ) : null}
+      {flow.quote || flow.payment ? (
+        <button
+          type="button"
+          disabled={flow.busy}
+          onClick={() => void flow.cancelCheckout()}
+          className="rounded-xl border border-[#d8e4df] bg-white px-3 py-1.5 text-xs font-semibold text-[#52736a] transition hover:border-[#9cc9b6] hover:bg-[#f4faf7] disabled:opacity-50"
+        >
+          {t("fee.cancelCheckout")}
+        </button>
       ) : null}
 
       {!flow.quote && !flow.payment ? (

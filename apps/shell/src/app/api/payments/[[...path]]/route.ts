@@ -3,6 +3,7 @@ import {
   firstConfiguredUpstream,
   toApiV1Base,
 } from "@ihp/shared/upstream-config";
+import { readRequestBodyBounded } from "../../../../lib/bounded-request-body";
 
 const BACKEND_BASE_URL = firstConfiguredUpstream(process.env, [
   "BACKEND_API_URL",
@@ -15,6 +16,19 @@ const PAYMENT_ROUTES: Array<{ method: string; pattern: RegExp }> = [
   { method: "POST", pattern: /^$/ },
   { method: "POST", pattern: /^[^/]+\/verify$/ },
 ];
+const MAX_PAYMENT_REQUEST_BODY_BYTES = 256 * 1024;
+
+function requestTooLargeResponse() {
+  return NextResponse.json(
+    {
+      detail: {
+        code: "REQUEST_TOO_LARGE",
+        message: "The payment request body exceeds the allowed size limit.",
+      },
+    },
+    { status: 413, headers: { "Cache-Control": "no-store" } },
+  );
+}
 
 async function proxy(
   request: NextRequest,
@@ -80,6 +94,12 @@ async function proxy(
     headers.set("Idempotency-Key", idempotencyKey);
   }
 
+  const body = await readRequestBodyBounded(
+    request,
+    MAX_PAYMENT_REQUEST_BODY_BYTES,
+  );
+  if (body === null) return requestTooLargeResponse();
+
   let upstream: Response;
   try {
     upstream = await fetch(
@@ -87,7 +107,7 @@ async function proxy(
       {
         method: request.method,
         headers,
-        body: request.method === "GET" ? undefined : await request.arrayBuffer(),
+        body,
         cache: "no-store",
         signal: AbortSignal.timeout(15_000),
       },

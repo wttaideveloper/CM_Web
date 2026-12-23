@@ -82,8 +82,11 @@ const providerApplicationTypes = new Set([
   "provider_application_suspended",
   "provider_application_reinstated",
   "provider_credential_expiring",
+  "provider_portal_access_ready",
+  "provider_portal_access_failed",
   "provider_application_approved",
   "provider_application_queued",
+  "provider_credential_expiring_admin",
 ]);
 const eventDiscussionTypes = new Set([
   "event_discussion",
@@ -507,6 +510,24 @@ export function resolveNotificationTarget(
     const data = notificationData(notification);
     if (
       scope === "platform" &&
+      eventName === "provider_portal_access_failed"
+    ) {
+      const applicationId =
+        readNonEmptyString(data.application_id) ??
+        readNonEmptyString(data.entity_id);
+      return applicationId
+        ? `/physician-applications/${encodeURIComponent(applicationId)}`
+        : null;
+    }
+    if (
+      scope === "provider" &&
+      (eventName === "provider_portal_access_ready" ||
+        eventName === "provider_portal_access_failed")
+    ) {
+      return "/onboarding/individual";
+    }
+    if (
+      scope === "platform" &&
       eventName === "provider_application_queued" &&
       readNonEmptyString(data.entity_type)?.toLocaleLowerCase() ===
         "provider_application"
@@ -518,8 +539,21 @@ export function resolveNotificationTarget(
         ? `/physician-applications/${encodeURIComponent(applicationId)}`
         : null;
     }
+    if (
+      scope === "platform" &&
+      (eventName === "provider_credential_expiring" ||
+        eventName === "provider_credential_expiring_admin")
+    ) {
+      const applicationId =
+        readNonEmptyString(data.application_id) ??
+        readNonEmptyString(data.entity_id);
+      return applicationId
+        ? `/physician-applications/${encodeURIComponent(applicationId)}`
+        : "/physician-applications";
+    }
     if (scope === "platform") return null;
-    return eventName === "provider_application_approved"
+    return eventName === "provider_application_approved" &&
+      readNonEmptyString(data.portal_access)?.toLocaleLowerCase() === "active"
       ? "/admin/services/create"
       : "/onboarding/individual";
   }
@@ -726,6 +760,12 @@ export function notificationReason(notification: Pick<RealtimeNotification, "dat
   const reason =
     readNonEmptyString(notification.data.reason) ??
     readNonEmptyString(notification.metadata?.reason) ??
+    readNonEmptyString(notification.data.review_reason) ??
+    readNonEmptyString(notification.metadata?.review_reason) ??
+    readNonEmptyString(notification.data.review_note) ??
+    readNonEmptyString(notification.metadata?.review_note) ??
+    readNonEmptyString(notification.data.suspension_reason) ??
+    readNonEmptyString(notification.metadata?.suspension_reason) ??
     readNonEmptyString(notification.data.rejection_reason) ??
     readNonEmptyString(notification.metadata?.rejection_reason) ??
     readNonEmptyString(notification.data.deletion_reason) ??

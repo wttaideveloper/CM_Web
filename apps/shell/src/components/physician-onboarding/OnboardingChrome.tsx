@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { ROUTE_PATHS } from "@/routing/route-ownership";
 
@@ -10,9 +10,16 @@ import { ROUTE_PATHS } from "@/routing/route-ownership";
 export function OnboardingChrome({ children }: { children: ReactNode }) {
   const { t } = useTranslation("physicianOnboarding");
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const isIndividual = pathname.startsWith(
     ROUTE_PATHS.public.individualProviderOnboarding,
   );
+  const isIndividualProviderIntent =
+    searchParams.get("type") === "individual" ||
+    searchParams.get("intent") === "provide-services";
+  const signInHref = isIndividualProviderIntent
+    ? `${ROUTE_PATHS.public.auth.login}?return_to=${encodeURIComponent(ROUTE_PATHS.public.individualProviderOnboarding)}`
+    : ROUTE_PATHS.public.auth.login;
 
   return (
     <div className="min-h-screen bg-[#f6faf8] text-[#06201c]">
@@ -59,7 +66,7 @@ export function OnboardingChrome({ children }: { children: ReactNode }) {
             href={
               isIndividual
                 ? ROUTE_PATHS.public.onboarding
-                : ROUTE_PATHS.public.auth.login
+                : signInHref
             }
             className="rounded-xl border border-white/30 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >

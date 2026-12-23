@@ -77,14 +77,15 @@ export function IndividualProviderCredentialFields({
             </span>
           </label>
           <label className="text-xs">
-            {t("applicant.issuedOn")} <span aria-hidden="true">*</span>
+            {t("applicant.issuedOn")}
             <input
               type="date"
-              required
               disabled={locked}
               value={form.registration_issued_on ?? ""}
               onChange={(event) =>
-                onPatch({ registration_issued_on: event.target.value })
+                onPatch({
+                  registration_issued_on: event.target.value || null,
+                })
               }
               className={inputClass}
             />
@@ -101,7 +102,9 @@ export function IndividualProviderCredentialFields({
                 disabled={locked}
                 value={form.registration_expires_on ?? ""}
                 onChange={(event) =>
-                  onPatch({ registration_expires_on: event.target.value })
+                  onPatch({
+                    registration_expires_on: event.target.value || null,
+                  })
                 }
                 className={inputClass}
               />
@@ -187,13 +190,16 @@ export function IndividualProviderCredentialFields({
             </span>
           </label>
           <label className="text-xs">
-            {t("applicant.issuedOn")}
+            {t("applicant.issuedOn")} <span aria-hidden="true">*</span>
             <input
               type="date"
+              required
               disabled={locked}
               value={form.certification_issued_on ?? ""}
               onChange={(event) =>
-                onPatch({ certification_issued_on: event.target.value })
+                onPatch({
+                  certification_issued_on: event.target.value || null,
+                })
               }
               className={inputClass}
             />
@@ -208,7 +214,9 @@ export function IndividualProviderCredentialFields({
               disabled={locked}
               value={form.certification_expires_on ?? ""}
               onChange={(event) =>
-                onPatch({ certification_expires_on: event.target.value })
+                onPatch({
+                  certification_expires_on: event.target.value || null,
+                })
               }
               className={inputClass}
             />

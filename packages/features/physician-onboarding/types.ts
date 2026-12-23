@@ -122,9 +122,34 @@ export interface ApplicationHistoryEntry {
   action: string;
   from_status?: ApplicationStatus | null;
   to_status?: ApplicationStatus | null;
+  actor_id?: string | null;
   actor_role: string;
   note?: string | null;
   created_at: string;
+}
+
+export type ProviderAuditSource =
+  | "application"
+  | "document"
+  | "payment"
+  | "notification";
+
+export interface ProviderAuditEntry {
+  at: string;
+  source: ProviderAuditSource;
+  action: string;
+  actor_id?: string | null;
+  actor_role?: string | null;
+  reason?: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface ProviderAuditPage {
+  application_id: string;
+  items: ProviderAuditEntry[];
+  total: number;
+  page: number;
+  page_size: number;
 }
 
 export interface ApplicationListItem {
@@ -198,22 +223,22 @@ export interface PhysicianApplicationDraftInput {
   years_experience?: number;
   bio?: string;
   linkedin_url?: string;
-  registration_authority?: string;
-  registration_number?: string;
-  registration_issued_on?: string;
-  registration_expires_on?: string;
-  extra?: Record<string, unknown>;
-  certification_name?: string;
-  issuing_organization?: string;
-  certification_issued_on?: string;
-  certification_expires_on?: string;
-  personal_id_type?: string;
+  registration_authority?: string | null;
+  registration_number?: string | null;
+  registration_issued_on?: string | null;
+  registration_expires_on?: string | null;
+  extra?: Record<string, unknown> | null;
+  certification_name?: string | null;
+  issuing_organization?: string | null;
+  certification_issued_on?: string | null;
+  certification_expires_on?: string | null;
+  personal_id_type?: string | null;
   personal_id_number?: string;
-  personal_id_expires_on?: string;
-  license_document_id?: string;
-  identity_document_id?: string;
-  personal_id_document_id?: string;
-  certificate_document_id?: string;
+  personal_id_expires_on?: string | null;
+  license_document_id?: string | null;
+  identity_document_id?: string | null;
+  personal_id_document_id?: string | null;
+  certificate_document_id?: string | null;
 }
 
 export interface ApplicationsQueueQuery {

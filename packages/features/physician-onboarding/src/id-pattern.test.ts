@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildPersonalIdPattern,
   isPersonalIdExampleValid,
+  isPortablePersonalIdPattern,
   isValidPersonalIdPattern,
   parsePersonalIdPattern,
 } from "../id-pattern";
@@ -42,6 +43,13 @@ describe("personal ID format patterns", () => {
     ).toBeNull();
     expect(isValidPersonalIdPattern("[")).toBe(false);
     expect(isValidPersonalIdPattern("[A-Z]{5}")).toBe(true);
+  });
+
+  it("identifies Python-only ID regex syntax without rejecting escaped literals", () => {
+    expect(isPortablePersonalIdPattern("\\A[A-Z]{5}\\Z")).toBe(false);
+    expect(isPortablePersonalIdPattern("(?P<id>[A-Z]{5})")).toBe(false);
+    expect(isPortablePersonalIdPattern("\\\\A")).toBe(true);
+    expect(isValidPersonalIdPattern("\\A[A-Z]{5}\\Z")).toBe(false);
   });
 
   it("supports variable-length segments", () => {

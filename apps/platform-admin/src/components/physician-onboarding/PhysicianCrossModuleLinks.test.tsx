@@ -207,7 +207,7 @@ describe("Physician onboarding cross-module integrations", () => {
     });
 
     const link = container?.querySelector<HTMLAnchorElement>(
-      'a[href="/commerce/transactions"]',
+      'a[href="/commerce/transactions?id=pay-12345678"]',
     );
     expect(link).not.toBeNull();
     expect(container?.textContent).toContain("review.paymentRecord");

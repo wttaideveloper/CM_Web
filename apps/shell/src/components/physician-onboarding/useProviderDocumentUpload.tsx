@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { applicantPhysicianService } from "@ihp/physician-onboarding/service";
+import { validateProviderDocumentFile } from "@ihp/physician-onboarding/form";
 import type {
   DocumentKind,
   DocumentMeta,
@@ -53,6 +54,10 @@ export function useProviderDocumentUpload({
     });
   };
   const [uploadingKind, setUploadingKind] = useState<DocumentKind | null>(null);
+  const [uploadValidationError, setUploadValidationError] = useState<{
+    kind: DocumentKind;
+    message: string;
+  } | null>(null);
   const uploadMutation = useMutation({
     mutationFn: ({ file, kind }: { file: File; kind: DocumentKind }) =>
       applicantPhysicianService.uploadDocument(file, kind),
@@ -106,13 +111,26 @@ export function useProviderDocumentUpload({
         <input
           id={id}
           type="file"
-          accept=".pdf,image/jpeg,image/png"
+          accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
           required={required && !documentId}
           disabled={disabled || uploadMutation.isPending}
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
             if (file && !uploadMutation.isPending) {
+              const preflightError = validateProviderDocumentFile(file);
+              if (preflightError) {
+                setUploadValidationError({
+                  kind,
+                  message:
+                    preflightError === "size"
+                      ? t("applicant.documentTooLarge")
+                      : t("applicant.documentTypeInvalid"),
+                });
+                onClearError();
+                return;
+              }
+              setUploadValidationError(null);
               uploadMutation.mutate({ file, kind });
             }
           }}
@@ -125,6 +143,11 @@ export function useProviderDocumentUpload({
               ? t("applicant.uploadedFile", { name: uploadedDocument.name })
               : t("applicant.uploadHint")}
         </p>
+        {uploadValidationError?.kind === kind ? (
+          <p role="alert" className="mt-1 text-xs font-semibold text-red-700">
+            {uploadValidationError.message}
+          </p>
+        ) : null}
       </div>
     );
   };

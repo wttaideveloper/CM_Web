@@ -61,6 +61,11 @@ export function ProviderVerificationFeeCard({
         {paymentReturn.error ? (
           <p role="alert">{paymentReturn.error}</p>
         ) : null}
+        {paymentReturn.cancelled && paymentReturn.notice ? (
+          <p role="status" className="text-sm text-amber-900">
+            {paymentReturn.notice}
+          </p>
+        ) : null}
       </div>
     );
   }
@@ -102,7 +107,12 @@ export function ProviderVerificationFeeCard({
           {paymentReturn.error}
         </p>
       ) : null}
-      {paymentReturn.notice ? (
+      {paymentReturn.notice && paymentReturn.cancelled ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          {paymentReturn.notice}
+        </p>
+      ) : null}
+      {paymentReturn.notice && !paymentReturn.cancelled ? (
         <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
           {paymentReturn.notice}
         </p>

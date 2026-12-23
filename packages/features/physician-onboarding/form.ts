@@ -5,6 +5,7 @@ import type {
   PhysicianApplicationDraftInput,
   ProfessionConfig,
 } from "./types";
+import { isPortablePersonalIdPattern } from "./id-pattern";
 
 export type ProviderApplicationIssueReason =
   | "required"
@@ -28,7 +29,7 @@ export interface ProviderApplicationValidationContext {
   };
 }
 
-function isBlank(value: string | number | undefined) {
+function isBlank(value: string | number | null | undefined) {
   return value === undefined || (typeof value === "string" && !value.trim());
 }
 
@@ -38,15 +39,42 @@ function isValidDateOnly(value: string) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-function localDate(value: Date) {
-  return [
-    value.getFullYear(),
-    String(value.getMonth() + 1).padStart(2, "0"),
-    String(value.getDate()).padStart(2, "0"),
-  ].join("-");
+export const MAX_PROVIDER_BIO_LENGTH = 4000;
+export const MAX_PROVIDER_YEARS_EXPERIENCE = 80;
+export const MAX_PROVIDER_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024;
+
+export type ProviderDocumentPreflightError = "type" | "size";
+
+/** Performs applicant-facing document checks before the server upload. */
+export function validateProviderDocumentFile(file: Pick<File, "name" | "type" | "size">): ProviderDocumentPreflightError | null {
+  if (file.size > MAX_PROVIDER_DOCUMENT_SIZE_BYTES) {
+    return "size";
+  }
+
+  const normalizedType = file.type.toLowerCase();
+  const normalizedName = file.name.toLowerCase();
+  const allowedType =
+    normalizedType === "application/pdf" ||
+    normalizedType === "image/jpeg" ||
+    normalizedType === "image/png";
+  const allowedExtension =
+    normalizedName.endsWith(".pdf") ||
+    normalizedName.endsWith(".jpg") ||
+    normalizedName.endsWith(".jpeg") ||
+    normalizedName.endsWith(".png");
+
+  if (!allowedType && normalizedType !== "" && normalizedType !== "application/octet-stream") {
+    return "type";
+  }
+
+  return allowedType || allowedExtension ? null : "type";
 }
 
-function isValidLinkedInProfileUrl(value: string) {
+export function isValidEmailAddress(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+export function isValidLinkedInProfileUrl(value: string): boolean {
   try {
     const url = new URL(value);
     return (
@@ -73,22 +101,47 @@ export function isValidPersonalIdNumber(
   value: string | null | undefined,
   pattern: string | null | undefined,
 ) {
-  if (!value?.trim() || !pattern) return true;
+  if (!value?.trim()) return true;
+  const normalized = normalizePersonalIdNumberInput(value);
+  if (!normalized || normalized.length > 40) return false;
+  if (!pattern) return true;
+  if (!isPortablePersonalIdPattern(pattern)) return true;
   try {
-    return new RegExp(`^(?:${pattern})$`).test(value.trim().toUpperCase());
+    return new RegExp(`^(?:${pattern})$`).test(normalized);
   } catch {
     return false;
   }
 }
 
-/** Uppercases IDs whose configured format is explicitly uppercase-only. */
-export function normalizePersonalIdNumberInput(
-  value: string,
-  pattern: string | null | undefined,
-) {
-  return pattern?.includes("[A-Z]") && !pattern.includes("[a-z]")
-    ? value.toUpperCase()
-    : value;
+/** Removes country-specific extra values only when matching country metadata is available. */
+export function pruneDraftExtraFieldsForCountry(
+  draft: PhysicianApplicationDraftInput,
+  selectedCountry?: CountryRule,
+): PhysicianApplicationDraftInput {
+  if (
+    !selectedCountry ||
+    !draft.country ||
+    selectedCountry.country.toUpperCase() !== draft.country.toUpperCase() ||
+    !draft.extra
+  ) {
+    return draft;
+  }
+
+  const allowedFields = new Set(
+    selectedCountry.extra_fields.map((field) => field.key),
+  );
+  const extra = Object.fromEntries(
+    Object.entries(draft.extra).filter(([key]) => allowedFields.has(key)),
+  );
+  if (Object.keys(extra).length === Object.keys(draft.extra).length) {
+    return draft;
+  }
+  return { ...draft, extra };
+}
+
+/** Mirrors backend ID normalization by removing separators and uppercasing. */
+export function normalizePersonalIdNumberInput(value: string) {
+  return value.replace(/[\s.-]/g, "").toUpperCase();
 }
 
 /**
@@ -139,17 +192,42 @@ export function createDraftCountryChangePatch(
 ): Partial<PhysicianApplicationDraftInput> {
   return {
     country,
-    registration_authority: "",
-    registration_number: "",
-    registration_issued_on: "",
-    registration_expires_on: "",
+    registration_authority: null,
+    registration_number: null,
+    registration_issued_on: null,
+    registration_expires_on: null,
     extra: {},
-    license_document_id: undefined,
-    identity_document_id: undefined,
-    personal_id_type: "",
+    license_document_id: null,
+    identity_document_id: null,
+    personal_id_type: null,
     personal_id_number: undefined,
-    personal_id_expires_on: "",
-    personal_id_document_id: undefined,
+    personal_id_expires_on: null,
+    personal_id_document_id: null,
+    certification_name: null,
+    issuing_organization: null,
+    certification_issued_on: null,
+    certification_expires_on: null,
+    certificate_document_id: null,
+  };
+}
+
+/** Clears profession-specific credential fields while preserving identity evidence. */
+export function createDraftProfessionChangePatch(
+  profession: string,
+): Partial<PhysicianApplicationDraftInput> {
+  return {
+    profession,
+    registration_authority: null,
+    registration_number: null,
+    registration_issued_on: null,
+    registration_expires_on: null,
+    extra: {},
+    license_document_id: null,
+    certification_name: null,
+    issuing_organization: null,
+    certification_issued_on: null,
+    certification_expires_on: null,
+    certificate_document_id: null,
   };
 }
 
@@ -165,22 +243,33 @@ export function getProviderApplicationIssues(
       issues.push({ field, reason });
     }
   };
-  const requireValue = (field: string, value: string | number | undefined) => {
+  const requireValue = (
+    field: string,
+    value: string | number | null | undefined,
+  ) => {
     if (isBlank(value)) add(field, "required");
   };
-  const checkDate = (field: string, value: string | undefined) => {
+  const checkDate = (field: string, value: string | null | undefined) => {
     if (value && !isValidDateOnly(value)) add(field, "invalid");
   };
   const checkExpiry = (
     field: string,
-    issuedValue: string | undefined,
-    expiresValue: string | undefined,
+    issuedValue: string | null | undefined,
+    expiresValue: string | null | undefined,
   ) => {
     if (!expiresValue || !isValidDateOnly(expiresValue)) return;
-    if (issuedValue && isValidDateOnly(issuedValue) && issuedValue >= expiresValue) {
+    if (issuedValue && isValidDateOnly(issuedValue) && expiresValue < issuedValue) {
       add(field, "dateOrder");
     }
-    if (expiresValue < localDate(now)) add(field, "expired");
+    if (expiresValue <= now.toISOString().slice(0, 10)) add(field, "expired");
+  };
+  const checkFutureIssueDate = (
+    field: string,
+    value: string | null | undefined,
+  ) => {
+    if (value && isValidDateOnly(value) && value > now.toISOString().slice(0, 10)) {
+      add(field, "invalid");
+    }
   };
 
   requireValue("profession", draft.profession);
@@ -192,16 +281,22 @@ export function getProviderApplicationIssues(
   requireValue("phone", draft.phone);
   requireValue("specialty", draft.specialty);
   requireValue("qualification", draft.qualification);
-  if (
-    draft.years_experience === undefined ||
-    !Number.isFinite(draft.years_experience) ||
-    draft.years_experience < 0
-  ) {
+  if (draft.years_experience === undefined) {
     add("years_experience", "required");
+  } else if (
+    !Number.isFinite(draft.years_experience) ||
+    !Number.isInteger(draft.years_experience) ||
+    draft.years_experience < 0 ||
+    draft.years_experience > MAX_PROVIDER_YEARS_EXPERIENCE
+  ) {
+    add("years_experience", "invalid");
   }
   requireValue("bio", draft.bio);
+  if ((draft.bio?.length ?? 0) > MAX_PROVIDER_BIO_LENGTH) {
+    add("bio", "invalid");
+  }
 
-  if (draft.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.email.trim())) {
+  if (draft.email?.trim() && !isValidEmailAddress(draft.email)) {
     add("email", "invalid");
   }
   if (draft.linkedin_url?.trim() && !isValidLinkedInProfileUrl(draft.linkedin_url.trim())) {
@@ -212,8 +307,8 @@ export function getProviderApplicationIssues(
   if (profession?.requires_credentials) {
     requireValue("registration_authority", draft.registration_authority);
     requireValue("registration_number", draft.registration_number);
-    requireValue("registration_issued_on", draft.registration_issued_on);
     checkDate("registration_issued_on", draft.registration_issued_on);
+    checkFutureIssueDate("registration_issued_on", draft.registration_issued_on);
     if (country?.requires_expiry) {
       requireValue("registration_expires_on", draft.registration_expires_on);
     }
@@ -223,23 +318,25 @@ export function getProviderApplicationIssues(
       draft.registration_issued_on,
       draft.registration_expires_on,
     );
+    if (country?.requires_license_document) {
+      requireValue("license_document_id", draft.license_document_id);
+    }
     country?.extra_fields.forEach((field) => {
       if (field.required) {
         requireValue(`extra.${field.key}`, String(draft.extra?.[field.key] ?? ""));
       }
     });
-    if (country?.requires_license_document) {
-      requireValue("license_document_id", draft.license_document_id);
-    }
   } else if (profession) {
     requireValue("certification_name", draft.certification_name);
     requireValue("issuing_organization", draft.issuing_organization);
+    requireValue("certification_issued_on", draft.certification_issued_on);
     requireValue("certificate_document_id", draft.certificate_document_id);
     checkDate("certification_issued_on", draft.certification_issued_on);
+    checkFutureIssueDate("certification_issued_on", draft.certification_issued_on);
     checkDate("certification_expires_on", draft.certification_expires_on);
     checkExpiry(
       "certification_expires_on",
-      draft.certification_issued_on,
+      undefined,
       draft.certification_expires_on,
     );
   }

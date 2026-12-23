@@ -41,4 +41,12 @@ describe("workflowNotificationTarget", () => {
       ),
     ).toBeNull();
   });
+
+  it("routes provider expiry reminders to the application review detail", () => {
+    expect(
+      workflowNotificationTarget(
+        notification("provider_credential_expiring", "provider_application"),
+      ),
+    ).toBe("/physician-applications/application-1");
+  });
 });

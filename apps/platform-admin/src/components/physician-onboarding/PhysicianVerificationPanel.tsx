@@ -239,6 +239,11 @@ function VerificationHistory({
             })}
           />
           {item.provider && <span>{item.provider}</span>}
+          {item.reference_id && (
+            <span>
+              {t("verification.referenceId")}: {item.reference_id}
+            </span>
+          )}
           <DateCell value={item.created_at} />
         </div>
       ))}

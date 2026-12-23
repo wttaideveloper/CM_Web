@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import {
+  formatNotificationTimestamp,
   formatEventFeedbackNotificationDetails,
   formatGroupChatNotificationDetails,
-  formatNotificationTimestamp,
   formatReviewModerationNotificationDetails,
   formatReviewModerationNotificationTitle,
   formatReviewNotificationDetails,
@@ -49,6 +49,8 @@ function PlatformNotificationsContent() {
         {review.rating !== null ? <p className="mt-1 text-xs font-semibold text-[#52736a]">Rating: {review.rating} ★</p> : null}
         {review.itemName ? <p className="text-xs font-semibold text-[#1f6a58]">{review.itemType ?? "Item"}: {review.itemName}</p> : null}
         {item.created_at ? <p className="mt-1 text-xs text-[#7f9d94]">{formatNotificationTimestamp(item.created_at)}</p> : null}
+        {item.delivered_at ? <p className="mt-0.5 text-[11px] text-[#7f9d94]">In-app delivered: {formatNotificationTimestamp(item.delivered_at)}</p> : null}
+        {item.read_at ? <p className="mt-0.5 text-[11px] text-[#7f9d94]">Read: {formatNotificationTimestamp(item.read_at)}</p> : null}
       </Link>;
     })}</div>}
   </main>;

@@ -26,6 +26,7 @@ const ALLOWED_ROUTES: Array<{
   { method: "GET", pattern: /^applications$/ },
   { method: "GET", pattern: /^applications\/(?!me$)[^/]+$/ },
   { method: "GET", pattern: /^applications\/(?!me$)[^/]+\/verification$/ },
+  { method: "GET", pattern: /^applications\/(?!me\/)[^/]+\/audit$/ },
   {
     method: "POST",
     pattern: /^applications\/(?!me\/)[^/]+\/(ai-check|online-check|credential-check)$/,

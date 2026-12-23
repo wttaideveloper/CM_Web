@@ -88,6 +88,7 @@ function matchesSavedValue(
   draft: PhysicianApplicationDraftInput,
   application: PhysicianApplication,
 ) {
+  field = normalizeServerIssueField(field);
   if (field === "personal_id_number") return !draft.personal_id_number;
   if (field.startsWith("extra.")) {
     const key = field.slice("extra.".length);
@@ -97,6 +98,12 @@ function matchesSavedValue(
   return draftField
     ? Object.is(draft[draftField] ?? "", application[draftField] ?? "")
     : true;
+}
+
+export function normalizeServerIssueField(field: string): string {
+  if (field === "license_document_url") return "license_document_id";
+  if (field === "identity_document_url") return "identity_document_id";
+  return field;
 }
 
 export function IndividualProviderIssueList({
@@ -113,25 +120,30 @@ export function IndividualProviderIssueList({
   application: PhysicianApplication | null;
 }) {
   const { t } = useTranslation("physicianOnboarding");
-  const clientIssueFields = new Set(issues.map((issue) => issue.field));
+  const clientIssueFields = new Set(issues.map((issue) => normalizeServerIssueField(issue.field)));
   const serverOnlyItems = application
-    ? serverMissing
+    ? Array.from(
+        new Map(
+          serverMissing
         .filter(
           (item) =>
-            !clientIssueFields.has(item.field) &&
-            matchesSavedValue(item.field, draft, application),
+            !clientIssueFields.has(normalizeServerIssueField(item.field)) &&
+            matchesSavedValue(normalizeServerIssueField(item.field), draft, application),
         )
         .map((item) => {
+          const normalizedField = normalizeServerIssueField(item.field);
           const label = getIssueFieldLabel(
-            item.field,
+            normalizedField,
             extraFields,
             (key) => t(key),
           );
-          return {
-            field: item.field,
+          return [normalizedField, {
+            field: normalizedField,
             text: item.message ? `${label}: ${item.message}` : label,
-          };
-        })
+          }] as const;
+        }),
+        ).values(),
+      )
     : [];
   const checklistItems = [
     ...issues.map((issue) => ({

@@ -4,6 +4,7 @@ import {
   checkStatusToPillStatus,
   createPhysicianOnboardingService,
   feeStateToPillStatus,
+  getPhysicianQueueStatusLabelKey,
   resolveSignedDocumentUrl,
   sanitizeCountryPayload,
   sanitizeCredentialCheckInput,
@@ -13,6 +14,176 @@ import {
 import { CONSENT_PURPOSES, ID_TYPE_CODE_REGEX } from "../types";
 
 describe("physician-onboarding contracts", () => {
+  it("requests the selected page and source for the application audit trail", async () => {
+    let requestUrl = "";
+    const fetcher: typeof fetch = async (input) => {
+      requestUrl = String(input);
+      return Response.json({
+        application_id: "application-1",
+        items: [],
+        total: 0,
+        page: 2,
+        page_size: 25,
+      });
+    };
+    const service = createPhysicianOnboardingService(
+      "/api/platform-super-admin/physicians",
+      { fetcher },
+    );
+
+    await service.getApplicationAudit(
+      "application-1",
+      2,
+      25,
+      "notification",
+    );
+
+    const url = new URL(`https://shell.test${requestUrl}`);
+    expect(url.pathname).toBe(
+      "/api/platform-super-admin/physicians/applications/application-1/audit",
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      page: "2",
+      page_size: "25",
+      source: "notification",
+    });
+  });
+
+  it("sends a separate optional notification reason with review decisions", async () => {
+    const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      calls.push({ input, init });
+      return Response.json({ id: "application-1", status: "submitted" });
+    };
+    const service = createPhysicianOnboardingService(
+      "/api/platform-super-admin/physicians",
+      { fetcher },
+    );
+
+    await service.requestChanges(
+      "application-1",
+      " Update the credential document ",
+      " Please upload a clearer credential document. ",
+    );
+    await service.rejectApplication("application-1", "Incomplete application", "   ");
+    await service.suspendProvider(
+      "application-1",
+      "Credential review required",
+      "Your credential needs to be renewed.",
+    );
+
+    expect(calls.map(({ init }) => JSON.parse(String(init?.body)))).toEqual([
+      {
+        reason: "Update the credential document",
+        notification_reason: "Please upload a clearer credential document.",
+      },
+      { reason: "Incomplete application" },
+      {
+        reason: "Credential review required",
+        notification_reason: "Your credential needs to be renewed.",
+      },
+    ]);
+  });
+
+  it("preserves structured backend field errors", async () => {
+    const fetcher: typeof fetch = async () =>
+      Response.json(
+        {
+          detail: {
+            code: "APPLICATION_NO_LONGER_VALID",
+            message: "The application no longer meets the requirements.",
+            errors: [
+              {
+                field: "registration_expires_on",
+                message: "The registration has expired.",
+              },
+            ],
+          },
+        },
+        { status: 409 },
+      );
+    const service = createPhysicianOnboardingService(
+      "/api/platform-super-admin/physicians",
+      { fetcher },
+    );
+
+    await expect(
+      service.approveApplication("application-1"),
+    ).rejects.toMatchObject({
+      code: "APPLICATION_NO_LONGER_VALID",
+      errors: [
+        {
+          field: "registration_expires_on",
+          message: "The registration has expired.",
+        },
+      ],
+    });
+  });
+
+  it("serializes queue filters without an undocumented registration-type field", async () => {
+    let requestUrl = "";
+    const fetcher: typeof fetch = async (input) => {
+      requestUrl = String(input);
+      return Response.json({ items: [], total: 0, page: 1, page_size: 20 });
+    };
+    const service = createPhysicianOnboardingService(
+      "/api/platform-super-admin/physicians",
+      { fetcher },
+    );
+
+    await service.listApplications({
+      status: "submitted",
+      country: "IN",
+      profession: "physician",
+      portal_access: "active",
+      q: "Meera",
+      page: 2,
+      page_size: 20,
+    });
+
+    const url = new URL(`https://shell.test${requestUrl}`);
+    expect(url.pathname).toBe("/api/platform-super-admin/physicians/applications");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      status: "submitted",
+      country: "IN",
+      profession: "physician",
+      portal_access: "active",
+      q: "Meera",
+      page: "2",
+      page_size: "20",
+    });
+    expect(url.searchParams.has("registration_type")).toBe(false);
+  });
+
+  it("uploads provider documents as multipart file and kind fields", async () => {
+    let requestBody: BodyInit | null | undefined;
+    let requestUrl = "";
+    const fetcher: typeof fetch = async (input, init) => {
+      requestUrl = String(input);
+      requestBody = init?.body;
+      return Response.json({
+        id: "document-1",
+        kind: "license",
+        name: "license.pdf",
+        content_type: "application/pdf",
+        size: 1024,
+        uploaded_at: "2026-06-07T12:00:00Z",
+      });
+    };
+    const service = createPhysicianOnboardingService("/api/v1/physicians", { fetcher });
+
+    await service.uploadDocument(
+      new File(["pdf"], "license.pdf", { type: "application/pdf" }),
+      "license",
+    );
+
+    expect(requestUrl).toBe("/api/v1/physicians/documents");
+    expect(requestBody).toBeInstanceOf(FormData);
+    const formData = requestBody as FormData;
+    expect(formData.get("kind")).toBe("license");
+    expect(formData.get("file")).toBeInstanceOf(File);
+  });
+
   it("uses the provider portal-access retry and identity-link endpoints", async () => {
     const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
     const fetcher: typeof fetch = async (input, init) => {
@@ -91,6 +262,16 @@ describe("physician-onboarding contracts", () => {
     ).toEqual({ country: "IN", personal_id_number: "ABCDE1234F" });
   });
 
+  it("does not send legacy public document URL fields from draft payloads", () => {
+    const payload = {
+      country: "in",
+      license_document_url: "/api/v1/uploads/license.pdf",
+      identity_document_url: "https://example.test/identity.pdf",
+    } as Parameters<typeof sanitizeDraftPayload>[0];
+
+    expect(sanitizeDraftPayload(payload)).toEqual({ country: "IN" });
+  });
+
   it("omits blank optional date fields from draft payloads", () => {
     expect(
       sanitizeDraftPayload({
@@ -114,6 +295,40 @@ describe("physician-onboarding contracts", () => {
       registration_issued_on: "2025-01-02",
       certification_issued_on: "2024-06-07",
       certification_expires_on: "2026-06-07",
+    });
+  });
+
+  it("keeps explicit null date values so saved dates can be cleared", () => {
+    expect(
+      sanitizeDraftPayload({
+        registration_expires_on: null,
+        certification_issued_on: null,
+        certification_expires_on: null,
+        personal_id_expires_on: null,
+      }),
+    ).toEqual({
+      registration_expires_on: null,
+      certification_issued_on: null,
+      certification_expires_on: null,
+      personal_id_expires_on: null,
+    });
+  });
+
+  it("preserves explicit nulls so profession changes clear saved draft fields", () => {
+    expect(
+      sanitizeDraftPayload({
+        registration_issued_on: null,
+        registration_number: null,
+        license_document_id: null,
+        certification_issued_on: null,
+        certificate_document_id: null,
+      }),
+    ).toEqual({
+      registration_issued_on: null,
+      registration_number: null,
+      license_document_id: null,
+      certification_issued_on: null,
+      certificate_document_id: null,
     });
   });
 
@@ -175,6 +390,14 @@ describe("physician-onboarding contracts", () => {
       reference_id: "WES-123",
       note: "Confirmed",
     });
+  });
+
+  it("maps queue machine statuses to applicant-facing waiting and sent-back labels", () => {
+    expect(getPhysicianQueueStatusLabelKey("submitted")).toBe("queue.waiting");
+    expect(getPhysicianQueueStatusLabelKey("changes_requested")).toBe("queue.sentBack");
+    expect(getPhysicianQueueStatusLabelKey("approved")).toBe("status.approved");
+    expect(getPhysicianQueueStatusLabelKey("rejected")).toBe("status.rejected");
+    expect(getPhysicianQueueStatusLabelKey("suspended")).toBe("status.suspended");
   });
 
   it("maps fee and check states to supported StatusPill statuses", () => {

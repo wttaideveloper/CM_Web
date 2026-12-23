@@ -26,6 +26,8 @@ test("provider application notifications open the applicant and service workflow
     "provider_application_suspended",
     "provider_application_reinstated",
     "provider_credential_expiring",
+    "provider_portal_access_ready",
+    "provider_portal_access_failed",
   ]) {
     assert.equal(
       resolveNotificationTarget(
@@ -50,7 +52,49 @@ test("provider application notifications open the applicant and service workflow
       },
       "provider",
     ),
+    "/onboarding/individual",
+  );
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_application_approved",
+        metadata: {
+          entity_type: "provider_application",
+          portal_access: "active",
+        },
+        data: {},
+      },
+      "provider",
+    ),
     "/admin/services/create",
+  );
+});
+
+test("provider portal notifications open the provider or Platform review workflow", () => {
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_portal_access_ready",
+        metadata: { entity_type: "provider_application", application_id: "app-1" },
+        data: {},
+      },
+      "provider",
+    ),
+    "/onboarding/individual",
+  );
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_portal_access_failed",
+        metadata: { entity_type: "provider_application", application_id: "app-1" },
+        data: {},
+      },
+      "platform",
+    ),
+    "/physician-applications/app-1",
   );
 });
 
@@ -81,6 +125,54 @@ test("queued provider applications open the Platform Admin review detail", () =>
       "platform",
     ),
     null,
+  );
+});
+
+test("provider expiry reminders open the Platform Admin review queue or application", () => {
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_credential_expiring",
+        metadata: {
+          entity_type: "provider_application",
+          application_id: "app-1",
+        },
+        data: {},
+      },
+      "platform",
+    ),
+    "/physician-applications/app-1",
+  );
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_credential_expiring",
+        metadata: { entity_type: "provider_application" },
+        data: {},
+      },
+      "platform",
+    ),
+    "/physician-applications",
+  );
+});
+
+test("admin-specific provider expiry reminders open the Platform Admin application", () => {
+  assert.equal(
+    resolveNotificationTarget(
+      {
+        notification_type: "automatic",
+        category: "provider_credential_expiring_admin",
+        metadata: {
+          entity_type: "provider_application",
+          application_id: "app-1",
+        },
+        data: {},
+      },
+      "platform",
+    ),
+    "/physician-applications/app-1",
   );
 });
 test("Event notification targets use the Event metadata ID", () => {
@@ -250,6 +342,25 @@ test("notification reasons read reviewer notes from last_admin_notes and admin_n
   assert.equal(
     notificationReason({ data: { last_admin_notes: "Add captions" }, body: "Add captions were requested" }),
     null,
+  );
+});
+
+test("notification reasons include provider review and suspension metadata safely", () => {
+  assert.equal(
+    notificationReason({
+      data: { review_reason: "PAN card image is blurry." },
+      metadata: {},
+      body: "Application changes requested",
+    }),
+    "PAN card image is blurry.",
+  );
+  assert.equal(
+    notificationReason({
+      data: {},
+      metadata: { suspension_reason: "Credential expired." },
+      body: "Provider suspended",
+    }),
+    "Credential expired.",
   );
 });
 

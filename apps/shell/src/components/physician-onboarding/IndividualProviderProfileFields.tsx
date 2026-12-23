@@ -1,7 +1,14 @@
 "use client";
 
 import { useTranslation } from "react-i18next";
-import { createDraftCountryChangePatch } from "@ihp/physician-onboarding/form";
+import {
+  createDraftCountryChangePatch,
+  createDraftProfessionChangePatch,
+  isValidEmailAddress,
+  isValidLinkedInProfileUrl,
+  MAX_PROVIDER_BIO_LENGTH,
+  MAX_PROVIDER_YEARS_EXPERIENCE,
+} from "@ihp/physician-onboarding/form";
 import type {
   CountryRule,
   PhysicianApplicationDraftInput,
@@ -43,7 +50,9 @@ export function IndividualProviderProfileFields({
             required
             disabled={locked || professions.length === 0}
             value={form.profession ?? ""}
-            onChange={(event) => onPatch({ profession: event.target.value })}
+            onChange={(event) =>
+              onPatch(createDraftProfessionChangePatch(event.target.value))
+            }
             className={inputClass}
           >
             <option value="">{t("applicant.placeholders.selectProfession")}</option>
@@ -118,13 +127,34 @@ export function IndividualProviderProfileFields({
             <input
               type={type}
               required={field !== "linkedin_url"}
+              aria-describedby={
+                field === "linkedin_url"
+                  ? "linkedin-profile-help"
+                  : undefined
+              }
               disabled={locked}
               placeholder={t(`applicant.placeholders.${label}`)}
               value={String(form[field] ?? "")}
               onChange={(event) => onPatch({ [field]: event.target.value })}
               className={inputClass}
             />
-            <span className="mt-1 block text-xs font-normal text-[#52736a]">
+            {field === "linkedin_url" &&
+            form.linkedin_url?.trim() &&
+            !isValidLinkedInProfileUrl(form.linkedin_url) ? (
+              <span role="alert" className="mt-1 block text-xs font-normal text-red-700">
+                {t("applicant.invalidLinkedinProfile")}
+              </span>
+            ) : field === "email" &&
+            form.email?.trim() &&
+            !isValidEmailAddress(form.email) ? (
+              <span role="alert" className="mt-1 block text-xs font-normal text-red-700">
+                {t("validation.invalid", { field: t("applicant.email") })}
+              </span>
+            ) : null}
+            <span
+              id={field === "linkedin_url" ? "linkedin-profile-help" : undefined}
+              className="mt-1 block text-xs font-normal text-[#52736a]"
+            >
               {t(`applicant.help.${label}`)}
             </span>
           </label>
@@ -134,6 +164,8 @@ export function IndividualProviderProfileFields({
           <input
             type="number"
             min={0}
+            max={MAX_PROVIDER_YEARS_EXPERIENCE}
+            step={1}
             required
             disabled={locked}
             placeholder={t("applicant.placeholders.yearsExperience")}
@@ -148,6 +180,14 @@ export function IndividualProviderProfileFields({
             }
             className={inputClass}
           />
+          {form.years_experience !== undefined &&
+          (!Number.isInteger(form.years_experience) ||
+            form.years_experience < 0 ||
+            form.years_experience > MAX_PROVIDER_YEARS_EXPERIENCE) ? (
+            <span role="alert" className="mt-1 block text-xs font-normal text-red-700">
+              {t("applicant.invalidYearsExperience")}
+            </span>
+          ) : null}
           <span className="mt-1 block text-xs font-normal text-[#52736a]">
             {t("applicant.help.yearsExperience")}
           </span>
@@ -156,6 +196,7 @@ export function IndividualProviderProfileFields({
           {t("applicant.bio")} <span aria-hidden="true">*</span>
           <textarea
             rows={3}
+            maxLength={MAX_PROVIDER_BIO_LENGTH}
             required
             disabled={locked}
             placeholder={t("applicant.placeholders.bio")}
@@ -163,8 +204,11 @@ export function IndividualProviderProfileFields({
             onChange={(event) => onPatch({ bio: event.target.value })}
             className={inputClass}
           />
-          <span className="mt-1 block text-xs font-normal text-[#52736a]">
-            {t("applicant.help.bio")}
+          <span className="mt-1 flex items-center justify-between text-xs font-normal text-[#52736a]">
+            <span>{t("applicant.help.bio")}</span>
+            <span aria-live="polite">
+              {(form.bio?.length ?? 0).toLocaleString()} / {MAX_PROVIDER_BIO_LENGTH.toLocaleString()}
+            </span>
           </span>
         </label>
       </section>

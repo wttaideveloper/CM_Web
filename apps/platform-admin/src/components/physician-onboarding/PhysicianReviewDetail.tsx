@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ConfirmationDialog, DateCell, ShortId, StatusPill } from "@ihp/ui";
+import { ConfirmationDialog, ShortId, StatusPill } from "@ihp/ui";
 import {
   physicianQueryKeys,
   platformAdminPhysicianService,
@@ -13,12 +13,14 @@ import {
 import { getSafeLinkedInProfileUrl } from "@ihp/physician-onboarding/form";
 import type {
   DecisionAction,
+  FieldError,
   PhysicianApplication,
 } from "@ihp/physician-onboarding/types";
 import { PhysicianApplicationSummary } from "./PhysicianApplicationSummary";
 import { PhysicianDocumentsPanel } from "./PhysicianDocumentsPanel";
 import { PhysicianVerificationPanel } from "./PhysicianVerificationPanel";
 import { ProviderPortalAccessPanel } from "./ProviderPortalAccessPanel";
+import { ProviderApplicationAuditPanel } from "./ProviderApplicationAuditPanel";
 
 /** Loads one applicant and coordinates the review, verification, and decision panels. */
 export function PhysicianReviewDetail({ applicationId }: { applicationId: string }) {
@@ -83,11 +85,10 @@ export function PhysicianReviewDetail({ applicationId }: { applicationId: string
         key={`${app.id}-${Boolean(app.identity_verified)}-${Boolean(app.credentials_verified)}`}
         app={app}
       />
-      <HistoryPanel history={app.history} />
+      <ProviderApplicationAuditPanel applicationId={app.id} />
     </div>
   );
 }
-
 function DecisionPanel({ app }: { app: PhysicianApplication }) {
   const { t } = useTranslation("physicianOnboarding");
   const queryClient = useQueryClient();
@@ -100,6 +101,8 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
   const [credentialsVerified, setCredentialsVerified] = useState(Boolean(app.credentials_verified));
   const [note, setNote] = useState("");
   const [reason, setReason] = useState("");
+  const [notificationReason, setNotificationReason] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [pendingAction, setPendingAction] = useState<DecisionAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -118,7 +121,23 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
 
   const mapError = (caught: unknown) => {
     if (!(caught instanceof PhysicianServiceError)) return t("errors.generic");
+    if (
+      [
+        "VERIFICATION_REQUIRED",
+        "VERIFICATION_FEE_REQUIRED",
+        "APPLICATION_NO_LONGER_VALID",
+      ].includes(caught.code) &&
+      caught.message.trim()
+    ) {
+      return caught.message;
+    }
     return t(`errors.${caught.code}`, { defaultValue: caught.message || t("errors.generic") });
+  };
+  const handleMutationError = (caught: unknown) => {
+    setError(mapError(caught));
+    setFieldErrors(
+      caught instanceof PhysicianServiceError ? caught.errors ?? [] : [],
+    );
   };
   const verifyMutation = useMutation({
     mutationFn: () => platformAdminPhysicianService.verifyApplication(app.id, {
@@ -129,26 +148,51 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
     onSuccess: (updated) => {
       queryClient.setQueryData(physicianQueryKeys.applicationDetail(app.id), updated);
       setError(null);
+      setFieldErrors([]);
       setNotice(t("review.checkpointsSaved"));
     },
-    onError: (caught) => setError(mapError(caught)),
+    onError: handleMutationError,
   });
   const decisionMutation = useMutation({
     mutationFn: (action: DecisionAction) => {
       if (action === "approve") return platformAdminPhysicianService.approveApplication(app.id, note);
-      if (action === "request_changes") return platformAdminPhysicianService.requestChanges(app.id, reason);
-      if (action === "reject") return platformAdminPhysicianService.rejectApplication(app.id, reason);
-      if (action === "suspend") return platformAdminPhysicianService.suspendProvider(app.id, reason);
-      return platformAdminPhysicianService.reinstateProvider(app.id, note);
+      if (action === "request_changes") {
+        return platformAdminPhysicianService.requestChanges(
+          app.id,
+          reason,
+          notificationReason,
+        );
+      }
+      if (action === "reject") {
+        return platformAdminPhysicianService.rejectApplication(
+          app.id,
+          reason,
+          notificationReason,
+        );
+      }
+      if (action === "suspend") {
+        return platformAdminPhysicianService.suspendProvider(
+          app.id,
+          reason,
+          notificationReason,
+        );
+      }
+      return platformAdminPhysicianService.reinstateProvider(
+        app.id,
+        reason.trim() || undefined,
+      );
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, action) => {
       queryClient.setQueryData(physicianQueryKeys.applicationDetail(app.id), updated);
       void queryClient.invalidateQueries({ queryKey: ["physician-applications"] });
       setPendingAction(null);
       setError(null);
-      setNotice(null);
+      setFieldErrors([]);
+      setReason("");
+      setNotificationReason("");
+      setNotice(t(`review.actionSuccess.${action}`));
     },
-    onError: (caught) => setError(mapError(caught)),
+    onError: handleMutationError,
   });
 
   const feeRequiresApproval =
@@ -167,11 +211,21 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
 
   const requestAction = (action: DecisionAction) => {
     if (decisionPending || (action === "approve" && approvalBlocked)) return;
+    setFieldErrors([]);
     if (["request_changes", "reject", "suspend"].includes(action) && reason.trim().length < 3) {
       setError(t("errors.reasonRequired"));
       return;
     }
+    if (
+      ["request_changes", "reject", "suspend"].includes(action) &&
+      notificationReason.trim().length > 0 &&
+      notificationReason.trim().length < 3
+    ) {
+      setError(t("errors.notificationReasonTooShort"));
+      return;
+    }
     setError(null);
+    setFieldErrors([]);
     setNotice(null);
     setPendingAction(action);
   };
@@ -179,6 +233,19 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
   return (
     <div className="space-y-4">
       {error && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
+      {fieldErrors.length > 0 ? (
+        <ul
+          role="alert"
+          className="list-disc space-y-1 rounded-2xl border border-red-200 bg-red-50 p-4 pl-9 text-sm text-red-700"
+        >
+          {fieldErrors.map((fieldError, index) => (
+            <li key={`${fieldError.field}-${index}`}>
+              <span className="font-semibold">{fieldError.field}:</span>{" "}
+              {fieldError.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {notice && <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{notice}</div>}
       {verificationQuery.isError ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
@@ -203,7 +270,7 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
             <input
               type="checkbox"
               checked={identityVerified}
-              disabled={verifyMutation.isPending}
+              disabled={!reviewable || verifyMutation.isPending}
               onChange={(event) => setIdentityVerified(event.target.checked)}
             />
             {t("review.identityVerified")}
@@ -217,7 +284,7 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
             <input
               type="checkbox"
               checked={credentialsVerified}
-              disabled={verifyMutation.isPending}
+              disabled={!reviewable || verifyMutation.isPending}
               onChange={(event) => setCredentialsVerified(event.target.checked)}
             />
             {t("review.credentialsVerified")}
@@ -232,7 +299,7 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
             id="decision-note"
             placeholder={t("review.placeholders.note")}
             value={note}
-            disabled={verifyMutation.isPending}
+            disabled={!reviewable || verifyMutation.isPending}
             onChange={(event) => setNote(event.target.value)}
             className="mt-1 w-full rounded-xl border border-[#e1ebe6] px-3 py-2"
           />
@@ -240,26 +307,30 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
             {t("review.help.note")}
           </span>
         </label>
-        <div className="space-y-1">
-          <button
-            type="button"
-            disabled={decisionPending}
-            onClick={() => verifyMutation.mutate()}
-            className="rounded-xl border border-[#d8e4df] bg-white px-4 py-2 text-sm font-semibold text-[#06201c] transition hover:border-[#9cc9b6] hover:bg-[#f4faf7] disabled:opacity-50"
-          >
-            {t("review.saveCheckpoints")}
-          </button>
-          <p className="text-xs text-[#52736a]">
-            {t("review.help.saveCheckpoints")}
-          </p>
-        </div>
+        {reviewable ? (
+          <div className="space-y-1">
+            <button
+              type="button"
+              disabled={decisionPending}
+              onClick={() => {
+                if (!decisionPending) verifyMutation.mutate();
+              }}
+              className="rounded-xl border border-[#d8e4df] bg-white px-4 py-2 text-sm font-semibold text-[#06201c] transition hover:border-[#9cc9b6] hover:bg-[#f4faf7] disabled:opacity-50"
+            >
+              {t("review.saveCheckpoints")}
+            </button>
+            <p className="text-xs text-[#52736a]">
+              {t("review.help.saveCheckpoints")}
+            </p>
+          </div>
+        ) : null}
       </section>
       <section className="space-y-3 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6">
         <div>
           <h2 className="font-semibold">{t("review.decisionTitle")}</h2>
           <p className="text-xs text-[#52736a]">{t("review.help.decisionTitle")}</p>
         </div>
-        {availableActions.some((action) => action !== "reinstate") ? (
+        {availableActions.length > 0 ? (
           <label
             className="block text-xs text-[#52736a]"
             htmlFor="decision-reason"
@@ -272,16 +343,48 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
             ) : null}
             <textarea
               id="decision-reason"
-              placeholder={t("review.placeholders.reason")}
+              placeholder={t(
+                availableActions.includes("reinstate")
+                  ? "review.placeholders.reinstateReason"
+                  : "review.placeholders.reason",
+              )}
               value={reason}
               disabled={decisionMutation.isPending}
               aria-required={reasonRequired || undefined}
               onChange={(event) => setReason(event.target.value)}
               rows={3}
+              maxLength={2000}
               className="mt-1 w-full rounded-xl border border-[#e1ebe6] px-3 py-2"
             />
             <span className="mt-1 block text-xs text-[#52736a]">
-              {t("review.help.reason")}
+              {t(
+                availableActions.includes("reinstate")
+                  ? "review.help.reinstateReason"
+                  : "review.help.reason",
+              )}
+            </span>
+          </label>
+        ) : null}
+        {availableActions.some((action) =>
+          ["request_changes", "reject", "suspend"].includes(action),
+        ) ? (
+          <label
+            className="block text-xs text-[#52736a]"
+            htmlFor="notification-reason"
+          >
+            {t("review.notificationReason")}
+            <textarea
+              id="notification-reason"
+              placeholder={t("review.placeholders.notificationReason")}
+              value={notificationReason}
+              disabled={decisionMutation.isPending}
+              onChange={(event) => setNotificationReason(event.target.value)}
+              rows={2}
+              maxLength={300}
+              className="mt-1 w-full rounded-xl border border-[#e1ebe6] px-3 py-2"
+            />
+            <span className="mt-1 block text-xs text-[#52736a]">
+              {t("review.help.notificationReason")}
             </span>
           </label>
         ) : null}
@@ -337,8 +440,6 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
               <button
                 type="button"
                 disabled={
-                  !app.identity_verified ||
-                  !app.credentials_verified ||
                   decisionPending ||
                   approvalBlocked
                 }
@@ -407,29 +508,5 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
         }}
       />
     </div>
-  );
-}
-
-function HistoryPanel({ history }: { history: PhysicianApplication["history"] }) {
-  const { t } = useTranslation("physicianOnboarding");
-  return (
-    <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6">
-      <h2 className="mb-3 font-semibold">{t("review.timelineTitle")}</h2>
-      {history.length === 0 ? (
-        <p className="text-sm text-[#52736a]">{t("review.timelineEmpty")}</p>
-      ) : (
-        <ol className="space-y-3 border-l-2 border-[#e1ebe6] pl-4 text-sm">
-          {history.map((entry, index) => (
-            <li key={`${entry.created_at}-${index}`}>
-              <div className="font-medium">{entry.action} · <span className="text-[#52736a]">{entry.actor_role}</span></div>
-              {entry.note && <p className="text-[#52736a]">{entry.note}</p>}
-              <p className="text-xs text-[#52736a]">
-                <DateCell value={entry.created_at} />
-              </p>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
   );
 }

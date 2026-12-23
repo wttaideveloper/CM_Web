@@ -31,6 +31,28 @@ const MAX_PATTERN_LENGTH = 256;
 const MAX_SEGMENTS = 12;
 const MAX_SEGMENT_LENGTH = 64;
 
+/** Returns whether a pattern uses syntax with matching Python and JavaScript behavior. */
+export function isPortablePersonalIdPattern(pattern: string): boolean {
+  if (pattern.includes("(?P")) return false;
+
+  for (let index = 0; index < pattern.length; index += 1) {
+    if (pattern[index] !== "\\") continue;
+
+    let end = index + 1;
+    while (pattern[end] === "\\") end += 1;
+    const backslashCount = end - index;
+    if (
+      backslashCount % 2 === 1 &&
+      ["A", "Z", "z"].includes(pattern[end] ?? "")
+    ) {
+      return false;
+    }
+    index = end - 1;
+  }
+
+  return true;
+}
+
 /** Builds the backend-compatible regex for guided personal-ID format segments. */
 export function buildPersonalIdPattern(
   segments: readonly PersonalIdPatternSegment[],
@@ -105,7 +127,13 @@ export function parsePersonalIdPattern(
 
 /** Checks regex syntax and enforces a bounded pattern length before saving. */
 export function isValidPersonalIdPattern(pattern: string): boolean {
-  if (!pattern || pattern.length > MAX_PATTERN_LENGTH) return false;
+  if (
+    !pattern ||
+    pattern.length > MAX_PATTERN_LENGTH ||
+    !isPortablePersonalIdPattern(pattern)
+  ) {
+    return false;
+  }
   try {
     new RegExp(`^(?:${pattern})$`);
     return true;
