@@ -2,6 +2,7 @@ import { authenticatedFetch } from "@ihp/auth";
 
 const READINESS_BASE = "/api/platform-super-admin/integrations";
 const DEFAULT_CONNECTION_COUNT = 0;
+export const PLATFORM_INTEGRATION_READINESS_QUERY_KEY = ["platform", "integrations", "readiness"] as const;
 
 export const INTEGRATION_READINESS_KEYS = [
   "zoom",

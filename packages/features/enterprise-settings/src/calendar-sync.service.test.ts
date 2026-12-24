@@ -54,6 +54,8 @@ describe("Calendar Sync service", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/calendar-sync/settings", expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ calendar_id: null }) }));
     await connectCalendarProvider("google").catch(() => undefined);
     expect(fetchMock).toHaveBeenLastCalledWith("/api/v1/calendar-sync/connect/google", expect.objectContaining({ method: "POST" }));
+    await connectCalendarProvider("microsoft").catch(() => undefined);
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/v1/calendar-sync/connect/microsoft", expect.objectContaining({ method: "POST" }));
   });
 
   it("passes documented resync parameters and normalizes GET responses", async () => {

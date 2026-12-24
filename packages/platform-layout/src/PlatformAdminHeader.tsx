@@ -16,7 +16,7 @@ type SettingsMenuItem = { key: string; href?: string; disabled?: boolean };
 const settingsItems: readonly SettingsMenuItem[] = [
   { key: "settingsMenu.accountSettings", href: "/account-settings" },
   { key: "settingsMenu.buildingPages", href: "/building-pages", disabled: true },
-  { key: "settingsMenu.integrations", href: "/integrations", disabled: true },
+  { key: "settingsMenu.integrations", href: "/integrations" },
 ];
 
 function BellIcon() {
