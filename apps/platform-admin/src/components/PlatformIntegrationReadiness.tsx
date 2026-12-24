@@ -5,24 +5,24 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getPlatformIntegrationReadiness,
   INTEGRATION_READINESS_KEYS,
+  PLATFORM_INTEGRATION_READINESS_QUERY_KEY,
   platformIntegrationReadinessErrorMessage,
   type PlatformIntegrationReadiness,
   type PlatformIntegrationReadinessItem,
-} from "@/lib/platform-integration-readiness";
+} from "../lib/platform-integration-readiness";
 
-const READINESS_QUERY_KEY = ["platform", "integrations", "readiness"] as const;
 const LABELS: Record<(typeof INTEGRATION_READINESS_KEYS)[number], string> = {
   zoom: "Zoom",
   google_meet: "Google Meet",
   teams: "Microsoft Teams",
   google_calendar: "Google Calendar",
-  outlook_calendar: "Outlook Calendar",
+  outlook_calendar: "Microsoft Outlook Calendar",
 };
 
 /** Renders the read-only provider configuration report without implying live connectivity. */
-export default function PlatformIntegrationReadiness() {
+export default function PlatformIntegrationReadiness({ variant = "full" }: { variant?: "full" | "providers" }) {
   const query = useQuery({
-    queryKey: READINESS_QUERY_KEY,
+    queryKey: PLATFORM_INTEGRATION_READINESS_QUERY_KEY,
     queryFn: ({ signal }) => getPlatformIntegrationReadiness(signal),
     staleTime: 30_000,
     retry: 1,
@@ -34,7 +34,7 @@ export default function PlatformIntegrationReadiness() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#52736a]">Platform configuration</p>
-          <h2 id="integration-readiness-title" className="mt-1 text-lg font-bold text-[#06201c]">Integration Readiness</h2>
+          <h2 id="integration-readiness-title" className="mt-1 text-lg font-bold text-[#06201c]">{variant === "providers" ? "Provider readiness" : "Integration Readiness"}</h2>
           <p className="mt-1 max-w-3xl text-sm text-[#52736a]">Read-only server configuration checks for calendar and meeting providers. Configuration does not prove a live provider connection.</p>
         </div>
         <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} className="rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-50">
@@ -44,7 +44,7 @@ export default function PlatformIntegrationReadiness() {
 
       {query.isPending ? <ReadinessLoadingState /> : null}
       {query.isError ? <ReadinessErrorState message={platformIntegrationReadinessErrorMessage(query.error)} onRetry={() => void query.refetch()} busy={query.isFetching} /> : null}
-      {query.data ? <ReadinessContent readiness={query.data} refreshing={query.isFetching} /> : null}
+      {query.data ? <ReadinessContent readiness={query.data} refreshing={query.isFetching} variant={variant} /> : null}
     </section>
   );
 }
@@ -57,19 +57,20 @@ function ReadinessErrorState({ message, onRetry, busy }: { message: string; onRe
   return <div role="alert" className="mt-5 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-4 text-sm text-[#8f3b2f]"><p>{message}</p><button type="button" onClick={onRetry} disabled={busy} className="mt-3 rounded-full border border-[#d8a7a0] px-4 py-2 font-semibold disabled:opacity-50">Retry</button></div>;
 }
 
-function ReadinessContent({ readiness, refreshing }: { readiness: PlatformIntegrationReadiness; refreshing: boolean }) {
+function ReadinessContent({ readiness, refreshing, variant }: { readiness: PlatformIntegrationReadiness; refreshing: boolean; variant: "full" | "providers" }) {
   const items = new Map(readiness.items.map((item) => [item.key, item]));
   return <div className="mt-5 space-y-4">
     {refreshing ? <p role="status" className="text-xs text-[#7f9d94]">Refreshing Integration Readiness…</p> : null}
+    {readiness.items.length === 0 ? <p className="rounded-xl border border-dashed border-[#cfe0d8] bg-[#f9fcfa] px-4 py-5 text-sm text-[#52736a]">The readiness service returned no provider records.</p> : null}
     <div className="grid gap-4 lg:grid-cols-2">
-      {INTEGRATION_READINESS_KEYS.map((key) => <IntegrationReadinessCard key={key} item={items.get(key)} />)}
+      {INTEGRATION_READINESS_KEYS.map((key) => <IntegrationReadinessCard key={key} item={items.get(key)} compact={variant === "providers"} />)}
     </div>
-    <SharedReadinessCard shared={readiness.shared} />
+    {variant === "full" ? <SharedReadinessCard shared={readiness.shared} /> : null}
     <p className="rounded-xl border border-[#e8d9a8] bg-[#fffaf0] px-4 py-3 text-xs leading-5 text-[#805900]">{readiness.note}</p>
   </div>;
 }
 
-function IntegrationReadinessCard({ item }: { item: PlatformIntegrationReadinessItem | undefined }) {
+function IntegrationReadinessCard({ item, compact }: { item: PlatformIntegrationReadinessItem | undefined; compact: boolean }) {
   if (!item) return <article className="rounded-xl border border-dashed border-[#d7e5df] p-4"><h3 className="font-bold text-[#06201c]">Integration not returned</h3><p className="mt-1 text-sm text-[#52736a]">The Backend did not return this provider in the readiness report.</p></article>;
   return <article className="rounded-xl border border-[#e1ebe6] p-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-[#06201c]">{LABELS[item.key]}</h3><p className="mt-1 text-xs text-[#7f9d94]">{item.feature === "meeting" ? "Meeting provider" : "Calendar provider"} · {item.provider}</p></div><StatusBadge label={item.configured ? "Configured" : "Not configured"} tone={item.configured ? "good" : "warning"} /></div>
@@ -82,8 +83,8 @@ function IntegrationReadinessCard({ item }: { item: PlatformIntegrationReadiness
       <ReadinessRow label="Redirect base" value={item.redirect_base_source} />
     </dl>
     <ReadinessList label="Missing environment settings" values={item.missing_settings} emptyLabel="None reported" />
-    <ReadinessList label="Required OAuth scopes" values={item.scopes} emptyLabel="None reported" />
-    <div className="mt-3 rounded-lg bg-[#f9fcfa] p-3 text-xs"><p className="font-bold text-[#31594d]">OAuth callback URL</p><p className="mt-1 break-all text-[#52736a]">{item.redirect_uri}</p></div>
+    {!compact ? <ReadinessList label="Required OAuth scopes" values={item.scopes} emptyLabel="None reported" /> : null}
+    {!compact ? <div className="mt-3 rounded-lg bg-[#f9fcfa] p-3 text-xs"><p className="font-bold text-[#31594d]">OAuth callback URL</p><p className="mt-1 break-all text-[#52736a]">{item.redirect_uri}</p></div> : null}
     {item.warnings.length ? <ReadinessList label="Warnings" values={item.warnings} warning /> : null}
   </article>;
 }
@@ -97,7 +98,7 @@ function ReadinessRow({ label, value }: { label: string; value: string }) {
 }
 
 function ReadinessList({ label, values, emptyLabel = "", warning = false }: { label: string; values: readonly string[]; emptyLabel?: string; warning?: boolean }) {
-  return <div className={`mt-3 rounded-lg p-3 text-xs ${warning ? "bg-[#fffaf0] text-[#805900]" : "bg-[#f9fcfa] text-[#52736a]"}`}><p className="font-bold">{label}</p>{values.length ? <ul className="mt-1 list-disc space-y-1 pl-4">{values.map((value) => <li key={value}>{value}</li>)}</ul> : <p className="mt-1">{emptyLabel}</p>}</div>;
+  return <div className={`mt-3 rounded-lg p-3 text-xs ${warning ? "bg-[#fffaf0] text-[#805900]" : "bg-[#f9fcfa] text-[#52736a]"}`}><p className="font-bold">{label}</p>{values.length ? <ul className="mt-1 list-disc space-y-1 pl-4">{values.map((value) => <li key={value} className="break-words [overflow-wrap:anywhere]">{value}</li>)}</ul> : <p className="mt-1">{emptyLabel}</p>}</div>;
 }
 
 function StatusBadge({ label, tone }: { label: string; tone: "good" | "warning" }) {

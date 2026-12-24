@@ -4,23 +4,28 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   getPlatformMeetingProviders,
+  PLATFORM_MEETING_PROVIDERS_QUERY_KEY,
   platformMeetingProviderErrorMessage,
   type PlatformMeetingProviderItem,
   updatePlatformMeetingProvider,
-} from "@/lib/platform-meeting-providers";
+} from "../lib/platform-meeting-providers";
+import { PLATFORM_INTEGRATION_READINESS_QUERY_KEY } from "../lib/platform-integration-readiness";
 import {
   confirmDisablePlatformMeetingProvider,
-} from "@/lib/platform-meeting-provider-controls";
-
-const PROVIDERS_QUERY_KEY = ["platform", "meeting-providers"] as const;
+} from "../lib/platform-meeting-provider-controls";
 
 /** Renders Super Admin platform availability controls without exposing Enterprise OAuth state. */
 export default function PlatformMeetingProvidersPanel() {
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey: PROVIDERS_QUERY_KEY, queryFn: ({ signal }) => getPlatformMeetingProviders(signal), staleTime: 15_000, retry: false });
+  const query = useQuery({ queryKey: PLATFORM_MEETING_PROVIDERS_QUERY_KEY, queryFn: ({ signal }) => getPlatformMeetingProviders(signal), staleTime: 15_000, retry: false });
   const mutation = useMutation({
     mutationFn: ({ provider, enabled }: { provider: PlatformMeetingProviderItem["provider"]; enabled: boolean }) => updatePlatformMeetingProvider(provider, enabled),
-    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: PROVIDERS_QUERY_KEY }); },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: PLATFORM_MEETING_PROVIDERS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: PLATFORM_INTEGRATION_READINESS_QUERY_KEY }),
+      ]);
+    },
   });
 
   const toggleProvider = (provider: PlatformMeetingProviderItem) => {
@@ -44,10 +49,10 @@ export default function PlatformMeetingProvidersPanel() {
 
 function ProviderCard({ provider, pending, onToggle }: { provider: PlatformMeetingProviderItem; pending: boolean; onToggle: () => void }) {
   const unavailable = !provider.configured;
-  return <article className="rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
-    <div className="flex items-start justify-between gap-3"><div><h3 className="font-bold text-[#06201c]">{provider.label}</h3><p className="mt-1 text-xs font-semibold uppercase tracking-[0.08em] text-[#7f9d94]">{provider.provider}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${provider.enabled ? "bg-[#e8f6ee] text-[#16825b]" : "bg-[#f1f4f3] text-[#52736a]"}`}>{provider.enabled ? "Enabled" : "Disabled"}</span></div>
+  return <article className="flex h-full flex-col rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
+    <div className="flex-1"><div className="flex items-start justify-between gap-3"><div><h3 className="font-bold text-[#06201c]">{provider.label}</h3><p className="mt-1 text-xs font-semibold uppercase tracking-[0.08em] text-[#7f9d94]">{provider.provider}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${provider.enabled ? "bg-[#e8f6ee] text-[#16825b]" : "bg-[#f1f4f3] text-[#52736a]"}`}>{provider.enabled ? "Enabled" : "Disabled"}</span></div>
     <dl className="mt-4 space-y-2 text-sm"><div className="flex justify-between gap-3"><dt className="text-[#52736a]">Backend configuration</dt><dd className="font-semibold text-[#06201c]">{provider.configured ? "Configured" : "Not configured"}</dd></div><div className="flex justify-between gap-3"><dt className="text-[#52736a]">Connected businesses</dt><dd className="font-semibold text-[#06201c]">{provider.connected_businesses.toLocaleString("en-US")}</dd></div></dl>
-    <p className="mt-4 text-xs leading-5 text-[#52736a]">{provider.enabled ? "Disabling prevents new business connections and new meeting generation. Existing generated links continue working." : unavailable ? "The provider is not configured; enabling availability does not make it connectable until backend credentials exist." : "Businesses may connect this provider and eligible new meetings may use it."}</p>
+    <p className="mt-4 text-xs leading-5 text-[#52736a]">{provider.enabled ? "Disabling prevents new business connections and new meeting generation. Existing generated links continue working." : unavailable ? "The provider is not configured; enabling availability does not make it connectable until backend credentials exist." : "Businesses may connect this provider and eligible new meetings may use it."}</p></div>
     <button type="button" onClick={onToggle} disabled={pending} className="mt-4 h-10 rounded-full border border-[#1f6a58] px-4 text-sm font-bold text-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-50">{pending ? "Saving..." : provider.enabled ? "Disable provider" : "Enable provider"}</button>
   </article>;
 }

@@ -1,6 +1,7 @@
 import { authenticatedFetch } from "@ihp/auth";
 
 export const PLATFORM_MEETING_PROVIDERS = ["zoom", "google_meet", "teams"] as const;
+export const PLATFORM_MEETING_PROVIDERS_QUERY_KEY = ["platform", "meeting-providers"] as const;
 export type PlatformMeetingProvider = (typeof PLATFORM_MEETING_PROVIDERS)[number];
 
 export type PlatformMeetingProviderItem = {
