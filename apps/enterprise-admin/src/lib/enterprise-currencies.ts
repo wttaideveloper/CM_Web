@@ -1,4 +1,4 @@
-import type { CurrencyResponse, EnterpriseCurrencySettings } from "@ihp/commerce";
+import { CommerceApiError, type CurrencyResponse, type EnterpriseCurrencySettings } from "@ihp/commerce";
 
 export const ENTERPRISE_SUPPORTED_CURRENCY_QUERY_KEY = ["enterprise-commerce", "currencies", "supported"] as const;
 
@@ -31,4 +31,15 @@ export function assertEnterpriseCurrencyScope(
     throw new Error("Currency settings did not match the authenticated enterprise and tenant.");
   }
   return settings;
+}
+
+/** Maps exact currency endpoint failures to the Finance locale's actionable messages. */
+export function getEnterpriseCurrencyErrorKey(
+  error: unknown,
+): "currencyNotAllowed" | "inactiveCurrencyRequest" | "currencySettingsNotFound" | "paymentCurrencySaveFailed" {
+  if (!(error instanceof CommerceApiError)) return "paymentCurrencySaveFailed";
+  if (error.errorDetail?.code === "CURRENCY_NOT_ALLOWED") return "currencyNotAllowed";
+  if (error.status === 404) return "currencySettingsNotFound";
+  if (error.status === 422 || /currency/i.test(error.message)) return "inactiveCurrencyRequest";
+  return "paymentCurrencySaveFailed";
 }

@@ -242,6 +242,8 @@ export default function ServiceCreateScreen({
     isEnterpriseAdmin && Boolean(providerOptionsLoader),
   );
   const [providerOptionsLoadFailed, setProviderOptionsLoadFailed] = useState(false);
+  const [providerOptionsErrorCode, setProviderOptionsErrorCode] = useState<string | null>(null);
+  const [providerOptionsRetryCount, setProviderOptionsRetryCount] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -400,36 +402,51 @@ export default function ServiceCreateScreen({
   }, [enterpriseId]);
 
   useEffect(() => {
-    if (!isEnterpriseAdmin || !providerOptionsLoader) {
+    const resolvedEnterpriseId = enterpriseId.trim();
+    if (!isEnterpriseAdmin || !providerOptionsLoader || !resolvedEnterpriseId) {
+      setProviderMembers([]);
+      setProviderOptionsLoadFailed(false);
+      setProviderOptionsErrorCode(null);
+      setProviderUserId("");
+      setProviderName("");
       return;
     }
 
-    let active = true;
+    let cancelled = false;
     setIsLoadingProviders(true);
     setProviderOptionsLoadFailed(false);
+    setProviderOptionsErrorCode(null);
+    setProviderMembers([]);
+    setProviderUserId("");
+    setProviderName("");
 
-    void providerOptionsLoader()
+    void providerOptionsLoader(resolvedEnterpriseId)
       .then((members) => {
-        if (active) {
+        if (!cancelled) {
           setProviderMembers(members);
+          if (members.length === 1 && members[0].businessType === "individual_provider") {
+            setProviderUserId(members[0].userId);
+            setProviderName(members[0].fullName);
+          }
         }
       })
-      .catch(() => {
-        if (active) {
+      .catch((caught: unknown) => {
+        if (!cancelled) {
           setProviderMembers([]);
           setProviderOptionsLoadFailed(true);
+          setProviderOptionsErrorCode(caught instanceof Error ? caught.message : null);
         }
       })
       .finally(() => {
-        if (active) {
+        if (!cancelled) {
           setIsLoadingProviders(false);
         }
       });
 
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [isEnterpriseAdmin, providerOptionsLoader]);
+  }, [isEnterpriseAdmin, providerOptionsLoader, providerOptionsRetryCount, enterpriseId]);
 
   useEffect(() => {
     if (!serviceDurationOptions.includes(duration as (typeof serviceDurationOptions)[number])) {
@@ -870,17 +887,35 @@ export default function ServiceCreateScreen({
                     className={inputClass()}
                   />
                 )}
-                {isEnterpriseAdmin && providerOptionsLoader && !providerUserId && !isLoadingProviders ? (
-                  <p
-                    className="mt-2 text-xs leading-5 text-[#52736a]"
-                    role={providerOptionsLoadFailed ? "alert" : "status"}
-                  >
-                    {providerOptionsLoadFailed
-                      ? t("services.providerOptionsLoadFailed")
-                      : providerMembers.length === 0
+                {isEnterpriseAdmin && providerOptionsLoader && !isLoadingProviders ? (
+                  providerOptionsLoadFailed ? (
+                    <div className="mt-2 text-xs leading-5 text-[#52736a]" role="alert">
+                      <p>{providerOptionsErrorCode === "PROVIDER_SUSPENDED"
+                        ? t("services.providerSuspended")
+                        : providerOptionsErrorCode === "ENTERPRISE_INACTIVE"
+                          ? t("services.enterpriseInactive")
+                          : providerOptionsErrorCode === "PROVIDER_NOT_APPROVED"
+                            ? t("services.providerNotApproved")
+                          : providerOptionsErrorCode === "PROVIDER_CHECK_UNAVAILABLE"
+                            ? t("services.providerCheckUnavailable")
+                            : providerOptionsErrorCode === "PROVIDER_FORBIDDEN"
+                              ? t("services.providerForbidden")
+                              : providerOptionsErrorCode === "ENTERPRISE_NOT_FOUND"
+                                ? t("services.enterpriseNotFound")
+                            : t("services.providerOptionsLoadFailed")}</p>
+                      {providerOptionsErrorCode !== "PROVIDER_SUSPENDED" && providerOptionsErrorCode !== "ENTERPRISE_INACTIVE" && providerOptionsErrorCode !== "PROVIDER_NOT_APPROVED" ? (
+                        <button type="button" onClick={() => setProviderOptionsRetryCount((value) => value + 1)} className="mt-1 font-semibold underline">
+                          {t("services.retryEligibleProviders")}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : !providerUserId ? (
+                    <p className="mt-2 text-xs leading-5 text-[#52736a]" role="status">
+                      {providerMembers.length === 0
                         ? t("services.noEligibleProviders")
                         : t("services.providerAssignmentOptional")}
-                  </p>
+                    </p>
+                  ) : null
                 ) : null}
               </label>
               <label className="block">

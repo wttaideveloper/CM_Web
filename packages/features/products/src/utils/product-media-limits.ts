@@ -1,0 +1,3 @@
+export const MAX_PRODUCT_IMAGES = 10;
+export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_PRODUCT_VIDEO_BYTES = 25 * 1024 * 1024;

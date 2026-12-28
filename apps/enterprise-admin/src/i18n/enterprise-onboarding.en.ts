@@ -8,6 +8,10 @@ const enterpriseOnboardingEnglish = {
   email: "Business email",
   currency: "Base currency",
   optional: "optional",
+  currencyLoading: "Loading active currencies...",
+  currencyLoadFailed: "Active currencies could not be loaded.",
+  currencyFallback: "You can continue without a base currency and set it later.",
+  currencyRetry: "Retry currency list",
   submit: "Create Enterprise",
   submitting: "Creating Enterprise...",
   retry: "Retry resolution",
@@ -35,6 +39,11 @@ const enterpriseOnboardingEnglish = {
     unauthorized: "Your account is not authorized to complete Enterprise setup.",
     unavailable: "Enterprise setup is temporarily unavailable. Please retry shortly.",
     generic: "Enterprise setup could not be completed. Please retry.",
+    ownerRequired: "Only the tenant owner can complete Enterprise setup.",
+    tenantNotActive: "This organization is not active yet. Complete organization approval before continuing.",
+    multipleEnterprises: "Multiple Enterprises are linked to this organization. Contact support before selecting one.",
+    enterpriseDeactivated: "The linked Enterprise is deactivated. Contact support before continuing.",
+    invalidCurrency: "Choose an active supported currency, or leave the base currency unset.",
   },
 } as const;
 

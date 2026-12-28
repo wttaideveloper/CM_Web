@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useTranslation } from "react-i18next";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { getEnterprises, type EnterpriseDto } from "@ihp/enterprises";
@@ -186,7 +188,10 @@ function EmptyState({ filtered, onClear, action }: { filtered: boolean; onClear?
 function mapProductToListItem(
   product: ProductDto,
   enterpriseNameMap: Record<string, string>,
+  requestedDisplayCurrency?: string,
 ): ProductListItem {
+  const displayPriceConverted = product.display_price !== undefined && product.display_price !== null;
+  const displayCurrency = product.display_currency ?? (displayPriceConverted ? requestedDisplayCurrency : undefined);
   const status =
     product.publish_status?.trim().toLowerCase() === "deactivated"
       ? "Deactivated"
@@ -200,11 +205,33 @@ function mapProductToListItem(
     name: product.product_name || "Unnamed Product",
     description: product.product_description || "",
     category: product.product_category || "N/A",
-    price: formatCurrency(product.product_price, product.currency),
+    price: formatCurrency(
+      product.display_price ?? product.product_price,
+      displayPriceConverted
+        ? displayCurrency ?? product.currency
+        : product.currency,
+    ),
+    basePrice: formatCurrency(product.product_price, product.currency),
+    ...(displayCurrency ? { displayCurrency } : {}),
+    ...(requestedDisplayCurrency ? { requestedDisplayCurrency } : {}),
+    displayPriceConverted,
+    ...(product.sale_price !== undefined && product.sale_price !== null
+      ? {
+          salePrice: formatCurrency(
+            product.display_sale_price ?? product.sale_price,
+            product.display_sale_price !== undefined && product.display_sale_price !== null
+              ? product.display_currency ?? requestedDisplayCurrency ?? product.currency
+              : product.currency,
+          ),
+        }
+      : {}),
+    shippingNotice: product.ships_to_you === false,
     image: product.product_images || "",
     status,
     enterprise: enterpriseNameMap[product.enterprise_id] || "N/A",
-    stock: product.stock_quantity !== undefined ? String(product.stock_quantity) : "N/A",
+    stock: product.stock_quantity !== undefined && product.stock_quantity !== null
+      ? String(product.stock_quantity)
+      : "N/A",
     sku: product.sku?.trim() || undefined,
     rating: typeof product.rating === "number" && Number.isFinite(product.rating) ? product.rating : null,
     reviewsCount: typeof product.reviews_count === "number" ? product.reviews_count : undefined,
@@ -220,6 +247,10 @@ export default function ProductsListScreen({
   enterprisesLoader = getEnterprises,
   readOnly = false,
 }: ProductsListScreenProps = {}) {
+  const { t: productT } = useTranslation("productTaxClass");
+  const searchParams = useSearchParams();
+  const requestedDisplayCurrency = searchParams.get("display_currency") ?? undefined;
+  const country = searchParams.get("country") ?? undefined;
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [products, setProducts] = useState<ProductListItem[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -232,7 +263,10 @@ export default function ProductsListScreen({
       setIsLoading(true);
       setError(null);
 
-      const productData = await getProducts();
+      const productData = await getProducts({
+        ...(requestedDisplayCurrency ? { display_currency: requestedDisplayCurrency } : {}),
+        ...(country ? { country } : {}),
+      });
       let enterpriseData: EnterpriseDto[] | { items?: EnterpriseDto[] } | null = [];
 
       try {
@@ -259,6 +293,7 @@ export default function ProductsListScreen({
             enterpriseName
               ? { [product.enterprise_id]: enterpriseName }
               : nextEnterpriseNameMap,
+            requestedDisplayCurrency,
           ),
         ),
       );
@@ -272,7 +307,7 @@ export default function ProductsListScreen({
 
   useEffect(() => {
     void fetchProducts();
-  }, []);
+  }, [country, requestedDisplayCurrency]);
 
   const displayedProducts = products.filter((product) => {
     if (statusFilter !== "all" && product.status !== statusFilter) return false;
@@ -451,10 +486,32 @@ export default function ProductsListScreen({
                         </span>
                       </div>
                       <p className="ml-[46px] text-[11px] font-semibold text-[#805900]">{product.reviewsCount !== undefined && product.reviewsCount > 0 ? `${product.rating?.toFixed(1) ?? "No rating"} ★ (${product.reviewsCount})` : "No ratings yet"}</p>
+                      {product.shippingNotice ? (
+                        <p className="ml-[46px] mt-1 text-[11px] font-semibold text-[#805900]">
+                          {productT("shipping.doesNotShipToCountry")}
+                        </p>
+                      ) : null}
                     </td>
                     <td className="truncate px-3 text-[#52736a]">{product.enterprise}</td>
                     <td className="truncate px-3 text-[#52736a]">{product.category}</td>
-                    <td className="px-3 font-semibold text-[#06201c]">{product.price}</td>
+                    <td className="px-3 font-semibold text-[#06201c]">
+                      <span>{product.price}</span>
+                      {product.requestedDisplayCurrency ? (
+                        <p className="mt-1 text-[10px] font-normal text-[#52736a]">
+                          {product.displayPriceConverted
+                            ? `${productT("price.displayedIn", { currency: product.displayCurrency ?? product.requestedDisplayCurrency })} ${productT("price.basePrice", { price: product.basePrice })}`
+                            : productT("price.conversionUnavailable", {
+                                currency: product.requestedDisplayCurrency,
+                                price: product.basePrice,
+                              })}
+                        </p>
+                      ) : null}
+                      {product.salePrice ? (
+                        <p className="mt-1 text-[10px] font-semibold text-[#52736a]">
+                          {productT("price.salePrice", { price: product.salePrice })}
+                        </p>
+                      ) : null}
+                    </td>
                     <td className="truncate px-3 text-[#52736a]">{product.stock}</td>
                     <td className="truncate px-3 text-[#52736a]">{product.sku ?? "—"}</td>
                     <td className="px-3">
@@ -570,6 +627,11 @@ export default function ProductsListScreen({
                           : "No ratings yet"}
                       </p>
                       <p className="mt-1 truncate text-xs text-[#52736a]">{product.enterprise}</p>
+                      {product.shippingNotice ? (
+                        <p className="mt-1 text-xs font-semibold text-[#805900]">
+                          {productT("shipping.doesNotShipToCountry")}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
 
@@ -589,6 +651,21 @@ export default function ProductsListScreen({
                           {product.status}
                         </span>
                       </div>
+                      {product.requestedDisplayCurrency ? (
+                        <p className="mt-1 text-[10px] text-[#52736a]">
+                          {product.displayPriceConverted
+                            ? `${productT("price.displayedIn", { currency: product.displayCurrency ?? product.requestedDisplayCurrency })} ${productT("price.basePrice", { price: product.basePrice })}`
+                            : productT("price.conversionUnavailable", {
+                                currency: product.requestedDisplayCurrency,
+                                price: product.basePrice,
+                              })}
+                        </p>
+                      ) : null}
+                      {product.salePrice ? (
+                        <p className="mt-1 text-[10px] font-semibold text-[#52736a]">
+                          {productT("price.salePrice", { price: product.salePrice })}
+                        </p>
+                      ) : null}
 
                       <div className="flex shrink-0 items-center gap-1.5 text-[#52736a]">
                         <Link

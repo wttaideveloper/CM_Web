@@ -3,6 +3,8 @@
 import CurrentEnterpriseGuard from "@/components/enterprise/CurrentEnterpriseGuard";
 import { useTenant } from "@/contexts/TenantContext";
 import AppShell from "@/components/layout/AppShell";
+import { loadShellCommerceCountries } from "@/services/commerce-country-options.service";
+import { loadEnterpriseServiceProviderOptions } from "@/services/service-provider-options.service";
 import { ProductCreateScreen } from "@ihp/products";
 
 export default function AdminCreateProductPage() {
@@ -18,6 +20,8 @@ export default function AdminCreateProductPage() {
             enterpriseId={enterpriseId}
             enterpriseName={enterpriseName}
             tenantId={tenantId ?? undefined}
+            providerOptionsLoader={(enterpriseId) => loadEnterpriseServiceProviderOptions(enterpriseId)}
+            countryOptionsLoader={loadShellCommerceCountries}
           />
         </AppShell>
       )}

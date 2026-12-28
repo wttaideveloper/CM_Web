@@ -35,24 +35,40 @@ export interface ClearingEvidenceDraft {
   disputed: boolean;
 }
 
+export type ClearingEvidenceValidationErrorKey =
+  | "clearingReferenceRequired"
+  | "clearingReferenceLength"
+  | "clearingClearedAtRequired"
+  | "clearingClearedAtNotAllowed"
+  | "clearingDateInvalid"
+  | "clearingDateFuture";
+
 /** Returns an empty clearing evidence draft. */
 export function emptyClearingEvidenceDraft(): ClearingEvidenceDraft {
   return { fulfilledAt: "", clearingStatus: "pending", clearedAt: "", source: "bank_statement", reference: "", disputed: false };
 }
 
 /** Validates and normalizes clearing evidence before submission. */
-export function validateClearingEvidenceDraft(draft: ClearingEvidenceDraft): { value: ClearingEvidencePayload } | { error: string } {
+export function validateClearingEvidenceDraft(draft: ClearingEvidenceDraft): { value: ClearingEvidencePayload } | { error: ClearingEvidenceValidationErrorKey } {
   const reference = draft.reference.trim();
-  if (!reference) return { error: "Reference is required." };
+  if (!reference) return { error: "clearingReferenceRequired" };
+  if (reference.length < 3 || reference.length > 200) {
+    return { error: "clearingReferenceLength" };
+  }
   const fulfilledAt = draft.fulfilledAt.trim();
   const clearedAt = draft.clearedAt.trim();
-  if (draft.clearingStatus === "cleared" && !clearedAt) return { error: "Cleared at is required when status is cleared." };
+  if (draft.clearingStatus === "cleared" && !clearedAt) {
+    return { error: "clearingClearedAtRequired" };
+  }
+  if (draft.clearingStatus !== "cleared" && clearedAt) {
+    return { error: "clearingClearedAtNotAllowed" };
+  }
   const now = Date.now();
-  for (const [label, value] of [["Fulfilled at", fulfilledAt], ["Cleared at", clearedAt]] as const) {
+  for (const value of [fulfilledAt, clearedAt]) {
     if (!value) continue;
     const timestamp = Date.parse(value);
-    if (!Number.isFinite(timestamp)) return { error: `${label} must be a valid date and time.` };
-    if (timestamp > now) return { error: `${label} cannot be in the future.` };
+    if (!Number.isFinite(timestamp)) return { error: "clearingDateInvalid" };
+    if (timestamp > now) return { error: "clearingDateFuture" };
   }
   return {
     value: {
@@ -61,7 +77,7 @@ export function validateClearingEvidenceDraft(draft: ClearingEvidenceDraft): { v
       reference,
       disputed: draft.disputed,
       fulfilled_at: toUtcTimestamp(fulfilledAt),
-      cleared_at: toUtcTimestamp(clearedAt),
+      cleared_at: draft.clearingStatus === "cleared" ? toUtcTimestamp(clearedAt) : null,
     },
   };
 }

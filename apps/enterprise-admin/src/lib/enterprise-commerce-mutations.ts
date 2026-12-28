@@ -17,7 +17,7 @@ const COUPON_MUTATION_FIELDS = new Set([
   "per_customer_limit",
   "is_active",
 ]);
-const PLATFORM_ONLY_SETTLEMENT_FIELDS = ["commission_percent", "fixed_fee", "hold"] as const;
+const PLATFORM_ONLY_SETTLEMENT_FIELDS = ["commission_percent", "fixed_fee", "hold", "payment_gateway", "net_by_currency"] as const;
 const MERCHANT_TAX_PROFILE_FIELDS = new Set([
   "country",
   "state",

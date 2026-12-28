@@ -9,4 +9,5 @@ export * from "./types/product.types";
 export * from "./utils/product-image.utils";
 export * from "./types/product-order.types";
 export * from "./types/product-screen-config.types";
+export * from "./utils/product-shipping";
 export { productTaxClassEnglish } from "./product-tax-class.en";

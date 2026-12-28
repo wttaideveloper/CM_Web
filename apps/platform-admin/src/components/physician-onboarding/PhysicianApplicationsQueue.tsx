@@ -109,20 +109,22 @@ export function PhysicianApplicationsQueue() {
           </span>
         </label>
         <div>
-          <span className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterStatus")}</span>
-          <SearchableSelectField value={query.status ?? ""} placeholder={t("queue.allStatuses")} options={[{ value: "", label: t("queue.allStatuses") }, ...STATUSES.map((status) => ({ value: status, label: t(getPhysicianQueueStatusLabelKey(status)) }))]} onChange={(value) => setQuery({ ...query, status: value as ApplicationStatus | "", page: 1 })} />
+          <label htmlFor="queue-status-filter" className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterStatus")}</label>
+          <SearchableSelectField id="queue-status-filter" ariaLabel={t("queue.filterStatus")} value={query.status ?? ""} placeholder={t("queue.allStatuses")} options={[{ value: "", label: t("queue.allStatuses") }, ...STATUSES.map((status) => ({ value: status, label: t(getPhysicianQueueStatusLabelKey(status)) }))]} onChange={(value) => setQuery({ ...query, status: value as ApplicationStatus | "", page: 1 })} />
         </div>
         <div>
-          <span className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterCountry")}</span>
-          <SearchableSelectField value={query.country ?? ""} placeholder={t("queue.allCountries")} options={[{ value: "", label: t("queue.allCountries") }, ...(countriesQuery.data ?? []).map((country) => ({ value: country.country, label: country.country_name }))]} onChange={(value) => setQuery({ ...query, country: value, page: 1 })} />
+          <label htmlFor="queue-country-filter" className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterCountry")}</label>
+          <SearchableSelectField id="queue-country-filter" ariaLabel={t("queue.filterCountry")} value={query.country ?? ""} placeholder={t("queue.allCountries")} options={[{ value: "", label: t("queue.allCountries") }, ...(countriesQuery.data ?? []).map((country) => ({ value: country.country, label: country.country_name }))]} onChange={(value) => setQuery({ ...query, country: value, page: 1 })} />
         </div>
         <div>
-          <span className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterProfession")}</span>
-          <SearchableSelectField value={query.profession ?? ""} placeholder={t("queue.allProfessions")} options={[{ value: "", label: t("queue.allProfessions") }, ...(professionsQuery.data ?? []).map((profession) => ({ value: profession.code, label: profession.label }))]} onChange={(value) => setQuery({ ...query, profession: value, page: 1 })} />
+          <label htmlFor="queue-profession-filter" className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterProfession")}</label>
+          <SearchableSelectField id="queue-profession-filter" ariaLabel={t("queue.filterProfession")} value={query.profession ?? ""} placeholder={t("queue.allProfessions")} options={[{ value: "", label: t("queue.allProfessions") }, ...(professionsQuery.data ?? []).map((profession) => ({ value: profession.code, label: profession.label }))]} onChange={(value) => setQuery({ ...query, profession: value, page: 1 })} />
         </div>
         <div>
-          <span className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterPortalAccess")}</span>
+          <label htmlFor="queue-portal-access-filter" className="mb-1 block text-xs font-medium text-[#52736a]">{t("queue.filterPortalAccess")}</label>
           <SearchableSelectField
+            id="queue-portal-access-filter"
+            ariaLabel={t("queue.filterPortalAccess")}
             value={query.portal_access ?? ""}
             placeholder={t("queue.allPortalAccess")}
             options={[

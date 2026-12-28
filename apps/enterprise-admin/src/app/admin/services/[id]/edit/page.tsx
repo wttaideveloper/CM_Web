@@ -16,7 +16,7 @@ export default function EnterpriseServiceEditPage() {
           enterpriseFilterId={enterpriseId}
           listHref="/admin/services"
           detailHrefBase="/admin/services"
-          providerOptionsLoader={loadEnterpriseServiceProviderOptions}
+          providerOptionsLoader={(enterpriseId) => loadEnterpriseServiceProviderOptions(enterpriseId)}
           meetingProvidersLoader={getMeetingProviders}
         />
       )}

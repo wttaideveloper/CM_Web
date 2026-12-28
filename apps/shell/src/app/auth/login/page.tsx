@@ -277,7 +277,7 @@ function LoginPageContent() {
                   className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition ${
                     isSuperAdmin
                       ? "bg-white text-[#1f6a58] shadow-sm"
-                      : "text-[#6f8c84] hover:text-[#35544b]"
+                      : "text-[#35544b] hover:text-[#1f6a58]"
                   }`}
                   aria-pressed={isSuperAdmin}
                 >
@@ -309,7 +309,7 @@ function LoginPageContent() {
                   className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition ${
                     !isSuperAdmin
                       ? "bg-white text-[#1f6a58] shadow-sm"
-                      : "text-[#6f8c84] hover:text-[#35544b]"
+                      : "text-[#35544b] hover:text-[#1f6a58]"
                   }`}
                   aria-pressed={!isSuperAdmin}
                 >
@@ -370,8 +370,13 @@ function LoginPageContent() {
                   Continue to the secure Invigorate Health sign-in page.
                 </p>
               )}
-              <label className="flex items-center gap-2 text-[13px] text-[#55746b]">
-                <input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />
+              <label className="flex items-center gap-2 text-[13px] text-[#35544b]">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(event) => setRememberMe(event.target.checked)}
+                  className="h-6 w-6 rounded border-[#9fb5ad] accent-[#1f6a58]"
+                />
                 Remember me
               </label>
               <button

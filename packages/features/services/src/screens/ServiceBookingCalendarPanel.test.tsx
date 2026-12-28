@@ -52,15 +52,35 @@ let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 const queryCalls: Array<{ queryKey: readonly unknown[]; enabled?: boolean }> = [];
 let calendarState: "data" | "loading" | "error" | "empty" = "data";
+let providerState: "ok" | "forbidden" | "notFound" | "notApproved" | "suspended" | "inactive" | "unavailable" = "ok";
 
 beforeEach(() => {
   queryCalls.length = 0;
   calendarState = "data";
+  providerState = "ok";
   navigation.push.mockReset();
   navigation.searchParams = new URLSearchParams();
   vi.mocked(useQuery).mockImplementation(((options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryCalls.push(options);
     if (options.queryKey[0] === "enterprise-service-booking-calendar-provider-options") {
+      if (providerState === "forbidden") {
+        return { data: undefined, error: new Error("PROVIDER_FORBIDDEN"), isError: true, isFetching: false, isPending: false, refetch: vi.fn() };
+      }
+      if (providerState === "notFound") {
+        return { data: undefined, error: new Error("ENTERPRISE_NOT_FOUND"), isError: true, isFetching: false, isPending: false, refetch: vi.fn() };
+      }
+      if (providerState === "notApproved") {
+        return { data: undefined, error: new Error("PROVIDER_NOT_APPROVED"), isError: true, isFetching: false, isPending: false, refetch: vi.fn() };
+      }
+      if (providerState === "suspended") {
+        return { data: undefined, error: new Error("PROVIDER_SUSPENDED"), isError: true, isFetching: false, isPending: false, refetch: vi.fn() };
+      }
+      if (providerState === "inactive") {
+        return { data: undefined, error: new Error("ENTERPRISE_INACTIVE"), isError: true, isFetching: false, isPending: false, refetch: vi.fn() };
+      }
+      if (providerState === "unavailable") {
+        return { data: undefined, error: new Error("PROVIDER_CHECK_UNAVAILABLE"), isError: true, isFetching: false, isPending: false, refetch: vi.fn() };
+      }
       return { data: [], error: null, isError: false, isFetching: false, isPending: false, refetch: vi.fn() };
     }
     if (calendarState === "loading") return { data: undefined, error: null, isError: false, isFetching: true, isPending: true, refetch: vi.fn() };
@@ -86,17 +106,52 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function renderPanel(enabled = true, onSelectBooking = vi.fn()) {
+async function renderPanel(
+  enabled = true,
+  onSelectBooking = vi.fn(),
+  providerOptionsLoader?: () => Promise<readonly { id: string; userId: string; fullName: string }[]>,
+) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root?.render(<ServiceBookingCalendarPanel enterpriseId="enterprise-1" enabled={enabled} serviceOptions={[{ id: "service-1", enterprise_id: "enterprise-1", service_name: "Wellness consultation" } as never]} onSelectBooking={onSelectBooking} />);
+    root?.render(<ServiceBookingCalendarPanel enterpriseId="enterprise-1" enabled={enabled} serviceOptions={[{ id: "service-1", enterprise_id: "enterprise-1", service_name: "Wellness consultation" } as never]} providerOptionsLoader={providerOptionsLoader} onSelectBooking={onSelectBooking} />);
   });
   return onSelectBooking;
 }
 
 describe("ServiceBookingCalendarPanel", () => {
+  it("renders distinct 403 and 404 provider alerts with Retry", async () => {
+    const loader = vi.fn(async () => []);
+    providerState = "forbidden";
+    await renderPanel(true, vi.fn(), loader);
+    expect(container?.textContent).toContain("permission");
+    const forbiddenRetry = Array.from(container?.querySelectorAll("button") ?? [])
+      .find((button) => button.textContent === "Retry");
+    expect(forbiddenRetry).toBeInstanceOf(HTMLButtonElement);
+
+    await act(async () => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+
+    providerState = "notFound";
+    await renderPanel(true, vi.fn(), loader);
+    expect(container?.textContent).toContain("enterprise could not be found");
+  });
+
+  it("renders ineligible provider states without Retry", async () => {
+    for (const state of ["notApproved", "suspended", "inactive"] as const) {
+      providerState = state;
+      await renderPanel(true, vi.fn(), async () => []);
+      expect(container?.textContent).not.toContain("Retry");
+      await act(async () => root?.unmount());
+      container?.remove();
+      root = null;
+      container = null;
+    }
+  });
+
   it("does not query while the Calendar tab is inactive", async () => {
     await renderPanel(false);
     const calendarCall = queryCalls.find((call) => call.queryKey[0] === "enterprise-service-booking-calendar");

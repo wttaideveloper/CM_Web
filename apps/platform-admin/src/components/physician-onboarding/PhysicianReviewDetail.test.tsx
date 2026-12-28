@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     page_size: 25,
   },
   approveApplication: vi.fn(),
+  invalidateQueries: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -47,7 +48,7 @@ vi.mock("@tanstack/react-query", () => ({
   }),
   useQueryClient: () => ({
     setQueryData: vi.fn(),
-    invalidateQueries: vi.fn(),
+    invalidateQueries: mocks.invalidateQueries,
   }),
 }));
 
@@ -166,6 +167,7 @@ beforeEach(() => {
   };
   mocks.approveApplication.mockReset();
   mocks.approveApplication.mockResolvedValue(mocks.application);
+  mocks.invalidateQueries.mockReset();
   container = window.document.createElement("div");
   window.document.body.appendChild(container);
   root = createRoot(container);
@@ -188,7 +190,7 @@ describe("PhysicianReviewDetail", () => {
       container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
     ).find((button) => button.textContent === "review.approve");
 
-    expect(approveButton?.disabled).toBe(false);
+    expect(approveButton?.disabled).toBe(true);
     expect(container?.textContent).toContain("review.notSaved");
     expect(container?.textContent).toContain("review.reasonRequiredForDecisions");
     expect(container?.textContent).toContain("Cardiology");
@@ -224,7 +226,38 @@ describe("PhysicianReviewDetail", () => {
     },
   );
 
-  it("submits approval when neither verification checkbox is selected", async () => {
+  it.each([
+    { identity_verified: false, credentials_verified: false },
+    { identity_verified: true, credentials_verified: false },
+    { identity_verified: false, credentials_verified: true },
+  ])(
+    "keeps approval disabled until both checkpoints are saved (%o)",
+    async (checkpoints) => {
+      mocks.application = {
+        ...mocks.application!,
+        ...checkpoints,
+      };
+
+      await act(async () =>
+        root?.render(<PhysicianReviewDetail applicationId="application-1" />),
+      );
+
+      const approveButton = Array.from(
+        container?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+      ).find((button) => button.textContent === "review.approve");
+
+      expect(approveButton?.disabled).toBe(true);
+      expect(mocks.approveApplication).not.toHaveBeenCalled();
+    },
+  );
+
+  it("submits approval after both verification checkpoints are saved", async () => {
+    mocks.application = {
+      ...mocks.application!,
+      identity_verified: true,
+      credentials_verified: true,
+    };
+
     await act(async () =>
       root?.render(<PhysicianReviewDetail applicationId="application-1" />),
     );
@@ -241,6 +274,9 @@ describe("PhysicianReviewDetail", () => {
     await act(async () => confirmButton?.click());
 
     expect(mocks.approveApplication).toHaveBeenCalledWith("application-1", "");
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["physician-application", "application-1"],
+    });
   });
 
   it.each([
@@ -248,6 +284,11 @@ describe("PhysicianReviewDetail", () => {
     "VERIFICATION_FEE_REQUIRED",
     "APPLICATION_NO_LONGER_VALID",
   ])("shows the backend %s approval error inline", async (code) => {
+    mocks.application = {
+      ...mocks.application!,
+      identity_verified: true,
+      credentials_verified: true,
+    };
     const backendError = new PhysicianServiceError(
       409,
       {

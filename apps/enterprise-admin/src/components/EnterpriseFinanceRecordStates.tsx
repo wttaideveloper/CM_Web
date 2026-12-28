@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslation } from "react-i18next";
-import { enterpriseFinanceErrorKey } from "@/lib/enterprise-refunds-invoices";
+import { enterpriseFinanceErrorKey } from "../lib/enterprise-refunds-invoices";
 
 /** Shows a status-preserving error and user-triggered retry for a Commerce query. */
 export function FinanceRecordError({ error, onRetry }: { error: unknown; onRetry: () => void }) {

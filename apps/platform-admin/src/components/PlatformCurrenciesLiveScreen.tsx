@@ -5,10 +5,11 @@ import { useTranslation } from "react-i18next";
 import {
   getAllCurrencies,
   getBaseCurrency,
+  getRateProvider,
   getSupportedCurrencies,
 } from "@ihp/commerce";
 import { platformCommerceRequest } from "@/lib/platform-commerce-client";
-import { readBaseCurrency } from "./platform-currencies-live";
+import { readBaseCurrency, readRateMaxAgeHours } from "./platform-currencies-live";
 import PlatformCurrencyCatalogSection from "./PlatformCurrencyCatalogSection";
 import PlatformCurrencyRatesSection from "./PlatformCurrencyRatesSection";
 import PlatformEnterpriseCurrencyPermissionsCard from "./PlatformEnterpriseCurrencyPermissionsCard";
@@ -35,7 +36,14 @@ export default function PlatformCurrenciesLiveScreen() {
     retry: false,
     staleTime: 30_000,
   });
+  const rateProviderQuery = useQuery({
+    queryKey: ["platform-commerce", "currencies", "rate-provider"],
+    queryFn: () => getRateProvider(platformCommerceRequest),
+    retry: false,
+    staleTime: 30_000,
+  });
   const currentBase = readBaseCurrency(baseCurrencyQuery.data, allCurrencies.data?.base_currency);
+  const rateMaxAgeHours = readRateMaxAgeHours(rateProviderQuery.data);
   const supportedCurrencyOptions = (supportedCurrencies.data?.items ?? [])
     .filter((currency) => currency.is_active)
     .map((currency) => ({
@@ -53,7 +61,10 @@ export default function PlatformCurrenciesLiveScreen() {
       <PlatformCurrencyCatalogSection allCurrencies={allCurrencies} supportedCurrencies={supportedCurrencies} baseCurrency={currentBase} />
       <RateProviderCard />
       <OverrideRateCard baseCurrency={currentBase} currencyOptions={supportedCurrencyOptions} />
-      <PlatformCurrencyRatesSection currencies={allCurrencies.data?.items ?? []} />
+      <PlatformCurrencyRatesSection
+        currencies={allCurrencies.data?.items ?? []}
+        maxAgeHours={rateMaxAgeHours}
+      />
       <PlatformEnterpriseCurrencyPermissionsCard
         currencyOptions={supportedCurrencyOptions}
         currencyCatalogLoading={supportedCurrencies.isPending}

@@ -8,6 +8,7 @@ export type GatewayProviderView = {
   mode: string | null;
   assignedBusinesses: number | null;
   webhookVerificationConfigured: boolean | null;
+  publishableKeySet: boolean | null;
   webhookUrl: string | null;
   webhookEvents: readonly string[];
 };
@@ -106,6 +107,7 @@ function mapProvider(provider: GatewayProviderStatus, assignedBusinesses: Readon
     mode: displayText(provider.mode),
     assignedBusinesses: typeof assignmentCount === "number" && Number.isFinite(assignmentCount) ? assignmentCount : null,
     webhookVerificationConfigured: provider.webhook_secret_set ?? null,
+    publishableKeySet: provider.publishable_key_set ?? null,
     webhookUrl: displayText(provider.webhook_url),
     webhookEvents: provider.webhook_events?.filter((event) => Boolean(event.trim())) ?? [],
   };

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { OnboardingChrome } from "@/components/physician-onboarding/OnboardingChrome";
 
 export default function OnboardingLayout({
@@ -6,5 +6,9 @@ export default function OnboardingLayout({
 }: Readonly<{
   children: ReactNode;
 }>) {
-  return <OnboardingChrome>{children}</OnboardingChrome>;
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#f6faf8]" />}>
+      <OnboardingChrome>{children}</OnboardingChrome>
+    </Suspense>
+  );
 }

@@ -138,6 +138,9 @@ describe("ProductEditScreen", () => {
       product_price: 49.99,
       product_images: "https://cdn.test/mat.jpg",
       product_status: true,
+      product_kind: "physical",
+      ships_globally: true,
+      shipping_countries: null,
       sku: "PYM-1",
     });
     expect(Object.keys(payload)).not.toEqual(expect.arrayContaining(["short_description", "brand", "tags"]));
@@ -148,5 +151,19 @@ describe("ProductEditScreen", () => {
       attribute_type: "text",
     }));
     expect(nav.push).toHaveBeenCalledWith("/products");
+  });
+
+  it("surfaces backend country validation without resetting hydrated product fields", async () => {
+    service.updateProduct.mockRejectedValueOnce(new Error("Unknown countries: ZZ"));
+    await renderScreen();
+
+    await act(async () => {
+      buttonByText("Save Changes").click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("Unknown countries: ZZ");
+    expect((container.querySelector("input") as HTMLInputElement).value).toBe("Yoga Mat");
   });
 });

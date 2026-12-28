@@ -644,7 +644,15 @@
     "providerOptionsUnavailable": "Eligible providers could not be loaded",
     "noEligibleProviders": "No eligible providers are currently available. Provider assignment is optional; saving without one will leave this service unassigned.",
     "providerAssignmentOptional": "Provider assignment is optional. If you save without selecting a provider, this service will remain unassigned.",
-    "providerOptionsLoadFailed": "Eligible providers could not be loaded. Refresh and try again. If you save without an assignment, this service will remain unassigned."
+    "providerOptionsLoadFailed": "Eligible providers could not be loaded. Refresh and try again. If you save without an assignment, this service will remain unassigned.",
+    "providerSuspended": "This enterprise's provider application is suspended, so no providers are eligible.",
+    "providerNotApproved": "This provider application is not approved, so no providers are eligible.",
+    "enterpriseInactive": "This enterprise is inactive, so no providers are eligible.",
+    "providerCheckUnavailable": "The eligible-provider team could not be checked right now.",
+    "providerForbidden": "You do not have permission to load eligible providers for this enterprise.",
+    "enterpriseNotFound": "This enterprise could not be found.",
+    "retryEligibleProviders": "Retry",
+    "savedProviderNoLongerEligible": "The previously assigned provider is no longer eligible. The saved assignment is preserved; choose a new eligible provider only if you want to change it."
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",

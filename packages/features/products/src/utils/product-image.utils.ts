@@ -44,15 +44,22 @@ export function parseProductImages(value: string | undefined | null): string[] {
   return [trimmed];
 }
 
+import {
+  MAX_PRODUCT_IMAGE_BYTES,
+  MAX_PRODUCT_VIDEO_BYTES,
+} from "./product-media-limits";
+
+export {
+  MAX_PRODUCT_IMAGE_BYTES,
+  MAX_PRODUCT_VIDEO_BYTES,
+  MAX_PRODUCT_IMAGES,
+} from "./product-media-limits";
+
 export interface ProductImageItem {
   url: string;
   name: string;
   type?: string;
 }
-
-export const MAX_PRODUCT_IMAGES = 10;
-export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_PRODUCT_VIDEO_BYTES = 25 * 1024 * 1024;
 
 export interface ProductMediaReadResult {
   items: ProductImageItem[];

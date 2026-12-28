@@ -13,7 +13,7 @@ test("cleared evidence requires reference and cleared_at", () => {
       reference: "bank-ref-001",
       disputed: false,
     }),
-    { error: "Cleared at is required when status is cleared." },
+    { error: "clearingClearedAtRequired" },
   );
 });
 
@@ -28,7 +28,7 @@ test("clearing evidence rejects future timestamps", () => {
       reference: "gateway-ref-001",
       disputed: false,
     }),
-    { error: "Cleared at cannot be in the future." },
+    { error: "clearingDateFuture" },
   );
 });
 
@@ -67,5 +67,48 @@ test("clearing evidence timestamps are serialized as UTC", () => {
   if ("value" in validated) {
     assert.equal(validated.value.fulfilled_at, new Date(localDateTime).toISOString());
     assert.equal(validated.value.cleared_at, null);
+  }
+});
+
+test("clearing evidence enforces reference length and cleared_at status rules", () => {
+  for (const reference of ["xy", "x".repeat(201)]) {
+    assert.deepEqual(
+      validateClearingEvidenceDraft({
+        fulfilledAt: "",
+        clearingStatus: "cleared",
+        clearedAt: "2026-04-15T10:00",
+        source: "gateway_report",
+        reference,
+        disputed: false,
+      }),
+      { error: "clearingReferenceLength" },
+    );
+  }
+
+  for (const clearingStatus of ["pending", "reversed"] as const) {
+    assert.deepEqual(
+      validateClearingEvidenceDraft({
+        fulfilledAt: "",
+        clearingStatus,
+        clearedAt: "2026-04-15T10:00",
+        source: "gateway_report",
+        reference: "gateway-ref-001",
+        disputed: false,
+      }),
+      { error: "clearingClearedAtNotAllowed" },
+    );
+  }
+
+  const cleared = validateClearingEvidenceDraft({
+    fulfilledAt: "",
+    clearingStatus: "cleared",
+    clearedAt: "2026-04-15T10:00",
+    source: "gateway_report",
+    reference: "gateway-ref-001",
+    disputed: false,
+  });
+  assert.ok("value" in cleared);
+  if ("value" in cleared) {
+    assert.equal(cleared.value.cleared_at, new Date("2026-04-15T10:00").toISOString());
   }
 });

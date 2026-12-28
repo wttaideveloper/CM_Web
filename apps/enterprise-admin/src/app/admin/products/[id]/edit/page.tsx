@@ -2,6 +2,7 @@
 
 import { ProductEditScreen } from "@ihp/products";
 import { loadEnterpriseServiceProviderOptions } from "@/adapters/service-provider-options";
+import { loadEnterpriseCommerceCountries } from "@/adapters/commerce-country-options";
 import CurrentEnterpriseGuard from "@/components/CurrentEnterpriseGuard";
 import EnterpriseListingManagementGuard from "@/components/EnterpriseListingManagementGuard";
 
@@ -14,7 +15,8 @@ export default function EnterpriseProductEditPage() {
           enterpriseFilterId={enterpriseId}
           listHref="/admin/products"
           detailHrefBase="/admin/products"
-          providerOptionsLoader={loadEnterpriseServiceProviderOptions}
+          providerOptionsLoader={(enterpriseId) => loadEnterpriseServiceProviderOptions(enterpriseId)}
+          countryOptionsLoader={loadEnterpriseCommerceCountries}
         />
       )}
       </CurrentEnterpriseGuard>

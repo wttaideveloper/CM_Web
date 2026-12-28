@@ -2,6 +2,7 @@ export { default as EnterprisesListScreen } from "./screens/EnterprisesListScree
 export { default as EnterpriseCreateScreen } from "./screens/EnterpriseCreateScreen";
 export { default as EnterpriseDetailsScreen } from "./screens/EnterpriseDetailsScreen";
 export { default as EnterpriseEditScreen } from "./screens/EnterpriseEditScreen";
+export { splitPhoneValue } from "./screens/EnterpriseEditScreen";
 export { EnterpriseProfileCompletionReminder } from "./EnterpriseProfileCompletionReminder";
 export { getMissingEnterpriseProfileFields, shouldShowEnterpriseProfileReminder } from "./enterprise-profile-completion";
 export type { EnterpriseProfileCompletionReminderCopy } from "./EnterpriseProfileCompletionReminder";

@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProviderVerificationCheckout } from "./useProviderVerificationCheckout";
 import { useProviderVerificationPaymentReturn } from "./useProviderVerificationPaymentReturn";
+import { VerificationPaymentApiError } from "./provider-verification-payment";
 
 const mocks = vi.hoisted(() => ({
   getQuote: vi.fn(),
@@ -18,7 +19,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string) => key,
+    tShell: (key: string) => key,
+  }),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -28,7 +32,19 @@ vi.mock("next/navigation", () => ({
 vi.mock("./provider-verification-payment", () => ({
   getVerificationPaymentQuote: mocks.getQuote,
   createVerificationPayment: mocks.createPayment,
+  getVerificationPaymentCheckout: vi.fn(),
   verifyVerificationPayment: mocks.verifyPayment,
+  VerificationPaymentApiError: class VerificationPaymentApiError extends Error {
+    status: number;
+    code: string | null;
+    missing: readonly string[];
+    constructor(message: string, status: number, code: string | null = null, missing: readonly string[] = []) {
+      super(message);
+      this.status = status;
+      this.code = code;
+      this.missing = missing;
+    }
+  },
 }));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -157,6 +173,57 @@ afterEach(() => {
 });
 
 describe("provider verification checkout cancellation", () => {
+  it("renders localized plain-text exchange-rate 503 errors for quote and confirmation", async () => {
+    mocks.getQuote.mockRejectedValueOnce(
+      new VerificationPaymentApiError(
+        "The exchange rate for USD is out of date",
+        503,
+        "CHECKOUT_EXCHANGE_RATE_UNAVAILABLE",
+      ),
+    );
+
+    await act(async () => {
+      renderWithQueryClient(<PaymentFlowHarness />);
+    });
+    const buttons = container?.querySelectorAll<HTMLButtonElement>("button");
+    await act(async () => buttons?.[0]?.click());
+    expect(text("error")).toBe("paymentFlow.checkoutExchangeRateUnavailable");
+    expect(text("error")).not.toContain("The exchange rate");
+
+    mocks.getQuote.mockResolvedValueOnce(quote);
+    await act(async () => buttons?.[0]?.click());
+    mocks.createPayment.mockRejectedValueOnce(
+      new VerificationPaymentApiError(
+        "The exchange rate for USD is out of date",
+        503,
+        "CHECKOUT_EXCHANGE_RATE_UNAVAILABLE",
+      ),
+    );
+    await act(async () => buttons?.[1]?.click());
+    expect(text("error")).toBe("paymentFlow.checkoutExchangeRateUnavailable");
+    expect(text("error")).not.toContain("The exchange rate");
+  });
+
+  it("refreshes an expired quote and uses a fresh idempotency key", async () => {
+    mocks.createPayment
+      .mockRejectedValueOnce(new VerificationPaymentApiError("The price shown has expired.", 409, "quote_expired"))
+      .mockResolvedValueOnce(createdPayment);
+
+    await act(async () => {
+      renderWithQueryClient(<PaymentFlowHarness />);
+    });
+    const buttons = container?.querySelectorAll<HTMLButtonElement>("button");
+    await act(async () => buttons?.[0]?.click());
+    await act(async () => buttons?.[1]?.click());
+
+    expect(text("quote")).toBe("true");
+    expect(text("error")).toContain("paymentFlow.quoteRefreshed");
+
+    await act(async () => buttons?.[1]?.click());
+    expect(mocks.createPayment).toHaveBeenCalledTimes(2);
+    expect(mocks.createPayment.mock.calls[1]?.[1]).toBe("idempotency-2");
+  });
+
   it("clears a dismissed checkout and uses a fresh idempotency key on retry", async () => {
     await act(async () => {
       renderWithQueryClient(<PaymentFlowHarness />);

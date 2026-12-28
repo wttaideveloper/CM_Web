@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -22,6 +22,9 @@ import { parseProductImages, serializeProductImages, extractImageName, extractMe
 import { PRODUCT_CATEGORY_OPTIONS } from "../constants/product-category-options";
 import type { ProductDto } from "../types/product.types";
 import type { ProductEditScreenProps, ProductProviderOption } from "../types/product-screen-config.types";
+import type { ProductKind } from "../types/product.types";
+import { normalizeProductShipping, validateProductShipping } from "../utils/product-shipping";
+import { ProductShippingFields } from "../components/ProductShippingFields";
 
 type ProductAttributeRow = {
   id?: string;
@@ -275,10 +278,18 @@ export default function ProductEditScreen({
   detailHrefBase = "/products",
   enterpriseLocationsLoader = getEnterpriseLocations,
   providerOptionsLoader,
+  countryOptionsLoader,
 }: ProductEditScreenProps = {}) {
   const { t: taxClassT } = useTranslation("productTaxClass");
   const router = useRouter();
   const currenciesQuery = useQuery({ queryKey: ["product-currencies"], queryFn: () => listCurrencies(), retry: false, staleTime: 30_000 });
+  const countryCatalogQuery = useQuery({
+    queryKey: ["commerce-country-catalog"],
+    queryFn: () => countryOptionsLoader ? countryOptionsLoader() : Promise.resolve([]),
+    enabled: Boolean(countryOptionsLoader),
+    retry: false,
+    staleTime: 300_000,
+  });
   const currencyOptions = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => ({ value: currency.code, label: currency.code })) ?? [];
   const params = useParams<{ id: string }>();
   const [product, setProduct] = useState<ProductDto | null>(null);
@@ -310,19 +321,36 @@ export default function ProductEditScreen({
   const [stockManagement, setStockManagement] = useState("");
   const [currency, setCurrency] = useState("");
   const [publishStatus, setPublishStatus] = useState("");
+  const [productKind, setProductKind] = useState<ProductKind>("physical");
+  const [shipsGlobally, setShipsGlobally] = useState(true);
+  const [shippingCountries, setShippingCountries] = useState<string[]>([]);
   const [productStatus, setProductStatus] = useState(true);
   const [customAttributes, setCustomAttributes] = useState<ProductAttributeRow[]>([]);
   const [locationId, setLocationId] = useState("");
   const [providerUserId, setProviderUserId] = useState("");
   const [providerName, setProviderName] = useState("");
   const [locationOptions, setLocationOptions] = useState<EnterpriseLocationDto[]>([]);
-  const [providerOptions, setProviderOptions] = useState<ProductProviderOption[]>([]);
+  const [eligibleProviderOptions, setEligibleProviderOptions] = useState<readonly ProductProviderOption[]>([]);
+  const [hasLoadedProviderOptions, setHasLoadedProviderOptions] = useState(false);
   const [isLoadingLocations, setIsLoadingLocations] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [isLoadingProviders, setIsLoadingProviders] = useState(false);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const providerOptionsForSelect = useMemo(() => {
+    if (!hasLoadedProviderOptions || !providerUserId) return eligibleProviderOptions;
+    if (eligibleProviderOptions.some((provider) => provider.userId === providerUserId)) return eligibleProviderOptions;
+    return [{
+      userId: providerUserId,
+      fullName: providerName || providerUserId,
+    }, ...eligibleProviderOptions];
+  }, [eligibleProviderOptions, hasLoadedProviderOptions, providerName, providerUserId]);
+  const providerPreviouslyMissing = useMemo(
+    () => hasLoadedProviderOptions && Boolean(providerUserId)
+      && !eligibleProviderOptions.some((provider) => provider.userId === providerUserId),
+    [eligibleProviderOptions, hasLoadedProviderOptions, providerUserId],
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -427,24 +455,26 @@ export default function ProductEditScreen({
     }
   }
 
-  async function fetchProviders(currentProvider?: ProductProviderOption) {
+  async function fetchProviders() {
     if (!providerOptionsLoader) {
-      setProviderOptions(currentProvider ? [currentProvider] : []);
+      setEligibleProviderOptions([]);
+      setHasLoadedProviderOptions(true);
       return;
     }
 
     try {
       setIsLoadingProviders(true);
       setProviderError(null);
-      const loadedProviders = await providerOptionsLoader();
-      setProviderOptions(
-        currentProvider && !loadedProviders.some((provider) => provider.userId === currentProvider.userId)
-          ? [currentProvider, ...loadedProviders]
-          : loadedProviders,
+      setHasLoadedProviderOptions(false);
+      const loadedProviders = await providerOptionsLoader(
+        enterpriseFilterId?.trim() || undefined,
       );
+      setEligibleProviderOptions(loadedProviders);
+      setHasLoadedProviderOptions(true);
     } catch (fetchError) {
-      setProviderOptions(currentProvider ? [currentProvider] : []);
-      setProviderError("Provider information couldn't be loaded. Please try again.");
+      setEligibleProviderOptions([]);
+      setHasLoadedProviderOptions(true);
+      setProviderError(fetchError instanceof Error ? fetchError.message : "Provider information couldn't be loaded. Please try again.");
     } finally {
       setIsLoadingProviders(false);
     }
@@ -474,6 +504,10 @@ export default function ProductEditScreen({
       }
 
       setProduct(data);
+      const shipping = normalizeProductShipping(data);
+      setProductKind(shipping.product_kind);
+      setShipsGlobally(shipping.ships_globally);
+      setShippingCountries(shipping.shipping_countries ?? []);
       setProductName(data.product_name || "");
       setProductDescription(data.product_description || "");
       setProductCategory(data.product_category || "");
@@ -489,20 +523,16 @@ export default function ProductEditScreen({
       setTaxClass(normalizeProductTaxClass(data.tax_class));
       setStockQuantity(String(data.stock_quantity ?? ""));
       setLowStockAlertThreshold(String(data.low_stock_alert_threshold ?? ""));
-      setStockManagement(normalizeOptionValue(data.stock_management, stockManagementOptions));
-      setCurrency(normalizeOptionValue(data.currency, currencyOptions));
-      setPublishStatus(normalizeOptionValue(data.publish_status, publishStatusOptions));
+      setStockManagement(normalizeOptionValue(data.stock_management ?? undefined, stockManagementOptions));
+      setCurrency(normalizeOptionValue(data.currency ?? undefined, currencyOptions));
+      setPublishStatus(normalizeOptionValue(data.publish_status ?? undefined, publishStatusOptions));
       setProductStatus(data.product_status !== false);
       setLocationId(data.location_id ?? "");
       setProviderUserId(data.provider_user_id ?? "");
       setProviderName(data.provider_name ?? "");
       setLocationError(null);
       void fetchLocations(data.enterprise_id, data.location_id ?? "");
-      void fetchProviders(
-        data.provider_user_id
-          ? { userId: data.provider_user_id, fullName: data.provider_name || data.provider_user_id }
-          : undefined,
-      );
+      void fetchProviders();
 
       try {
         const attributes = await getDynamicAttributes("product", data.id);
@@ -542,9 +572,24 @@ export default function ProductEditScreen({
     const trimmedStockManagement = optionalText(stockManagement);
     const trimmedCurrency = optionalText(currency);
     const trimmedPublishStatus = optionalText(publishStatus);
+    const shippingValidation = validateProductShipping(
+      productKind,
+      shipsGlobally,
+      shippingCountries,
+      countryCatalogQuery.data?.map((country) => country.code),
+    );
 
     if (!trimmedName || !trimmedDescription || !trimmedCategory || !Number.isFinite(parsedPrice)) {
       setError("Please complete all required product fields.");
+      return;
+    }
+
+    if (!shippingValidation.valid) {
+      setError(
+        shippingValidation.error === "shippingCountriesRequired"
+          ? taxClassT("shipping.shippingCountriesRequired")
+          : shippingValidation.error,
+      );
       return;
     }
 
@@ -589,6 +634,7 @@ export default function ProductEditScreen({
         product_price: parsedPrice,
         product_images: productImages.trim(),
         product_status: productStatus,
+        ...shippingValidation.fields,
         location_id: locationId.trim() || null,
         provider_user_id: providerUserId.trim() || null,
         provider_name: providerName.trim() || null,
@@ -657,7 +703,11 @@ export default function ProductEditScreen({
 
       router.push(listHref);
     } catch (submitError) {
-      setError("The product couldn't be updated. Please check the details and try again.");
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : "The product couldn't be updated. Please check the details and try again.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -798,30 +848,54 @@ export default function ProductEditScreen({
             <select
               value={providerUserId}
               onChange={(event) => {
-                const selected = providerOptions.find(
+                const selected = providerOptionsForSelect.find(
                   (provider) => provider.userId === event.target.value,
                 );
                 setProviderUserId(event.target.value);
                 setProviderName(selected?.fullName ?? "");
               }}
               className={inputClass()}
-              disabled={isLoadingProviders || providerOptions.length === 0}
+              disabled={isLoadingProviders || providerOptionsForSelect.length === 0}
             >
               <option value="">
                 {isLoadingProviders
                   ? "Loading providers..."
-                  : providerOptions.length === 0
+                  : providerOptionsForSelect.length === 0
                     ? "No providers available"
                     : "Select provider"}
               </option>
-              {providerOptions.map((provider) => (
+              {providerOptionsForSelect.map((provider) => (
                 <option key={provider.userId} value={provider.userId}>
                   {provider.fullName}
                 </option>
               ))}
             </select>
             {providerError ? (
-              <p className="mt-1.5 text-xs font-medium text-[#b42318]">{providerError}</p>
+              <p className="mt-1.5 text-xs font-medium text-[#b42318]">
+                {providerError === "PROVIDER_SUSPENDED"
+                  ? taxClassT("shipping.providerSuspended")
+                  : providerError === "ENTERPRISE_INACTIVE"
+                    ? taxClassT("shipping.enterpriseInactive")
+                    : providerError === "PROVIDER_NOT_APPROVED"
+                      ? taxClassT("shipping.providerNotApproved")
+                    : providerError === "PROVIDER_CHECK_UNAVAILABLE"
+                      ? taxClassT("shipping.providerCheckUnavailable")
+                      : providerError === "PROVIDER_FORBIDDEN"
+                        ? taxClassT("shipping.providerForbidden")
+                        : providerError === "ENTERPRISE_NOT_FOUND"
+                          ? taxClassT("shipping.enterpriseNotFound")
+                      : providerError}
+                {providerError !== "PROVIDER_SUSPENDED" && providerError !== "ENTERPRISE_INACTIVE" && providerError !== "PROVIDER_NOT_APPROVED" ? (
+                  <button type="button" onClick={() => void fetchProviders()} className="ml-2 font-semibold underline">
+                    {taxClassT("shipping.retryEligibleProviders")}
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
+            {providerPreviouslyMissing && !providerError ? (
+              <p className="mt-1.5 text-xs font-medium text-amber-800" role="status">
+                {taxClassT("shipping.savedProviderNoLongerEligible")}
+              </p>
             ) : null}
           </label>
 
@@ -856,6 +930,29 @@ export default function ProductEditScreen({
               <option>Inactive</option>
             </select>
           </label>
+
+          <ProductShippingFields
+            productKind={productKind}
+            shipsGlobally={shipsGlobally}
+            shippingCountries={shippingCountries}
+            translate={taxClassT}
+            countryOptions={countryCatalogQuery.data}
+            countryOptionsLoading={countryCatalogQuery.isPending}
+            countryOptionsError={countryCatalogQuery.isError}
+            onRetryCountryOptions={() => void countryCatalogQuery.refetch()}
+            onProductKindChange={(value) => {
+              setProductKind(value);
+              if (value === "digital") {
+                setShipsGlobally(true);
+                setShippingCountries([]);
+              }
+            }}
+            onShipsGloballyChange={(value) => {
+              setShipsGlobally(value);
+              if (value) setShippingCountries([]);
+            }}
+            onShippingCountriesChange={setShippingCountries}
+          />
 
           <div className="block md:col-span-2">
             <FieldLabel>Product Media (Photos & Videos)</FieldLabel>
@@ -1262,7 +1359,7 @@ export default function ProductEditScreen({
         </div>
 
         {error ? (
-          <p className="mt-4 text-sm font-semibold text-[#b42318]">{error}</p>
+          <p role="alert" className="mt-4 text-sm font-semibold text-[#b42318]">{error}</p>
         ) : null}
       </section>
     </>

@@ -11,23 +11,25 @@ import { useTranslation } from "react-i18next";
 
 interface Props {
   clientSecret: string;
+  publishableKey: string | null;
   onConfirmed: (paymentIntentId: string) => Promise<void>;
 }
 
 export function StripeVerificationPayment({
   clientSecret,
+  publishableKey,
   onConfirmed,
 }: Props) {
   const { t } = useTranslation("physicianOnboarding");
+  const { t: tShell } = useTranslation("shell");
   const mountRef = useRef<HTMLDivElement>(null);
   const [stripe, setStripe] = useState<Stripe | null>(null);
   const [elements, setElements] = useState<StripeElements | null>(null);
   const [loadingError, setLoadingError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const publishableKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
   const configurationError = publishableKey
     ? null
-    : t("fee.stripeNotConfigured");
+    : tShell("paymentFlow.stripePublishableKeyMissing");
 
   useEffect(() => {
     let active = true;

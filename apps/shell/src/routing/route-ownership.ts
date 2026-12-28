@@ -69,6 +69,10 @@ export type GatewayRouteOwner = "shell" | "platform-admin" | "enterprise-admin";
 
 const platformRouteRoots = [
   "/admin/provider-applications",
+  "/physician-setup",
+  "/physician-applications",
+  "/tenant-applications",
+  "/approval-queue",
   ROUTE_PATHS.platform.dashboard,
   ROUTE_PATHS.platform.approvalQueue,
   ROUTE_PATHS.platform.onboardingForms,

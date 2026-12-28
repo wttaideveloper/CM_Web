@@ -15,7 +15,7 @@ type SettingsMenuItem = { key: string; href?: string; disabled?: boolean };
 
 const settingsItems: readonly SettingsMenuItem[] = [
   { key: "settingsMenu.accountSettings", href: "/account-settings" },
-  { key: "settingsMenu.buildingPages", href: "/building-pages", disabled: true },
+  { key: "settingsMenu.buildingPages", href: "/building-pages" },
   { key: "settingsMenu.integrations", href: "/integrations" },
 ];
 
@@ -44,7 +44,7 @@ function Brand({ homeHref }: { homeHref: string }) {
           <path d="M8.5 22.8C12 19.4 15.4 17.5 20 16.6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>
       </div>
-      <h1 className="hidden text-lg font-bold text-[#07352d] sm:block">Invigorate Health</h1>
+      <span className="hidden text-lg font-bold text-[#07352d] sm:block">Invigorate Health</span>
     </Link>
   );
 }
@@ -108,7 +108,7 @@ export function PlatformAdminHeader({
       headerRef={headerRef}
       left={(
         <>
-          <button type="button" onClick={onMenuClick} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] lg:hidden" aria-label="Open menu">
+          <button type="button" onClick={onMenuClick} className="flex h-10 w-10 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] lg:hidden" aria-label="Open menu" aria-haspopup="dialog">
             <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
           </button>
           <Brand homeHref={homeHref} />
@@ -117,7 +117,7 @@ export function PlatformAdminHeader({
       right={(
         <>
           <div className="relative">
-            <button type="button" onClick={() => toggleMenu("notifications")} className="relative flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label={unreadNotificationCount > 0 ? `Notifications, ${unreadNotificationCount} unread` : t("header.notifications", { defaultValue: "Notifications" })} aria-expanded={openMenu === "notifications"}>
+            <button type="button" onClick={() => toggleMenu("notifications")} className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]" aria-label={unreadNotificationCount > 0 ? `Notifications, ${unreadNotificationCount} unread` : t("header.notifications", { defaultValue: "Notifications" })} aria-expanded={openMenu === "notifications"} aria-haspopup="dialog">
               <BellIcon />
               {unreadNotificationCount > 0 ? (
                 <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[#b42318] px-1 text-[10px] font-bold text-white">
@@ -125,7 +125,7 @@ export function PlatformAdminHeader({
                 </span>
               ) : null}
             </button>
-            <div className={`fixed left-3 right-3 top-[76px] z-50 max-h-[70vh] w-auto max-w-none origin-top overflow-y-auto rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-[360px] sm:max-w-sm sm:origin-top-right sm:p-3 ${openMenu === "notifications" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}>
+            <div role="dialog" aria-label={t("header.notifications", { defaultValue: "Notifications" })} className={`absolute right-0 top-12 z-50 max-h-[70vh] w-[min(360px,calc(100vw-24px))] origin-top-right overflow-y-auto rounded-2xl border border-[#e1ebe6] bg-white p-3 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "notifications" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}>
               {approvalNotifications || workflowNotifications ? (
                 <>
                   {approvalNotifications ? (
@@ -200,7 +200,7 @@ export function PlatformAdminHeader({
                           return <Link key={item.id} href={item.target ?? notificationsHref} onClick={() => { workflowNotifications.onRead(item.id); closeMenu(); }} className={`block rounded-xl px-3 py-2 text-sm hover:bg-[#eef7f2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] ${item.is_read ? "" : "bg-[#f7fbf9]"}`}><span className="block font-semibold">{groupMessage?.title ?? reviewSubmission?.title ?? title}</span><span className={reviewSubmission ? "block whitespace-normal break-words text-xs leading-5 text-[#52736a]" : "block truncate text-xs text-[#52736a]"}>{groupMessage?.message ?? reviewSubmission?.message ?? item.message}</span>{groupMessage ? <span className="mt-1 block truncate text-xs font-semibold text-[#1f6a58]">{groupMessage.contextLabel}{groupMessage.groupName ? ` \u00b7 ${groupMessage.groupName}` : ""}</span> : null}{feedback?.attendeeName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Attendee: {feedback.attendeeName}</span> : null}{feedback?.eventTitle ? <span className="block text-xs font-semibold text-[#1f6a58]">Event: {feedback.eventTitle}</span> : null}{feedback?.comment ? <span className="mt-1 block whitespace-pre-wrap rounded-lg bg-[#f4faf7] p-2 text-xs text-[#31594d]">{feedback.comment}</span> : null}{moderation.actorName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">By: {moderation.actorName}{moderation.actorRole ? ` (${moderation.actorRole})` : ""}</span> : null}{moderation.action ? <span className="block text-xs font-semibold capitalize text-[#52736a]">Action: {moderation.action.replace(/[_-]+/g, " ")}</span> : null}{moderation.itemName ? <span className="block truncate text-xs font-semibold text-[#1f6a58]">{moderation.itemType ?? "Item"}: {moderation.itemName}</span> : null}{reason ? <span className="block text-xs text-[#8a5a00]">Reason: {reason}</span> : null}{review.learnerName ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Reviewer: {review.learnerName}</span> : null}{review.rating !== null ? <span className="mt-1 block text-xs font-semibold text-[#52736a]">Rating: {review.rating} {"\u2605"}</span> : null}{review.itemName ? <span className="mt-1 block truncate text-xs font-semibold text-[#1f6a58]">{review.itemType ?? "Item"}: {review.itemName}</span> : null}{item.created_at ? <time className="mt-1 block text-xs text-[#52736a]">{formatNotificationTimestamp(item.created_at)}</time> : null}</Link>;
                         })}</div>
                       ) : null}
-                      <div className="mt-1 flex items-center justify-between pt-1"><button type="button" onClick={workflowNotifications.onMarkAllRead} className="px-2 text-xs font-semibold text-[#1f6a58]">Mark all read</button><Link href={notificationsHref} onClick={closeMenu} className="px-2 text-xs font-semibold text-[#1f6a58]">View all</Link></div>
+                      <div className="mt-1 flex items-center justify-between pt-1"><button type="button" onClick={workflowNotifications.onMarkAllRead} className="min-h-11 px-3 text-xs font-semibold text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">Mark all read</button><Link href={notificationsHref} onClick={closeMenu} className="flex min-h-11 items-center px-3 text-xs font-semibold text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">View all</Link></div>
                     </div>
                   ) : null}
                 </>
@@ -219,24 +219,24 @@ export function PlatformAdminHeader({
           </div>
 
           {messagesHref ? (
-            <Link href={messagesHref} className="relative flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label="Messages" title="Messages">
+            <Link href={messagesHref} className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]" aria-label="Messages" title="Messages">
               <MessageIcon />
             </Link>
           ) : null}
 
           <div className="relative">
-            <button type="button" onClick={() => toggleMenu("settings")} className="flex h-9 w-9 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4]" aria-label="Settings" aria-expanded={openMenu === "settings"}>
+            <button type="button" onClick={() => toggleMenu("settings")} className="flex h-10 w-10 items-center justify-center rounded-full text-[#52736a] hover:bg-[#f1f7f4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]" aria-label="Settings" aria-expanded={openMenu === "settings"} aria-haspopup="menu">
               <SettingsIcon />
             </button>
-            <div className={`absolute right-0 top-[calc(100%+10px)] z-50 w-64 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "settings" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}>
+            <div role="menu" aria-label="Settings" className={`absolute right-0 top-12 z-50 w-64 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "settings" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}>
               {settingsItems.map((item) => (
                 item.href && !item.disabled ? (
-                  <Link key={item.key} href={item.href} onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]">
+                  <Link key={item.key} href={item.href} onClick={closeMenu} role="menuitem" className="flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">
                     <span>{t(item.key)}</span>
                     <ChevronRightIcon />
                   </Link>
                 ) : (
-                  <button key={item.key} type="button" disabled={item.disabled} aria-disabled={item.disabled || undefined} onClick={closeMenu} className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium ${item.disabled ? "cursor-not-allowed text-[#9eb0a9] opacity-80" : "text-[#06201c] hover:bg-[#f7fbf9]"}`}>
+                  <button key={item.key} type="button" disabled={item.disabled} role="menuitem" aria-disabled={item.disabled || undefined} onClick={closeMenu} className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium ${item.disabled ? "cursor-not-allowed text-[#9eb0a9] opacity-80" : "text-[#06201c] hover:bg-[#f7fbf9]"}`}>
                     <span>{t(item.key)}</span>
                     <ChevronRightIcon />
                   </button>
@@ -246,18 +246,18 @@ export function PlatformAdminHeader({
           </div>
 
           <div className="relative">
-            <button type="button" onClick={() => toggleMenu("profile")} className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e8f6ee] font-bold text-[#1f6a58] hover:bg-[#def0e7]" aria-label="Profile" aria-expanded={openMenu === "profile"}>
+            <button type="button" onClick={() => toggleMenu("profile")} className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e8f6ee] font-bold text-[#1f6a58] hover:bg-[#def0e7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]" aria-label="Profile" aria-expanded={openMenu === "profile"} aria-haspopup="menu">
               {profileInitials}
             </button>
-            <div className={`absolute right-0 top-[calc(100%+10px)] z-50 w-60 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "profile" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}>
+            <div role="menu" aria-label="Profile" className={`absolute right-0 top-12 z-50 w-60 origin-top-right rounded-2xl border border-[#e1ebe6] bg-white p-2 shadow-[0_18px_30px_rgba(7,53,45,0.12)] transition duration-150 ${openMenu === "profile" ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}>
               {profileName || profileEmail ? <div className="border-b border-[#edf3f0] px-3 pb-2 pt-1"><p className="truncate text-sm font-bold text-[#06201c]">{profileName || "Profile"}</p>{profileEmail ? <p className="truncate text-xs text-[#52736a]">{profileEmail}</p> : null}</div> : null}
               {profileHref ? (
-                <Link href={profileHref} onClick={closeMenu} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]">
+                <Link href={profileHref} onClick={closeMenu} role="menuitem" className="flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">
                   <span>View Profile</span>
                   <ChevronRightIcon />
                 </Link>
               ) : null}
-              <button type="button" onClick={() => { closeMenu(); void onLogout?.(); }} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9]">
+              <button type="button" role="menuitem" onClick={() => { closeMenu(); void onLogout?.(); }} className="flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-[#06201c] hover:bg-[#f7fbf9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58]">
                 <span>Logout</span>
                 <ChevronRightIcon />
               </button>

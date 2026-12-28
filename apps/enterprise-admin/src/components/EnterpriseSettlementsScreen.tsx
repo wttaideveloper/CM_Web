@@ -90,7 +90,7 @@ export default function EnterpriseSettlementsScreen({ accountId, tenantId, enter
         <FinanceRecordPager page={data.page} pageCount={pageCount} total={data.total} busy={listQuery.isFetching} onPage={setPage} />
       </> : null}
     </section>
-    <EnterprisePaymentCurrencyCard accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} />
+    <EnterprisePaymentCurrencyCard accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} settlementConfig={scopedConfig ?? null} />
     {accountId && tenantId ? <EnterpriseMerchantTaxProfileCard accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} /> : null}
     <EnterpriseGatewayConnectionCard
       effectiveGateway={scopedConfig?.effective_payment_gateway}
@@ -107,7 +107,7 @@ export default function EnterpriseSettlementsScreen({ accountId, tenantId, enter
       onRetry={() => void configQuery.refetch()}
     />
     <div ref={detailsRef} className="scroll-mt-24">
-      {selectedId && accountId && tenantId ? <EnterpriseSettlementDetailsPanel accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} settlementId={selectedId} onClose={() => setSelectedId(null)} /> : null}
+      {selectedId && accountId && tenantId ? <EnterpriseSettlementDetailsPanel key={selectedId} accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} settlementId={selectedId} onClose={() => setSelectedId(null)} /> : null}
     </div>
     <p className="text-xs text-[#52736a]">{t("pageLoadingHint")}</p>
   </main>;

@@ -1,13 +1,13 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { ROUTE_PATHS } from "@/routing/route-ownership";
 
 export function RegistrationTypeSelector() {
   const { t } = useTranslation("physicianOnboarding");
   const searchParams = useSearchParams();
-  const router = useRouter();
   const recommended =
     searchParams.get("type") === "individual" ||
     searchParams.get("intent") === "provide-services";
@@ -19,9 +19,8 @@ export function RegistrationTypeSelector() {
         <p className="text-sm text-[#52736a]">{t("selector.subtitle")}</p>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
-        <button
-          type="button"
-          onClick={() => router.push(ROUTE_PATHS.public.auth.register)}
+        <Link
+          href={ROUTE_PATHS.public.auth.register}
           className="flex flex-col justify-between gap-4 rounded-2xl border border-[#e1ebe6] bg-white p-5 text-left shadow-sm transition hover:border-[#9cc9b6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1f6a58] sm:p-6"
         >
           <div>
@@ -36,10 +35,9 @@ export function RegistrationTypeSelector() {
               {t("selector.businessCtaHelp")}
             </p>
           </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => router.push(ROUTE_PATHS.public.individualProviderOnboarding)}
+        </Link>
+        <Link
+          href={ROUTE_PATHS.public.individualProviderOnboarding}
           className={`flex flex-col justify-between gap-4 rounded-2xl p-5 text-left shadow-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1f6a58] sm:p-6 ${
             recommended
               ? "border-2 border-[#1f6a58] bg-[#f4faf7]"
@@ -63,7 +61,7 @@ export function RegistrationTypeSelector() {
               {t("selector.individualCtaHelp")}
             </p>
           </div>
-        </button>
+        </Link>
       </div>
     </section>
   );

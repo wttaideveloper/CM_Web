@@ -15,6 +15,7 @@ import {
 } from "@ihp/commerce";
 import { platformCommerceRequest } from "../lib/platform-commerce-client";
 import {
+  getSettlementNettingLabelKey,
   getSettlementGatewayPresentation,
 } from "./platform-settlements-live";
 import SearchableSelectField, { type SearchableSelectOption } from "./SearchableSelectField";
@@ -43,6 +44,7 @@ export function PlatformFeeCard() {
   const [commission, setCommission] = useState("");
   const [fixedFee, setFixedFee] = useState("");
   const [hold, setHold] = useState(false);
+  const [netByCurrency, setNetByCurrency] = useState<boolean | null>(null);
   const [paymentGateway, setPaymentGateway] = useState<PaymentGatewaySelection>("");
   const [loaded, setLoaded] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
@@ -96,7 +98,7 @@ export function PlatformFeeCard() {
   const createUpdatePayload = (): PlatformSettlementConfigUpdatePayload | string => {
     const payload: PlatformSettlementConfigUpdatePayload = {
       hold,
-      fixed_fee: "0.00",
+      net_by_currency: netByCurrency,
       payment_gateway: paymentGateway || null,
     };
     const trimmedCommission = commission.trim();
@@ -106,13 +108,14 @@ export function PlatformFeeCard() {
         return t("commerceSettlements.invalidCommission");
       }
       payload.commission_percent = trimmedCommission;
+    } else {
+      payload.commission_percent = null;
     }
-    if (trimmedFixedFee) {
-      if (!/^[0-9]+(\.[0-9]+)?$/.test(trimmedFixedFee)) {
-        return t("commerceSettlements.invalidFixedFee");
-      }
-      payload.fixed_fee = trimmedFixedFee;
+    if (!trimmedFixedFee) return t("commerceSettlements.invalidFixedFeeRequired");
+    if (!/^\d+(?:\.\d{1,2})?$/.test(trimmedFixedFee)) {
+      return t("commerceSettlements.invalidFixedFee");
     }
+    payload.fixed_fee = trimmedFixedFee;
     return payload;
   };
   const mutation = useMutation({
@@ -130,10 +133,11 @@ export function PlatformFeeCard() {
   const loadConfig = () => {
     const config = configQuery.data;
     if (!config) return;
-    setCommission((config.commission_percent ?? config.effective_commission_percent ?? "").trim() || "0.00");
-    setFixedFee((config.fixed_fee ?? "").trim() || "0.00");
+    setCommission(config.commission_percent?.trim() ?? "");
+    setFixedFee(config.fixed_fee?.trim() || "0.00");
     setHold(config.hold);
-    const gateway = config.payment_gateway ?? config.effective_payment_gateway ?? "";
+    setNetByCurrency(config.net_by_currency ?? null);
+    const gateway = config.payment_gateway ?? "";
     setPaymentGateway(isPaymentGateway(gateway) ? gateway : "");
     setLoaded(true);
     setValidationError(null);
@@ -165,6 +169,7 @@ export function PlatformFeeCard() {
     commission: commission.trim() || t("commerceSettlements.notSupplied"),
     fixedFee: fixedFee.trim() || t("commerceSettlements.notSupplied"),
     hold: t(hold ? "commerceSettlements.yes" : "commerceSettlements.no"),
+    netting: t(`commerceSettlements.${getSettlementNettingLabelKey(netByCurrency)}`),
     selectedGateway,
     effectiveGateway,
     gatewaySource: gatewayOptionsSource,
@@ -190,7 +195,27 @@ export function PlatformFeeCard() {
       {tenantId && configQuery.isError ? <p role="alert" className="mt-3 text-sm text-[#b42318]">{configQuery.error instanceof Error ? configQuery.error.message : t("commerceSettlements.configUnavailable")} <button type="button" onClick={() => void configQuery.refetch()} className="font-semibold underline">{t("commerceSettlements.retry")}</button></p> : null}
       {loaded ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="text-sm font-semibold text-[#31594d]">{t("commerceSettlements.commissionPercent")}<input value={commission} onChange={(event) => setCommission(event.target.value)} placeholder={t("commerceSettlements.commissionPlaceholder")} aria-describedby="platform-fee-commission-help" className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] placeholder:text-[#52736a]" /><span id="platform-fee-commission-help" className="mt-1 block text-xs font-normal text-[#52736a]">{t("commerceSettlements.commissionHelper")}</span></label>
+          <dl className="grid gap-3 rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-3 text-sm sm:col-span-2 lg:col-span-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div><dt className="font-semibold text-[#52736a]">{t("commerceSettlements.baseCurrency")}</dt><dd className="mt-1 text-[#06201c]">{configQuery.data?.base_currency ?? t("commerceSettlements.notSupplied")}</dd></div>
+            <div><dt className="font-semibold text-[#52736a]">{t("commerceSettlements.bankCurrency")}</dt><dd className="mt-1 text-[#06201c]">{configQuery.data?.bank_currency ?? t("commerceSettlements.notSupplied")}</dd></div>
+            <div><dt className="font-semibold text-[#52736a]">{t("commerceSettlements.payoutMatchesBaseCurrency")}</dt><dd className="mt-1 text-[#06201c]">{configQuery.data?.payout_matches_base_currency == null ? t("commerceSettlements.notSupplied") : t(configQuery.data.payout_matches_base_currency ? "commerceSettlements.yes" : "commerceSettlements.no")}</dd></div>
+            <div><dt className="font-semibold text-[#52736a]">{t("commerceSettlements.payoutAccountConfigured")}</dt><dd className="mt-1 text-[#06201c]">{configQuery.data?.payout_account_configured == null ? t("commerceSettlements.notSupplied") : t(configQuery.data.payout_account_configured ? "commerceSettlements.yes" : "commerceSettlements.no")}</dd></div>
+            <div><dt className="font-semibold text-[#52736a]">{t("commerceSettlements.effectiveNetByCurrency")}</dt><dd className="mt-1 text-[#06201c]">{t(`commerceSettlements.${getSettlementNettingLabelKey(configQuery.data?.effective_net_by_currency)}`)}</dd></div>
+          </dl>
+          {configQuery.data?.payout_matches_base_currency === false ? <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 sm:col-span-2 lg:col-span-3">{t("commerceSettlements.payoutCurrencyMismatch")}</p> : null}
+          <label className="text-sm font-semibold text-[#31594d]">
+            {t("commerceSettlements.netByCurrency")}
+            <select
+              value={netByCurrency === null ? "default" : String(netByCurrency)}
+              onChange={(event) => setNetByCurrency(event.target.value === "default" ? null : event.target.value === "true")}
+              className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] bg-white px-3 font-normal text-[#06201c]"
+            >
+              <option value="default">{t("commerceSettlements.nettingPlatformDefault")}</option>
+              <option value="true">{t("commerceSettlements.nettingPerCurrency")}</option>
+              <option value="false">{t("commerceSettlements.nettingInSettlementCurrency")}</option>
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-[#31594d]">{t("commerceSettlements.commissionPercent")}<input value={commission} onChange={(event) => setCommission(event.target.value)} placeholder={t("commerceSettlements.commissionPlaceholder")} aria-describedby="platform-fee-commission-help" className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] placeholder:text-[#52736a]" /><span id="platform-fee-commission-help" className="mt-1 block text-xs font-normal text-[#52736a]">{t("commerceSettlements.commissionHelper")}</span><span className="mt-1 block text-xs font-normal text-[#52736a]">{t("commerceSettlements.effectiveCommission")}: {configQuery.data?.effective_commission_percent ?? t("commerceSettlements.notSupplied")}</span></label>
           <label className="text-sm font-semibold text-[#31594d]">{t("commerceSettlements.fixedFee")} ({configQuery.data?.currency ?? ""})<input value={fixedFee} onChange={(event) => setFixedFee(event.target.value)} placeholder={t("commerceSettlements.fixedFeePlaceholder")} aria-describedby="platform-fee-fixed-help" className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 font-normal text-[#06201c] placeholder:text-[#52736a]" /><span id="platform-fee-fixed-help" className="mt-1 block text-xs font-normal text-[#52736a]">{t("commerceSettlements.fixedFeeHelper")}</span></label>
           <div>
             <label className="text-sm font-semibold text-[#31594d]">{t("commerceSettlements.paymentGateway")}

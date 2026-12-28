@@ -45,7 +45,7 @@ const safePlatformQueryParamsByRoute = [
   { prefix: "/courses", params: ["view", "item_id", "review_id", "status", "show_audit"] },
   {
     prefix: "/commerce",
-    params: ["from", "to", "enterprise", "status", "metric", "module", "currency", "page"],
+    params: ["from", "to", "enterprise", "status", "metric", "module", "currency", "page", "id"],
   },
 ] as const;
 
@@ -65,6 +65,7 @@ const safePlatformQueryValuePatterns: Readonly<Record<string, RegExp>> = {
   module: /^(products|services|events|trainings)$/,
   currency: /^[A-Z]{3}$/,
   page: /^[1-9]\d{0,5}$/,
+  id: /^[A-Za-z0-9_-]{1,128}$/,
 };
 
 function normalizeOrigin(value: string | undefined) {

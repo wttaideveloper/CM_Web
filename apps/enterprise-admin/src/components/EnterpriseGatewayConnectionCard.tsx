@@ -14,12 +14,23 @@ import {
   getStripeGatewayErrorKey,
   normalizeStripeGatewayConnectionResponse,
   validateStripeConnectCountry,
+  type StripeGatewayConnectionResponse,
 } from "../lib/enterprise-gateway-connection";
 import EnterpriseSearchableSelectField from "./EnterpriseSearchableSelectField";
 
 const REQUEST_OPTIONS = { baseUrl: "/api/enterprise-commerce" } as const;
 const CARD_CLASS_NAME = "rounded-2xl border border-[#e1ebe6] bg-white p-4 shadow-sm sm:p-5";
 const COUNTRY_OPTIONS = getCountryJurisdictionOptions();
+
+function formatStripeExpiresAt(value: string | null): string | null {
+  if (!value) return null;
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return null;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(timestamp));
+}
 
 /** Optional effective gateway metadata shown alongside the enterprise billing policy. */
 export interface EnterpriseGatewayConnectionCardProps {
@@ -40,6 +51,7 @@ export default function EnterpriseGatewayConnectionCard({
   const [countryError, setCountryError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [stripeDetails, setStripeDetails] = useState<StripeGatewayConnectionResponse | null>(null);
   const [confirmAction, setConfirmAction] = useState<"connect" | "refresh" | null>(null);
 
   const policyQuery = useQuery({
@@ -60,6 +72,7 @@ export default function EnterpriseGatewayConnectionCard({
     onSuccess: (result) => {
       setCountryError(null);
       setLink(result.onboardingUrl);
+      setStripeDetails(result);
       setNotice(result.statusMessage ?? (result.onboardingUrl ? t("stripeConnectLinkReady") : t("stripeConnectSubmitted")));
       setConfirmAction(null);
       void queryClient.invalidateQueries({ queryKey: ENTERPRISE_BILLING_POLICY_QUERY_KEY });
@@ -72,6 +85,7 @@ export default function EnterpriseGatewayConnectionCard({
     ),
     onSuccess: (result) => {
       setLink(result.onboardingUrl);
+      setStripeDetails(result);
       setNotice(result.statusMessage ?? t("stripeConnectStatusRefreshed"));
       setConfirmAction(null);
       void queryClient.invalidateQueries({ queryKey: ENTERPRISE_BILLING_POLICY_QUERY_KEY });
@@ -206,6 +220,14 @@ export default function EnterpriseGatewayConnectionCard({
           {connectMutation.isError && !confirmAction ? <p className="text-sm text-[#b42318]" role="alert">{t(getStripeGatewayErrorKey(connectMutation.error, "connect"))}</p> : null}
           {refreshMutation.isError && !confirmAction ? <p className="text-sm text-[#b42318]" role="alert">{t(getStripeGatewayErrorKey(refreshMutation.error, "refresh"))}</p> : null}
           {notice ? <p className="text-sm font-medium text-[#167550]" role="status">{notice}</p> : null}
+          {stripeDetails ? (
+            <dl className="grid gap-3 rounded-xl border border-[#edf3f0] bg-[#fbfdfc] p-3 sm:grid-cols-2">
+              {stripeDetails.status ? <div><dt className="text-xs font-semibold text-[#52736a]">{t("stripeConnectStatus")}</dt><dd className="mt-1 text-sm font-semibold text-[#06201c]">{stripeDetails.status}</dd></div> : null}
+              {stripeDetails.accountId ? <div><dt className="text-xs font-semibold text-[#52736a]">{t("stripeConnectAccountId")}</dt><dd className="mt-1 break-all text-sm font-semibold text-[#06201c]">{stripeDetails.accountId}</dd></div> : null}
+              {formatStripeExpiresAt(stripeDetails.expiresAt) ? <div><dt className="text-xs font-semibold text-[#52736a]">{t("stripeConnectExpiresAt")}</dt><dd className="mt-1 text-sm font-semibold text-[#06201c]">{formatStripeExpiresAt(stripeDetails.expiresAt)}</dd></div> : null}
+              {stripeDetails.requirementsDue.length ? <div className="sm:col-span-2"><dt className="text-xs font-semibold text-[#52736a]">{t("stripeConnectRequirementsDue")}</dt><dd className="mt-1 text-sm text-[#06201c]"><ul className="list-disc pl-5">{stripeDetails.requirementsDue.map((requirement) => <li key={requirement}>{requirement}</li>)}</ul></dd></div> : null}
+            </dl>
+          ) : null}
           {link ? (
             <a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#1f6a58]">
               {t("openStripeOnboarding")}

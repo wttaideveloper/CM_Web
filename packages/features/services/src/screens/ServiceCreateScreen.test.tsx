@@ -26,6 +26,7 @@ vi.mock("react-i18next", () => ({
       "services.noEligibleProviders": "No eligible providers are currently available. Provider assignment is optional; saving without one will leave this service unassigned.",
       "services.providerAssignmentOptional": "Provider assignment is optional. If you save without selecting a provider, this service will remain unassigned.",
       "services.providerOptionsLoadFailed": "Eligible providers could not be loaded. Refresh and try again. If you save without an assignment, this service will remain unassigned.",
+      "services.providerNotApproved": "This provider application is not approved, so no providers are eligible.",
     }[key] ?? key),
   }),
 }));
@@ -69,7 +70,7 @@ afterEach(() => {
 });
 
 async function renderScreen(
-  providerOptionsLoader?: () => Promise<{ id: string; userId: string; fullName: string }[]>,
+  providerOptionsLoader?: () => Promise<{ id: string; userId: string; fullName: string; businessType?: "individual_provider" | "organisation" }[]>,
 ) {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -167,6 +168,27 @@ describe("Service Create advanced availability", () => {
     await waitForText("Eligible providers could not be loaded");
     expect(container?.textContent).toContain("Refresh and try again");
     expect(container?.textContent).toContain("this service will remain unassigned");
+  });
+
+  it("renders a non-retryable provider-not-approved state", async () => {
+    await renderScreen(async () => {
+      throw new Error("PROVIDER_NOT_APPROVED");
+    });
+
+    await waitForText("provider application is not approved");
+    expect(container?.textContent).not.toContain("Retry");
+  });
+
+  it("auto-selects the single eligible individual provider", async () => {
+    await renderScreen(async () => [
+      { id: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", userId: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", fullName: "Dr Meera Rao", businessType: "individual_provider" as const },
+    ]);
+    await waitForText("Dr Meera Rao");
+    const providerSelect = Array.from(container?.querySelectorAll("select") ?? []).find((select) =>
+      Array.from(select.options).some((option) => option.textContent?.includes("Dr Meera Rao")),
+    );
+    expect(providerSelect).toBeInstanceOf(HTMLSelectElement);
+    expect((providerSelect as HTMLSelectElement).value).toBe("1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f");
   });
 
   it("shows platform defaults and blocked-period review state", async () => {

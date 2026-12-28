@@ -8,6 +8,7 @@ export * from "./tax.types";
 export * from "./refunds-invoices.types";
 export * from "./settlements-reports.types";
 export * from "./payments.service";
+export * from "./payment-errors";
 export * from "./currencies.service";
 export * from "./tax.service";
 export * from "./uploads.types";

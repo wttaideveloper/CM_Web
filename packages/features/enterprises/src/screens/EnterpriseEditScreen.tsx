@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { uploadCommerceFile } from "@ihp/commerce";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
@@ -68,6 +69,15 @@ function phoneNumberClass() {
   return "h-[46px] min-w-0 flex-1 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3.5 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e] focus:border-[#1f6a58]";
 }
 
+function phonePlaceholder(code: string) {
+  if (code === "+91") return "97896 87092";
+  if (code === "+44") return "7700 900000";
+  if (code === "+971") return "50 123 4567";
+  if (code === "+61") return "412 345 678";
+  if (code === "+65") return "8123 4567";
+  return "415 555 0192";
+}
+
 function sanitizePhoneNumber(value: string) {
   return value.replace(/[^0-9]/g, "");
 }
@@ -82,22 +92,23 @@ function combinePhone(code: string, number: string) {
   return `${code} ${trimmedNumber}`;
 }
 
-function splitPhoneValue(value: unknown) {
+/** Splits a persisted phone value into a country code and a country-code-free national number. */
+export function splitPhoneValue(value: unknown) {
   const text = formatText(value);
 
   if (!text) {
     return { code: defaultPhoneCode, number: "" };
   }
 
-  const matchedCode = phoneCodeOptions.find((option) => {
-    return text === option.code || text.startsWith(`${option.code} `) || text.startsWith(`${option.code}-`);
-  });
+  const matchedCode = [...phoneCodeOptions]
+    .sort((left, right) => right.code.length - left.code.length)
+    .find((option) => text === option.code || text.startsWith(`${option.code} `) || text.startsWith(`${option.code}-`) || text.startsWith(option.code));
 
   if (!matchedCode) {
     return { code: defaultPhoneCode, number: text };
   }
 
-  const number = text.slice(matchedCode.code.length).trim().replace(/^[-\s]+/, "");
+  const number = sanitizePhoneNumber(text.slice(matchedCode.code.length).trim());
 
   return {
     code: matchedCode.code,
@@ -155,6 +166,9 @@ export default function EnterpriseEditScreen({
   const [brandColor, setBrandColor] = useState("");
   const [tagline, setTagline] = useState("");
   const [status, setStatus] = useState<EnterpriseStatus>("active");
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [businessImageUploading, setBusinessImageUploading] = useState(false);
+  const [brandingError, setBrandingError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isNotFound, setIsNotFound] = useState(false);
@@ -228,6 +242,45 @@ export default function EnterpriseEditScreen({
     void fetchEnterprise();
   }, [resolvedEnterpriseId]);
 
+  async function uploadBrandImage(
+    file: File,
+    kind: "logo" | "business",
+  ) {
+    const maxSize = kind === "logo" ? 2 * 1024 * 1024 : 10 * 1024 * 1024;
+    const allowedTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+    if (!allowedTypes.has(file.type) || file.size === 0 || file.size > maxSize) {
+      setBrandingError(
+        kind === "logo"
+          ? "Choose a PNG, JPG, or WebP logo smaller than 2 MB."
+          : "Choose a PNG, JPG, or WebP image smaller than 10 MB.",
+      );
+      return;
+    }
+
+    try {
+      setBrandingError(null);
+      if (kind === "logo") setLogoUploading(true);
+      else setBusinessImageUploading(true);
+
+      const uploaded = await uploadCommerceFile(
+        file,
+        kind === "logo" ? "enterprise-logos" : "enterprise-images",
+      );
+      if (kind === "logo") setLogoUrl(uploaded.url);
+      else setBusinessImages(uploaded.url);
+    } catch (uploadError) {
+      setBrandingError(
+        uploadError instanceof Error
+          ? uploadError.message
+          : "Unable to upload the enterprise image.",
+      );
+    } finally {
+      if (kind === "logo") setLogoUploading(false);
+      else setBusinessImageUploading(false);
+    }
+  }
+
   async function handleSubmit() {
     const trimmedName = enterpriseName.trim();
     const trimmedTradingName = tradingName.trim();
@@ -274,14 +327,6 @@ export default function EnterpriseEditScreen({
       const combinedSecondaryPhone = trimmedSecondaryPhoneNumber
         ? combinePhone(secondaryPhoneCode, trimmedSecondaryPhoneNumber)
         : "";
-      const payloadStatus = status;
-
-      if (process.env.NODE_ENV !== "production") {
-        console.log("[Enterprise edit] submit status", {
-          enterprise_id: resolvedEnterpriseId,
-          selected_status: payloadStatus,
-        });
-      }
 
       const updatedEnterprise = await enterpriseUpdater(resolvedEnterpriseId, {
         business_short_name: trimmedTradingName,
@@ -309,7 +354,6 @@ export default function EnterpriseEditScreen({
         ...(trimmedSuiteUnit ? { suite_unit: trimmedSuiteUnit } : {}),
         ...(trimmedBrandColor ? { brand_color: trimmedBrandColor } : {}),
         ...(trimmedTagline ? { tagline: trimmedTagline } : {}),
-        status: payloadStatus,
       });
 
       if (process.env.NODE_ENV !== "production") {
@@ -377,7 +421,7 @@ export default function EnterpriseEditScreen({
           <div>
             <h2 className="text-2xl font-bold text-[#06201c]">Edit Enterprise</h2>
             <p className="mt-1 text-sm text-[#52736a]">
-              Update the enterprise profile and status.
+              Update the enterprise profile.
             </p>
           </div>
         </div>
@@ -438,7 +482,10 @@ export default function EnterpriseEditScreen({
                   {option}
                 </option>
               ))}
-              {businessCategory && !hasOption(businessCategory, businessCategoryOptions) ? (
+              <option value="individual_practitioner">Individual Practitioner</option>
+              {businessCategory
+              && businessCategory !== "individual_practitioner"
+              && !hasOption(businessCategory, businessCategoryOptions) ? (
                 <option value={businessCategory}>{businessCategory}</option>
               ) : null}
             </select>
@@ -517,6 +564,7 @@ export default function EnterpriseEditScreen({
                   value={businessPhoneCode}
                   onChange={(event) => setBusinessPhoneCode(event.target.value)}
                   className={phoneCodeClass()}
+                  aria-label="Primary phone country code"
                 >
                   {phoneCodeOptions.map((option, index) => (
                     <option key={`${option.label}-${index}`} value={option.code}>
@@ -528,9 +576,10 @@ export default function EnterpriseEditScreen({
                   type="text"
                   value={businessPhoneNumber}
                   onChange={(event) => setBusinessPhoneNumber(sanitizePhoneNumber(event.target.value))}
-                  placeholder="415 555 0192"
+                  placeholder={phonePlaceholder(businessPhoneCode)}
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  aria-label="Primary phone number"
                   className={phoneNumberClass()}
                 />
               </div>
@@ -551,6 +600,7 @@ export default function EnterpriseEditScreen({
                   value={secondaryPhoneCode}
                   onChange={(event) => setSecondaryPhoneCode(event.target.value)}
                   className={phoneCodeClass()}
+                  aria-label="Secondary phone country code"
                 >
                   {phoneCodeOptions.map((option, index) => (
                     <option key={`${option.label}-${index}`} value={option.code}>
@@ -564,9 +614,10 @@ export default function EnterpriseEditScreen({
                   onChange={(event) =>
                     setSecondaryPhoneNumber(sanitizePhoneNumber(event.target.value))
                   }
-                  placeholder="415 555 0134"
+                  placeholder={phonePlaceholder(secondaryPhoneCode)}
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  aria-label="Secondary phone number"
                   className={phoneNumberClass()}
                 />
               </div>
@@ -636,30 +687,71 @@ export default function EnterpriseEditScreen({
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <label className="block">
               <FieldLabel>Logo URL</FieldLabel>
-              <input
-                type="text"
-                value={logoUrl}
-                onChange={(event) => setLogoUrl(event.target.value)}
-                className={inputClass()}
-              />
+              <div className="mt-1.5 flex min-h-28 items-center gap-4 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-3">
+                {logoUrl ? (
+                  <img src={logoUrl} alt="Enterprise logo preview" className="h-20 w-20 rounded-xl border border-[#dfe9e4] object-cover" />
+                ) : (
+                  <div className="flex h-20 w-20 items-center justify-center rounded-xl border border-dashed border-[#cfe0d8] text-xs text-[#7f9d94]">Logo</div>
+                )}
+                <label className="block flex-1">
+                  <span className="text-xs font-semibold text-[#52736a]">Upload PNG, JPG, or WebP up to 2 MB</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={logoUploading}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) void uploadBrandImage(file, "logo");
+                      event.target.value = "";
+                    }}
+                    className="mt-2 block w-full text-sm text-[#52736a]"
+                  />
+                </label>
+              </div>
             </label>
             <label className="block">
               <FieldLabel>Business Images</FieldLabel>
-              <input
-                type="text"
-                value={businessImages}
-                onChange={(event) => setBusinessImages(event.target.value)}
-                className={inputClass()}
-              />
+              <div className="mt-1.5 flex min-h-28 items-center gap-4 rounded-xl border border-[#d7e5df] bg-[#f9fcfa] p-3">
+                {businessImages ? (
+                  <img src={businessImages} alt="Business image preview" className="h-20 w-32 rounded-xl border border-[#dfe9e4] object-cover" />
+                ) : (
+                  <div className="flex h-20 w-32 items-center justify-center rounded-xl border border-dashed border-[#cfe0d8] text-xs text-[#7f9d94]">Banner</div>
+                )}
+                <label className="block flex-1">
+                  <span className="text-xs font-semibold text-[#52736a]">Upload PNG, JPG, or WebP up to 10 MB</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={businessImageUploading}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) void uploadBrandImage(file, "business");
+                      event.target.value = "";
+                    }}
+                    className="mt-2 block w-full text-sm text-[#52736a]"
+                  />
+                </label>
+              </div>
             </label>
             <label className="block">
               <FieldLabel>Brand Color</FieldLabel>
-              <input
-                type="text"
-                value={brandColor}
-                onChange={(event) => setBrandColor(event.target.value)}
-                className={inputClass()}
-              />
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  type="color"
+                  value={/^#[0-9a-f]{6}$/i.test(brandColor) ? brandColor : "#1f6a58"}
+                  onChange={(event) => setBrandColor(event.target.value)}
+                  aria-label="Choose brand color"
+                  className="h-[46px] w-16 shrink-0 rounded-xl border border-[#d7e5df] bg-white p-1"
+                />
+                <input
+                  type="text"
+                  value={brandColor}
+                  onChange={(event) => setBrandColor(event.target.value)}
+                  placeholder="#1f6a58"
+                  aria-label="Brand color hex code"
+                  className={phoneNumberClass()}
+                />
+              </div>
             </label>
             <label className="block">
               <FieldLabel>Tagline</FieldLabel>
@@ -672,17 +764,22 @@ export default function EnterpriseEditScreen({
             </label>
             <label className="block md:col-span-2">
               <FieldLabel>Status</FieldLabel>
-              <select
-                value={status}
-                onChange={(event) => setStatus(event.target.value as EnterpriseStatus)}
-                className={selectClass()}
+              <div
+                aria-label={`Enterprise status: ${status}`}
+                className="mt-1.5 flex h-[46px] items-center rounded-xl border border-[#d7e5df] bg-[#f1f4f3] px-3.5 text-sm font-semibold capitalize text-[#52736a]"
               >
-                <option value="draft">Draft</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
+                {status}
+              </div>
+              <p className="mt-1 text-xs text-[#7f9d94]">
+                Status is managed by Platform Admin.
+              </p>
             </label>
           </div>
+          {brandingError ? (
+            <p role="alert" className="mt-4 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] px-4 py-3 text-sm text-[#8f3b2f]">
+              {brandingError}
+            </p>
+          ) : null}
         </div>
 
         {error ? (

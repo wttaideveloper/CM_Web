@@ -8,6 +8,9 @@ import type {
   PaymentPolicyResponse,
   PaymentResponse,
   PaymentVerifyPayload,
+  CheckoutResponse,
+  PaymentRequest,
+  QuoteResponse,
 } from "./payments.types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,6 +89,22 @@ export async function getPaymentEligibility(
 /** Creates a payment for a purchased training order (POST /payments). */
 export function createPayment(payload: CommerceRecord, options?: CommerceRequestOptions): Promise<CommerceJsonValue> {
   return commercePost<CommerceJsonValue, CommerceRecord>("/payments", payload, options);
+}
+
+/** Requests a backend-calculated payment quote. */
+export function getPaymentQuote(
+  payload: PaymentRequest,
+  options?: CommerceRequestOptions,
+): Promise<QuoteResponse> {
+  return commercePost<QuoteResponse, PaymentRequest>("/payments/quote", payload, options);
+}
+
+/** Opens an existing unpaid payment and receives dynamic gateway SDK parameters. */
+export function getPaymentCheckout(
+  paymentId: string,
+  options?: CommerceRequestOptions,
+): Promise<CheckoutResponse> {
+  return commerceGet<CheckoutResponse>(`/payments/${commercePathSegment(paymentId, "paymentId")}/checkout`, undefined, options);
 }
 
 /** Verifies a payment (POST /payments/{id}/verify). */

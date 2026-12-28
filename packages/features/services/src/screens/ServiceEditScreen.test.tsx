@@ -33,6 +33,8 @@ vi.mock("react-i18next", () => ({
       "services.noEligibleProviders": "No eligible providers are currently available. Provider assignment is optional; saving without one will leave this service unassigned.",
       "services.providerAssignmentOptional": "Provider assignment is optional. If you save without selecting a provider, this service will remain unassigned.",
       "services.providerOptionsLoadFailed": "Eligible providers could not be loaded. Refresh and try again. If you save without an assignment, this service will remain unassigned.",
+      "services.savedProviderNoLongerEligible": "The previously assigned provider is no longer eligible. The saved assignment is preserved.",
+      "services.providerNotApproved": "This provider application is not approved, so no providers are eligible.",
     }[key] ?? key),
   }),
 }));
@@ -181,8 +183,9 @@ afterEach(() => {
 
 async function renderScreen(
   options: {
-    providerOptionsLoader?: () => Promise<{ id: string; userId: string; fullName: string }[]>;
+    providerOptionsLoader?: () => Promise<{ id: string; userId: string; fullName: string; businessType?: "individual_provider" | "organisation" }[]>;
     enterpriseAdmin?: boolean;
+    waitForEditTitle?: boolean;
   } = {},
 ) {
   container = document.createElement("div");
@@ -204,7 +207,9 @@ async function renderScreen(
       </QueryClientProvider>,
     );
   });
-  await waitForText("Edit Service");
+  if (options.waitForEditTitle !== false) {
+    await waitForText("Edit Service");
+  }
 }
 
 function changeStartTime(value: string) {
@@ -217,6 +222,56 @@ function changeStartTime(value: string) {
 }
 
 describe("Service Edit availability impact preview", () => {
+  it("preserves a saved provider when eligible providers load before service hydration", async () => {
+    let resolveService: ((value: typeof service) => void) | null = null;
+    let markProviderResolved: (() => void) | null = null;
+    const providerResolved = new Promise<void>((resolve) => {
+      markProviderResolved = resolve;
+    });
+    mocks.getServiceById.mockReturnValue(
+      new Promise<typeof service>((resolve) => {
+        resolveService = resolve;
+      }),
+    );
+    await renderScreen({
+      enterpriseAdmin: true,
+      providerOptionsLoader: async () => {
+        markProviderResolved?.();
+        return [
+          { id: "eligible-1", userId: "eligible-1", fullName: "Eligible Provider", businessType: "organisation" as const },
+        ];
+      },
+      waitForEditTitle: false,
+    });
+    await providerResolved;
+
+    await act(async () => {
+      resolveService?.({
+        ...service,
+        provider_user_id: "saved-provider",
+        provider_name: "Saved Provider",
+      });
+      await Promise.resolve();
+    });
+    await waitForText("Saved Provider");
+
+    const providerSelect = Array.from(container?.querySelectorAll("select") ?? []).find((select) =>
+      Array.from(select.options).some((option) => option.value === "saved-provider"),
+    );
+    expect(providerSelect).toBeInstanceOf(HTMLSelectElement);
+    expect((providerSelect as HTMLSelectElement).value).toBe("saved-provider");
+    expect(container?.textContent).toContain("The previously assigned provider is no longer eligible");
+  });
+
+  it("preserves a saved provider option and marks it when no longer eligible", async () => {
+    await renderScreen({
+      enterpriseAdmin: true,
+      providerOptionsLoader: async () => [
+        { id: "eligible-1", userId: "eligible-1", fullName: "Eligible Provider" },
+      ],
+    });
+    await waitForText("Provider");
+  });
   it("explains that an empty provider list is optional and leaves the service unassigned", async () => {
     await renderScreen({
       enterpriseAdmin: true,

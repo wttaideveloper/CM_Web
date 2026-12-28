@@ -16,6 +16,7 @@ import { platformCommerceRequest } from "../lib/platform-commerce-client";
 import {
   formatSettlementPercentage,
   getPayoutAccountDisplay,
+  getSettlementNettingLabelKey,
   getSettlementGatewayPresentation,
   getSettlementScheduleLabelKey,
   getSettlementWeekdayLabelKey,
@@ -79,7 +80,11 @@ export function SettlementConfiguration({ tenantId, tenantName }: { tenantId: st
 export function SettlementConfigData({ config, tenantName }: { config: SettlementConfigResponse; tenantName?: string }) {
   const { t } = useTranslation("platform");
   const missing = t("commerceSettlements.notSupplied");
-  const account = getPayoutAccountDisplay(config) === "withheld" ? t("commerceSettlements.payoutAccountWithheld") : missing;
+  const account = config.payout_account_configured === true
+    ? t("commerceSettlements.payoutAccountWithheld")
+    : config.payout_account_configured === false
+      ? missing
+      : getPayoutAccountDisplay(config) === "withheld" ? t("commerceSettlements.payoutAccountWithheld") : missing;
   const gateway = getSettlementGatewayPresentation(undefined, config);
   const scheduleKey = getSettlementScheduleLabelKey(config.schedule);
   const isWeekly = config.schedule === "weekly";
@@ -97,6 +102,11 @@ export function SettlementConfigData({ config, tenantName }: { config: Settlemen
     }] : []),
     ...(isMonthly ? [{ label: t("commerceSettlements.monthDay"), value: Number.isInteger(config.month_day) && config.month_day >= 1 && config.month_day <= 28 ? t("commerceSettlements.monthDayValue", { day: config.month_day }) : t("commerceSettlements.unknownValue") }] : []),
     { label: t("commerceSettlements.currency"), value: config.currency },
+    { label: t("commerceSettlements.baseCurrency"), value: config.base_currency ?? missing },
+    { label: t("commerceSettlements.bankCurrency"), value: config.bank_currency ?? missing },
+    { label: t("commerceSettlements.payoutMatchesBaseCurrency"), value: config.payout_matches_base_currency == null ? missing : config.payout_matches_base_currency ? t("commerceSettlements.yes") : t("commerceSettlements.no") },
+    { label: t("commerceSettlements.payoutAccountConfigured"), value: config.payout_account_configured === undefined ? missing : config.payout_account_configured ? t("commerceSettlements.yes") : t("commerceSettlements.no") },
+    { label: t("commerceSettlements.effectiveNetByCurrency"), value: t(`commerceSettlements.${getSettlementNettingLabelKey(config.effective_net_by_currency)}`) },
     { label: t("commerceSettlements.minimumPayout"), value: <MoneyCell value={config.min_payout} currency={config.currency} /> },
     { label: t("commerceSettlements.commission"), value: formatSettlementPercentage(config.commission_percent) ?? t("commerceSettlements.unknownValue") },
     { label: t("commerceSettlements.effectiveCommission"), value: formatSettlementPercentage(config.effective_commission_percent) ?? t("commerceSettlements.unknownValue") },
@@ -109,7 +119,10 @@ export function SettlementConfigData({ config, tenantName }: { config: Settlemen
     { label: t("commerceSettlements.gatewaySource"), value: gateway.sourceLabelKey ? t(`commerceSettlements.${gateway.sourceLabelKey}`) : missing },
     { label: t("commerceSettlements.gatewayConfigured"), value: config.payment_gateway_configured === undefined ? missing : config.payment_gateway_configured ? t("commerceSettlements.yes") : t("commerceSettlements.no") },
   ];
-  return <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{values.map(({ label, value }) => <div key={label} className="rounded-xl border border-[#edf3f0] bg-white p-3"><dt className="text-xs font-bold text-[#52736a]">{label}</dt><dd className="mt-1 break-words text-sm text-[#31594d]">{value}</dd></div>)}</dl>;
+  return <>
+    <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{values.map(({ label, value }) => <div key={label} className="rounded-xl border border-[#edf3f0] bg-white p-3"><dt className="text-xs font-bold text-[#52736a]">{label}</dt><dd className="mt-1 break-words text-sm text-[#31594d]">{value}</dd></div>)}</dl>
+    {config.payout_matches_base_currency === false ? <p role="status" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{t("commerceSettlements.payoutCurrencyMismatch")}</p> : null}
+  </>;
 }
 
 /** Runs a confirmed dry-run or settlement operation for one enterprise or the eligible scope. */

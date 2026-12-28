@@ -705,7 +705,7 @@ export default function OwnerDetailsStep({
             <button
               type="button"
               onClick={() => setShowPassword((current) => !current)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#52736a] transition hover:text-[#1f6a58]"
+              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#52736a] transition hover:text-[#1f6a58]"
               aria-label={showPassword ? "Hide password" : "Show password"}
             >
               {showPassword ? <EyeOffIcon /> : <EyeIcon />}
@@ -772,7 +772,7 @@ export default function OwnerDetailsStep({
             <button
               type="button"
               onClick={() => setShowConfirmPassword((current) => !current)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#52736a] transition hover:text-[#1f6a58]"
+              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#52736a] transition hover:text-[#1f6a58]"
               aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
             >
               {showConfirmPassword ? <EyeOffIcon /> : <EyeIcon />}
@@ -861,7 +861,7 @@ export default function OwnerDetailsStep({
               setFormError(null);
               clearError("terms");
             }}
-            className="mt-1 h-4 w-4 rounded border-[#9fb5ad] text-[#1f6a58] focus:ring-[#1f6a58]"
+            className="mt-0.5 h-6 w-6 shrink-0 rounded border-[#9fb5ad] accent-[#1f6a58] focus:ring-[#1f6a58]"
           />
           <span className="text-sm text-[#35544b]">
             I agree to the Terms of Service and Privacy Policy
@@ -870,11 +870,11 @@ export default function OwnerDetailsStep({
         </label>
       </div>
 
-      <div className="sticky bottom-0 mt-5 border-t border-[#e5ece8] bg-white/95 pt-4 backdrop-blur-sm">
+      <div className="mt-5 border-t border-[#e5ece8] bg-white pt-4">
         <button
           type="submit"
           disabled={!isFormReady}
-          className="flex h-11 w-full items-center justify-center rounded-[14px] bg-[#1f6a58] text-sm font-bold text-white transition hover:bg-[#185746] disabled:cursor-not-allowed disabled:bg-[#8fb5aa]"
+          className="flex h-11 w-full items-center justify-center rounded-[14px] bg-[#1f6a58] text-sm font-bold text-white transition hover:bg-[#185746] disabled:cursor-not-allowed disabled:bg-[#4e6f65]"
         >
           {isSubmitting
             ? "Creating Account..."

@@ -183,7 +183,9 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
       );
     },
     onSuccess: (updated, action) => {
-      queryClient.setQueryData(physicianQueryKeys.applicationDetail(app.id), updated);
+      const detailQueryKey = physicianQueryKeys.applicationDetail(app.id);
+      queryClient.setQueryData(detailQueryKey, updated);
+      void queryClient.invalidateQueries({ queryKey: detailQueryKey });
       void queryClient.invalidateQueries({ queryKey: ["physician-applications"] });
       setPendingAction(null);
       setError(null);
@@ -204,9 +206,12 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
     verificationQuery.data?.fee?.state === "waived";
   const decisionPending =
     verifyMutation.isPending || decisionMutation.isPending;
+  const approvalCheckpointsSaved =
+    app.identity_verified === true && app.credentials_verified === true;
   const approvalBlocked =
     verificationQuery.isLoading ||
     verificationQuery.isError ||
+    !approvalCheckpointsSaved ||
     (feeRequiresApproval && !feeCleared);
 
   const requestAction = (action: DecisionAction) => {
@@ -266,12 +271,13 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
           <p className="text-xs text-[#52736a]">{t("review.help.checkpointsRequired")}</p>
         </div>
         <div className="space-y-1">
-          <label className="flex items-center gap-2 text-sm font-medium text-[#06201c]">
+          <label className="flex items-center gap-2.5 text-sm font-medium text-[#06201c]">
             <input
               type="checkbox"
               checked={identityVerified}
               disabled={!reviewable || verifyMutation.isPending}
               onChange={(event) => setIdentityVerified(event.target.checked)}
+              className="h-6 w-6 rounded border-[#9fb5ad] accent-[#1f6a58]"
             />
             {t("review.identityVerified")}
           </label>
@@ -280,12 +286,13 @@ function DecisionPanel({ app }: { app: PhysicianApplication }) {
           </p>
         </div>
         <div className="space-y-1">
-          <label className="flex items-center gap-2 text-sm font-medium text-[#06201c]">
+          <label className="flex items-center gap-2.5 text-sm font-medium text-[#06201c]">
             <input
               type="checkbox"
               checked={credentialsVerified}
               disabled={!reviewable || verifyMutation.isPending}
               onChange={(event) => setCredentialsVerified(event.target.checked)}
+              className="h-6 w-6 rounded border-[#9fb5ad] accent-[#1f6a58]"
             />
             {t("review.credentialsVerified")}
           </label>

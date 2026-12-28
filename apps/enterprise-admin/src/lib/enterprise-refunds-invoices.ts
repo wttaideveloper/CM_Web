@@ -78,22 +78,39 @@ export function enterpriseRefundsInvoicesQueryKeys(accountId: string, tenantId: 
   };
 }
 
-function assertRecordTenant<T extends { tenant_id?: string | null }>(record: T, authenticatedTenantId: string, kind: string): T {
-  if (record.tenant_id !== undefined && record.tenant_id !== authenticatedTenantId) {
+function assertRecordTenant<T extends { tenant_id?: string | null }>(
+  record: T,
+  authenticatedTenantId: string,
+  kind: string,
+  allowNullTenant = false,
+): T {
+  if (
+    record.tenant_id !== undefined
+    && record.tenant_id !== null
+    && record.tenant_id !== authenticatedTenantId
+  ) {
+    throw new Error(`The ${kind} response did not match the authenticated tenant scope.`);
+  }
+  if (record.tenant_id === null && !allowNullTenant) {
     throw new Error(`The ${kind} response did not match the authenticated tenant scope.`);
   }
   return record;
 }
 
-function assertListTenant<T extends { items: readonly { tenant_id?: string | null }[] }>(response: T, authenticatedTenantId: string, kind: string): T {
-  response.items.forEach((record) => assertRecordTenant(record, authenticatedTenantId, kind));
+function assertListTenant<T extends { items: readonly { tenant_id?: string | null }[] }>(
+  response: T,
+  authenticatedTenantId: string,
+  kind: string,
+  allowNullTenant = false,
+): T {
+  response.items.forEach((record) => assertRecordTenant(record, authenticatedTenantId, kind, allowNullTenant));
   return response;
 }
 
 export const assertEnterpriseRefundTenant = <T extends RefundResponse>(refund: T, tenantId: string): T => assertRecordTenant(refund, tenantId, "refund");
 export const assertEnterpriseRefundListTenant = <T extends { items: readonly RefundResponse[] }>(response: T, tenantId: string): T => assertListTenant(response, tenantId, "refund");
-export const assertEnterpriseInvoiceTenant = <T extends InvoiceResponse>(invoice: T, tenantId: string): T => assertRecordTenant(invoice, tenantId, "invoice");
-export const assertEnterpriseInvoiceListTenant = <T extends { items: readonly InvoiceResponse[] }>(response: T, tenantId: string): T => assertListTenant(response, tenantId, "invoice");
+export const assertEnterpriseInvoiceTenant = <T extends InvoiceResponse>(invoice: T, tenantId: string): T => assertRecordTenant(invoice, tenantId, "invoice", true);
+export const assertEnterpriseInvoiceListTenant = <T extends { items: readonly InvoiceResponse[] }>(response: T, tenantId: string): T => assertListTenant(response, tenantId, "invoice", true);
 
 /** Platform-default templates use a null tenant; tenant-specific templates must match the session tenant. */
 export function assertEnterpriseInvoiceTemplateTenant<T extends InvoiceTemplateResponse>(template: T, tenantId: string): T {
@@ -111,12 +128,60 @@ export function hasEnterpriseFinanceScope(accountId: string | null, tenantId: st
 export function normalizeEnterpriseFinancePage<T>(value: unknown, requestedPage: number, requestedPageSize: number): { items: readonly T[]; total: number; page: number; page_size: number } {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("The Finance service returned an invalid list response.");
   const response = value as Record<string, unknown>;
-  if (!Array.isArray(response.items) || typeof response.total !== "number" || !Number.isFinite(response.total) || response.total < 0) {
+  const nestedData = isRecord(response.data) ? response.data : null;
+  const recordArrays = [response.items, response.invoices, response.records, response.results, response.list]
+    .find((candidate) => Array.isArray(candidate));
+  const nestedRecordArrays = nestedData
+    ? [nestedData.items, nestedData.invoices, nestedData.records, nestedData.results, nestedData.list]
+      .find((candidate) => Array.isArray(candidate))
+    : null;
+  const items = recordArrays
+    ?? nestedRecordArrays
+    ?? (Array.isArray(response.data) ? response.data : null);
+  if (!items) {
     throw new Error("The Finance service returned an invalid list response.");
   }
-  const page = isPositiveInteger(response.page) ? response.page : requestedPage;
-  const pageSize = isPositiveInteger(response.page_size) ? response.page_size : requestedPageSize;
-  return { items: response.items as T[], total: response.total, page, page_size: pageSize };
+
+  const pagination = isRecord(response.pagination)
+    ? response.pagination
+    : isRecord(response.meta)
+      ? response.meta
+      : isRecord(nestedData?.pagination)
+        ? nestedData.pagination
+        : isRecord(nestedData?.meta)
+          ? nestedData.meta
+          : null;
+  const totalCandidate = pagination?.total
+    ?? pagination?.count
+    ?? nestedData?.total
+    ?? nestedData?.count
+    ?? response.total
+    ?? response.count
+    ?? response.length;
+  if (!isNonNegativeInteger(totalCandidate)) {
+    throw new Error("The Finance service returned an invalid list response.");
+  }
+
+  const pageCandidate = pagination?.page
+    ?? nestedData?.page
+    ?? response.page;
+  const pageSizeCandidate = pagination?.page_size
+    ?? pagination?.limit
+    ?? pagination?.size
+    ?? pagination?.per_page
+    ?? nestedData?.page_size
+    ?? nestedData?.limit
+    ?? nestedData?.size
+    ?? nestedData?.per_page
+    ?? response.page_size
+    ?? response.limit
+    ?? response.size
+    ?? response.per_page;
+  const page = normalizePositiveInteger(pageCandidate) ?? requestedPage;
+  const pageSize = normalizePositiveInteger(pageSizeCandidate) ?? requestedPageSize;
+  const total = normalizeNonNegativeInteger(totalCandidate);
+  if (total === null) throw new Error("The Finance service returned an invalid list response.");
+  return { items: items as T[], total, page, page_size: pageSize };
 }
 
 /** Returns a finite display-page count, preserving a page for valid empty results. */
@@ -152,6 +217,27 @@ export function enterpriseFinanceErrorKey(error: unknown): "unauthorized" | "for
   return "loadError";
 }
 
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0;
+function normalizePositiveInteger(value: unknown): number | null {
+  return normalizeInteger(value, true);
+}
+
+function normalizeNonNegativeInteger(value: unknown): number | null {
+  return normalizeInteger(value, false);
+}
+
+function normalizeInteger(value: unknown, positive: boolean): number | null {
+  if (typeof value === "number") {
+    return Number.isInteger(value) && (positive ? value > 0 : value >= 0) ? value : null;
+  }
+  if (typeof value !== "string" || !/^\d+$/.test(value.trim())) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && (positive ? parsed > 0 : parsed >= 0) ? parsed : null;
+}
+
+function isNonNegativeInteger(value: unknown): boolean {
+  return normalizeNonNegativeInteger(value) !== null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

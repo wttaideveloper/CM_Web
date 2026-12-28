@@ -14,6 +14,7 @@ import {
   buildEnterpriseFinanceReportParams,
   buildEnterpriseFinanceReportExportParams,
   enterpriseFinanceReportQueryKey, getEnterpriseReportFields, parseEnterpriseFinanceReportForTenant,
+  ENTERPRISE_SETTLEMENT_STATUS_OPTIONS,
   type EnterpriseFinanceReportCategory, type EnterpriseFinanceReportData, type EnterpriseFinanceReportFilters,
 } from "@/lib/enterprise-finance-reports";
 import { enterpriseFinanceDate } from "@/lib/enterprise-refunds-invoices";
@@ -49,16 +50,7 @@ const STATUS_OPTIONS_BY_CATEGORY: Record<"payments" | "refunds" | "settlements",
     { value: "rejected", label: "Rejected" },
     { value: "failed", label: "Failed" },
   ],
-  settlements: [
-    { value: "pending", label: "Pending" },
-    { value: "processing", label: "Processing" },
-    { value: "paid", label: "Paid" },
-    { value: "completed", label: "Completed" },
-    { value: "failed", label: "Failed" },
-    { value: "cancelled", label: "Cancelled" },
-    { value: "on_hold", label: "On hold" },
-    { value: "review", label: "Under review" },
-  ],
+  settlements: ENTERPRISE_SETTLEMENT_STATUS_OPTIONS,
 };
 
 /** Displays merchant-scoped, read-only financial reports from the Enterprise Commerce BFF. */

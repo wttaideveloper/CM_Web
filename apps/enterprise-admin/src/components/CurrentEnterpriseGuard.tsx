@@ -23,7 +23,13 @@ export function buildEnterpriseOnboardingCopy(t: (key: string) => string): Enter
     submitting: t("submitting"), retry: t("retry"), completed: t("completed"), completedRetry: t("completedRetry"),
     loadingTitle: t("loadingTitle"), loadingDescription: t("loadingDescription"), unavailableTitle: t("unavailableTitle"),
     noEnterprise: t("noEnterprise"), ownerRequired: t("ownerRequired"), tenantInactive: t("tenantInactive"), multiple: t("multiple"),
-    deactivated: t("deactivated"), errors: { emailUsed: t("errors.emailUsed"), invalid: t("errors.invalid"), unauthorized: t("errors.unauthorized"), unavailable: t("errors.unavailable"), generic: t("errors.generic") },
+    deactivated: t("deactivated"),
+    currencyLoading: t("currencyLoading"), currencyLoadFailed: t("currencyLoadFailed"), currencyFallback: t("currencyFallback"), currencyRetry: t("currencyRetry"),
+    errors: {
+      emailUsed: t("errors.emailUsed"), invalid: t("errors.invalid"), unauthorized: t("errors.unauthorized"), unavailable: t("errors.unavailable"), generic: t("errors.generic"),
+      ownerRequired: t("errors.ownerRequired"), tenantNotActive: t("errors.tenantNotActive"), multipleEnterprises: t("errors.multipleEnterprises"),
+      enterpriseDeactivated: t("errors.enterpriseDeactivated"), invalidCurrency: t("errors.invalidCurrency"),
+    },
   };
 }
 

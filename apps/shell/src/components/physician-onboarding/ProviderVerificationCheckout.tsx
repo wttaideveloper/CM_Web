@@ -1,11 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { VerificationFeeCheckoutPayload } from "@ihp/physician-onboarding/types";
 import type { PhysicianApplication } from "@ihp/physician-onboarding/types";
 import type { PhysicianApplicationDraftInput } from "@ihp/physician-onboarding/types";
 import { StripeVerificationPayment } from "./StripeVerificationPayment";
 import { useProviderVerificationCheckout } from "./useProviderVerificationCheckout";
+import ShellQuoteSummary from "../payment/ShellQuoteSummary";
 
 interface Props {
   checkout: VerificationFeeCheckoutPayload;
@@ -31,16 +33,36 @@ export function ProviderVerificationCheckout({
   draft,
 }: Props) {
   const { t } = useTranslation("physicianOnboarding");
+  const { t: tShell } = useTranslation("shell");
+  const [billingCountry, setBillingCountry] = useState(draft.country?.trim() || application.country || "");
+  const [billingState, setBillingState] = useState("");
+  const [billingCity, setBillingCity] = useState("");
+  const [postalCode, setPostalCode] = useState("");
+  const [addressLine1, setAddressLine1] = useState("");
+  const [addressLine2, setAddressLine2] = useState("");
+  const [taxId, setTaxId] = useState("");
+  const [isBusiness, setIsBusiness] = useState(false);
   const flow = useProviderVerificationCheckout(checkout, {
     applicationId: application.id,
     name: draft.full_name?.trim() || application.full_name || "",
     email: draft.email?.trim() || application.email || "",
-    country: draft.country?.trim() || application.country || "",
+    country: billingCountry,
+    state: billingState,
+    city: billingCity,
+    postal_code: postalCode,
+    address_line1: addressLine1,
+    address_line2: addressLine2,
+    tax_id: taxId,
+    is_business: isBusiness,
   });
   const paymentGateway = flow.payment?.checkout.gateway;
   const clientSecret =
     paymentGateway === "stripe"
       ? checkoutStrings(flow.payment!.checkout, "client_secret")
+      : "";
+  const publishableKey =
+    paymentGateway === "stripe"
+      ? checkoutStrings(flow.payment!.checkout, "publishable_key")
       : "";
 
   return (
@@ -59,6 +81,38 @@ export function ProviderVerificationCheckout({
         <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
           {flow.notice}
         </p>
+      ) : null}
+      {!flow.payment ? (
+        <fieldset className="space-y-3 rounded-xl border border-[#e1ebe6] p-4">
+          <legend className="px-1 text-sm font-bold text-[#06201c]">{tShell("paymentFlow.billingTaxAddress")}</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm font-semibold text-[#31594d]">{tShell("paymentFlow.country")}
+              <input value={billingCountry} onChange={(event) => setBillingCountry(event.target.value.toUpperCase())} maxLength={2} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+            </label>
+            <label className="text-sm font-semibold text-[#31594d]">{tShell("paymentFlow.state")}
+              <input value={billingState} onChange={(event) => setBillingState(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+            </label>
+            <label className="text-sm font-semibold text-[#31594d]">{tShell("paymentFlow.city")}
+              <input value={billingCity} onChange={(event) => setBillingCity(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+            </label>
+            <label className="text-sm font-semibold text-[#31594d]">{tShell("paymentFlow.postalCode")}
+              <input value={postalCode} onChange={(event) => setPostalCode(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+            </label>
+            <label className="text-sm font-semibold text-[#31594d]">{tShell("paymentFlow.addressLine1")}
+              <input value={addressLine1} onChange={(event) => setAddressLine1(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+            </label>
+            <label className="text-sm font-semibold text-[#31594d]">{tShell("paymentFlow.addressLine2")}
+              <input value={addressLine2} onChange={(event) => setAddressLine2(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+            </label>
+            <label className="text-sm font-semibold text-[#31594d]">{tShell("paymentFlow.taxId")}
+              <input value={taxId} onChange={(event) => setTaxId(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal" />
+            </label>
+            <label className="flex items-center gap-2 pt-6 text-sm font-semibold text-[#31594d]">
+              <input type="checkbox" checked={isBusiness} onChange={(event) => setIsBusiness(event.target.checked)} />
+              {tShell("paymentFlow.businessCustomer")}
+            </label>
+          </div>
+        </fieldset>
       ) : null}
       {flow.quote || flow.payment ? (
         <button
@@ -93,16 +147,7 @@ export function ProviderVerificationCheckout({
           <p className="text-xs text-[#52736a]">
             {flow.quote.description || t("fee.quoteDescription")}
           </p>
-          <dl className="grid gap-1 text-sm">
-            <div className="flex justify-between gap-4">
-              <dt>{t("fee.tax")}</dt>
-              <dd>{flow.quote.charge_currency} {flow.quote.charge_tax}</dd>
-            </div>
-            <div className="flex justify-between gap-4 font-semibold">
-              <dt>{t("fee.totalDue")}</dt>
-              <dd>{flow.quote.charge_currency} {flow.quote.charge_total}</dd>
-            </div>
-          </dl>
+          <ShellQuoteSummary quote={flow.quote} />
           <div className="space-y-1">
             <div className="flex flex-wrap gap-2">
               <button
@@ -132,6 +177,7 @@ export function ProviderVerificationCheckout({
       {flow.payment && paymentGateway === "stripe" ? (
         <StripeVerificationPayment
           clientSecret={clientSecret}
+          publishableKey={publishableKey || null}
           onConfirmed={(id) =>
             flow.verifyStripe(id) ??
             Promise.reject(new Error(t("fee.paymentResultUnavailable")))

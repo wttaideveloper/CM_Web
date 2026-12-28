@@ -7,6 +7,7 @@ import { ConfirmationDialog, ShortId } from "@ihp/ui";
 import { useState } from "react";
 
 import { assertEnterpriseInvoiceTenant, enterpriseFinanceAmount, enterpriseFinanceDate, enterpriseRefundsInvoicesQueryKeys } from "@/lib/enterprise-refunds-invoices";
+import { formatInvoiceSnapshotFields } from "@/lib/enterprise-invoice-details";
 import EnterpriseCustomerDisplay from "./EnterpriseCustomerDisplay";
 import { FinanceRecordError } from "./EnterpriseFinanceRecordStates";
 
@@ -86,7 +87,22 @@ function InvoiceFields({ invoice, onSelect, accountId, tenantId, enterpriseId }:
 }
 
 function SnapshotRecord({ title, record }: { title: string; record: NonNullable<InvoiceResponse["billing"]> }) {
-  return <section className="mt-4"><h3 className="font-bold text-[#06201c]">{title}</h3><pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-3 text-xs text-[#31594d]">{JSON.stringify(record, null, 2)}</pre></section>;
+  const fields = formatInvoiceSnapshotFields(record);
+  return <section className="mt-4 rounded-xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
+    <h3 className="font-bold text-[#06201c]">{title}</h3>
+    {fields.length ? (
+      <dl className="mt-3 grid gap-x-4 gap-y-3 sm:grid-cols-2">
+        {fields.map((field) => (
+          <div key={field.label} className="min-w-0">
+            <dt className="text-xs font-semibold text-[#52736a]">{field.label}</dt>
+            <dd className="mt-1 break-words text-sm text-[#31594d]">{field.value}</dd>
+          </div>
+        ))}
+      </dl>
+    ) : (
+      <p className="mt-2 text-sm text-[#52736a]">No details were supplied.</p>
+    )}
+  </section>;
 }
 
 function DebitNoteForm({ invoice, accountId, tenantId, enterpriseId, onCreated }: { invoice: InvoiceResponse; accountId: string; tenantId: string; enterpriseId: string; onCreated: (invoiceId: string) => void }) {

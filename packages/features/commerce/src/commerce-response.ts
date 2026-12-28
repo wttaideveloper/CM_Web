@@ -5,6 +5,9 @@ export interface CommerceErrorDetail {
   readonly code?: string;
   readonly message?: string;
   readonly missing?: readonly string[];
+  readonly currency?: string;
+  readonly unpaid_payments?: number;
+  readonly open_settlements?: number;
 }
 
 /** HTTP error that preserves the backend status without exposing response headers or credentials. */
@@ -45,11 +48,21 @@ function readStructuredErrorDetail(body: CommerceJsonValue | null): CommerceErro
   const code = readString(record.code);
   const message = readString(record.message);
   const missing = isStringArray(record.missing) ? record.missing : undefined;
-  if (code === null && message === null && missing === undefined) return null;
+  const currency = readString(record.currency);
+  const unpaidPayments = typeof record.unpaid_payments === "number" && Number.isInteger(record.unpaid_payments)
+    ? record.unpaid_payments
+    : undefined;
+  const openSettlements = typeof record.open_settlements === "number" && Number.isInteger(record.open_settlements)
+    ? record.open_settlements
+    : undefined;
+  if (code === null && message === null && missing === undefined && currency === null && unpaidPayments === undefined && openSettlements === undefined) return null;
   return {
     ...(code === null ? {} : { code }),
     ...(message === null ? {} : { message }),
     ...(missing === undefined ? {} : { missing }),
+    ...(currency === null ? {} : { currency }),
+    ...(unpaidPayments === undefined ? {} : { unpaid_payments: unpaidPayments }),
+    ...(openSettlements === undefined ? {} : { open_settlements: openSettlements }),
   };
 }
 

@@ -24,8 +24,9 @@ export const STATIC_SECURITY_HEADERS: readonly SecurityHeader[] = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   // Legacy clickjacking defence for browsers that ignore CSP frame-ancestors.
   { key: "X-Frame-Options", value: "DENY" },
-  // Camera/microphone are used by attendance check-in and voice messages only.
-  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()" },
+  // Camera/microphone are used by attendance check-in and voice messages; payment
+  // delegates to vetted checkout origins (Stripe Elements and Razorpay).
+  { key: "Permissions-Policy", value: 'camera=(self), microphone=(self), geolocation=(), payment=(self "https://js.stripe.com" "https://checkout.razorpay.com"), usb=()' },
 ];
 
 /** Options for {@link buildContentSecurityPolicy}. */
@@ -40,6 +41,11 @@ export interface ContentSecurityPolicyOptions {
    * values (for example an unconfigured environment variable) are ignored.
    */
   readonly connectOrigins?: readonly (string | undefined)[];
+  /**
+   * Extra origins the page may embed in iframes (for example Stripe Elements).
+   * Unset or malformed values are ignored.
+   */
+  readonly frameOrigins?: readonly (string | undefined)[];
 }
 
 /** Generates a base64 nonce from 16 random bytes using Web Crypto. */
@@ -113,8 +119,11 @@ export function resolveConfiguredHttpsOrigin(value: string | undefined): string 
  * runtime — a documented deviation tracked in the deployment ADR exception.
  */
 export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions): string {
-  const { nonce, isDevelopment, connectOrigins = [] } = options;
+  const { nonce, isDevelopment, connectOrigins = [], frameOrigins = [] } = options;
   const connectSources = toConnectSources(connectOrigins);
+  const frameSources = frameOrigins
+    .map((candidate) => resolveConfiguredHttpsOrigin(candidate))
+    .filter((origin): origin is string => Boolean(origin));
 
   const directives: Record<string, string[]> = {
     "default-src": ["'self'"],
@@ -124,7 +133,7 @@ export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions
     "media-src": ["'self'", "blob:", "https:"],
     "font-src": ["'self'", "data:"],
     "connect-src": ["'self'", ...connectSources, ...(isDevelopment ? ["ws:", "http://localhost:*"] : [])],
-    "frame-src": ["'self'", "blob:", "https://www.youtube-nocookie.com"],
+    "frame-src": ["'self'", "blob:", "https://www.youtube-nocookie.com", ...frameSources],
     "worker-src": ["'self'", "blob:"],
     "object-src": ["'none'"],
     "base-uri": ["'self'"],

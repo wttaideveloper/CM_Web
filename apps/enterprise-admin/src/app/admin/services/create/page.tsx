@@ -21,7 +21,7 @@ export default function EnterpriseCreateServicePage() {
           enterpriseId={enterpriseId}
           enterpriseName={enterpriseName}
           tenantId={tenantId ?? undefined}
-          providerOptionsLoader={loadEnterpriseServiceProviderOptions}
+          providerOptionsLoader={(enterpriseId) => loadEnterpriseServiceProviderOptions(enterpriseId)}
           meetingProvidersLoader={getMeetingProviders}
         />
       )}

@@ -2,6 +2,9 @@ import { commerceGet, commerceGetResponse, commercePathSegment, commercePost, co
 import type { CommerceJsonValue } from "./common.types";
 import type { PlatformSettlementConfigUpdatePayload } from "./settlements-reports.types";
 import type {
+  PayoutAttemptActionResponse,
+  PayoutAttemptListParams,
+  PayoutAttemptListResponse,
   SettlementConfigParams,
   SettlementConfigResponse,
   SettlementConfigUpdatePayload,
@@ -94,4 +97,37 @@ export async function exportSettlementCsv(settlementId: string, options?: Commer
     { ...options, accept: "text/csv" },
   );
   return response.blob();
+}
+
+/** Lists Super Admin payout attempts using the backend's offset/limit pagination. */
+export function listPayoutAttempts(
+  params: PayoutAttemptListParams = {},
+  options: CommerceRequestOptions = {},
+): Promise<PayoutAttemptListResponse> {
+  return commerceGet<PayoutAttemptListResponse>("/billing/payout-attempts", params, options);
+}
+
+/** Reconciles an ambiguous payout attempt with the provider's transfer reference. */
+export function reconcilePayoutAttempt(
+  attemptId: string,
+  payload: { reference: string },
+  options?: CommerceRequestOptions,
+): Promise<PayoutAttemptActionResponse> {
+  return commercePost<PayoutAttemptActionResponse, typeof payload>(
+    `/billing/payout-attempts/${commercePathSegment(attemptId, "attemptId")}/reconcile`,
+    payload,
+    options,
+  );
+}
+
+/** Requests a retry for an eligible payout attempt. */
+export function retryPayoutAttempt(
+  attemptId: string,
+  options?: CommerceRequestOptions,
+): Promise<PayoutAttemptActionResponse> {
+  return commercePost<PayoutAttemptActionResponse, Record<string, never>>(
+    `/billing/payout-attempts/${commercePathSegment(attemptId, "attemptId")}/retry`,
+    {},
+    options,
+  );
 }

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { isInternalUserRole, useAuth } from "@ihp/auth";
 import { getAllProviderAssignedServices, getServicesPage, UnifiedCalendarPanel } from "@ihp/services";
+import { EligibleProvidersApiError } from "@ihp/enterprise-runtime";
 
 import AppShell from "@/components/layout/AppShell";
 import CurrentEnterpriseGuard from "@/components/enterprise/CurrentEnterpriseGuard";
@@ -18,8 +19,27 @@ export default function ShellCalendarPage() {
 
 function EnterpriseCalendar({ enterpriseId, enterpriseName }: { enterpriseId: string; enterpriseName: string }) {
   const servicesQuery = useQuery({ queryKey: ["unified-calendar-services", enterpriseId], queryFn: ({ signal }) => loadEnterpriseServices(enterpriseId, signal), staleTime: 60_000 });
-  const providersQuery = useQuery({ queryKey: ["unified-calendar-providers", enterpriseId], queryFn: loadEnterpriseServiceProviderOptions, staleTime: 60_000 });
-  return <UnifiedCalendarPanel role="enterprise" enterpriseId={enterpriseId} enterpriseName={enterpriseName} serviceOptions={servicesQuery.data ?? []} providerOptions={providersQuery.data ?? []} />;
+  const providersQuery = useQuery({
+    queryKey: ["unified-calendar-providers", enterpriseId],
+    queryFn: () => loadEnterpriseServiceProviderOptions(enterpriseId),
+    staleTime: 60_000,
+  });
+  const providerOptionsErrorCode =
+    providersQuery.error instanceof EligibleProvidersApiError
+      ? providersQuery.error.code
+      : providersQuery.isError
+        ? "PROVIDER_CHECK_UNAVAILABLE"
+        : null;
+  return <UnifiedCalendarPanel
+    role="enterprise"
+    enterpriseId={enterpriseId}
+    enterpriseName={enterpriseName}
+    serviceOptions={servicesQuery.data ?? []}
+    providerOptions={providersQuery.data ?? []}
+    providerOptionsLoadFailed={providersQuery.isError}
+    providerOptionsErrorCode={providerOptionsErrorCode}
+    onRetryProviderOptions={() => void providersQuery.refetch()}
+  />;
 }
 
 async function loadEnterpriseServices(enterpriseId: string, signal?: AbortSignal) {

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useTranslation } from "react-i18next";
 
 import { formatServiceBookingEnum } from "../service-booking-management";
 import { getUnifiedCalendarEntryDateKeys, listCalendarDates, getUnifiedCalendarRange, moveUnifiedCalendarDate, type UnifiedCalendarEntry, type UnifiedCalendarModule, type UnifiedCalendarView } from "../unified-calendar.models";
@@ -22,6 +23,9 @@ type UnifiedCalendarPanelProps = {
   providerUserId?: string | null;
   serviceOptions?: readonly ServiceDto[];
   providerOptions?: readonly ServiceProviderOption[];
+  providerOptionsLoadFailed?: boolean;
+  providerOptionsErrorCode?: string | null;
+  onRetryProviderOptions?: () => void;
 };
 
 function today(timeZone = DEFAULT_TIMEZONE): string {
@@ -134,7 +138,8 @@ export function safeDetailPath(entry: UnifiedCalendarEntry): string | null {
   return null;
 }
 
-export function UnifiedCalendarPanel({ role, enterpriseId, enterpriseName, providerUserId, serviceOptions = [], providerOptions = [] }: UnifiedCalendarPanelProps) {
+export function UnifiedCalendarPanel({ role, enterpriseId, enterpriseName, providerUserId, serviceOptions = [], providerOptions = [], providerOptionsLoadFailed = false, providerOptionsErrorCode = null, onRetryProviderOptions }: UnifiedCalendarPanelProps) {
+  const { t } = useTranslation("physicianOnboarding");
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -203,6 +208,33 @@ export function UnifiedCalendarPanel({ role, enterpriseId, enterpriseName, provi
         <label className="text-xs font-bold text-[#52736a]">Service<select value={serviceFilter} onChange={(event) => { setServiceFilter(event.target.value); updateUrl({ service_id: event.target.value }); }} className="mt-1 h-10 w-full rounded-xl border border-[#d7e5df] px-3 text-sm text-[#06201c]"><option value="">All Services</option>{serviceOptions.map((service) => <option key={service.id} value={service.id}>{service.service_name}</option>)}</select></label>
         <label className="flex items-center gap-2 self-end text-sm font-semibold text-[#31594d]"><input type="checkbox" checked={includeCancelled} onChange={(event) => { setIncludeCancelled(event.target.checked); updateUrl({ include_cancelled: event.target.checked }); }} /> Include cancelled</label>
       </div> : null}
+      {providerOptionsLoadFailed && role === "enterprise" ? (
+        <div role="alert" className="border-t border-[#e1ebe6] px-4 py-3 text-sm text-[#52736a]">
+          <p className="font-semibold">
+            {providerOptionsErrorCode === "PROVIDER_SUSPENDED"
+              ? t("services.providerSuspended")
+              : providerOptionsErrorCode === "ENTERPRISE_INACTIVE"
+                ? t("services.enterpriseInactive")
+                : providerOptionsErrorCode === "PROVIDER_NOT_APPROVED"
+                  ? t("services.providerNotApproved")
+                  : providerOptionsErrorCode === "PROVIDER_CHECK_UNAVAILABLE"
+                    ? t("services.providerCheckUnavailable")
+                    : providerOptionsErrorCode === "PROVIDER_FORBIDDEN"
+                      ? t("services.providerForbidden")
+                      : providerOptionsErrorCode === "ENTERPRISE_NOT_FOUND"
+                        ? t("services.enterpriseNotFound")
+                        : t("services.providerOptionsLoadFailed")}
+          </p>
+          {providerOptionsErrorCode !== "PROVIDER_SUSPENDED"
+            && providerOptionsErrorCode !== "ENTERPRISE_INACTIVE"
+            && providerOptionsErrorCode !== "PROVIDER_NOT_APPROVED"
+            && onRetryProviderOptions ? (
+              <button type="button" onClick={onRetryProviderOptions} className="mt-1 font-semibold underline">
+                {t("services.retryEligibleProviders")}
+              </button>
+            ) : null}
+        </div>
+      ) : null}
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e1ebe6] bg-white p-4 shadow-sm"><div className="flex flex-wrap gap-2"><button type="button" onClick={() => changeDate(today(timezone))} className="h-9 rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#1f6a58]">Today</button><button type="button" onClick={() => changeDate(moveUnifiedCalendarDate(view, selectedDate, -1))} className="h-9 rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#52736a]">Previous</button><button type="button" onClick={() => changeDate(moveUnifiedCalendarDate(view, selectedDate, 1))} className="h-9 rounded-full border border-[#d7e5df] px-4 text-sm font-semibold text-[#52736a]">Next</button></div><div className="flex gap-1 rounded-full bg-[#f4faf7] p-1">{(["month", "week", "day"] as const).map((item) => <button key={item} type="button" onClick={() => changeView(item)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ${view === item ? "bg-white text-[#1f6a58] shadow-sm" : "text-[#52736a]"}`}>{formatServiceBookingEnum(item)}</button>)}</div></div>
     {query.data ? <div className="grid gap-3 lg:grid-cols-2">

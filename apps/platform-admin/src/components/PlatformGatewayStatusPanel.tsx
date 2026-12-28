@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { getGatewayStatus, runGatewayHealthCheck, type CommerceJsonValue, type CommerceRecord } from "@ihp/commerce";
-import { platformCommerceRequest } from "@/lib/platform-commerce-client";
+import { platformCommerceRequest } from "../lib/platform-commerce-client";
 import { getGatewayProviderNameKey, mapGatewayStatus } from "./platform-gateway-status";
 import {
   GatewayStatusError,
@@ -62,8 +62,8 @@ export default function PlatformGatewayStatusPanel() {
     onError: () => setHealthResult({ message: t("gateway.healthCheckFailed"), failed: true, healthy: false, assignedGateways: [] }),
   });
 
-  if (gatewayQuery.isPending) return <GatewayStatusSkeleton />;
-  if (gatewayQuery.error) return <GatewayStatusError onRetry={() => void gatewayQuery.refetch()} />;
+  if (gatewayQuery.isPending && !gatewayQuery.data) return <GatewayStatusSkeleton />;
+  if (gatewayQuery.error && !gatewayQuery.data) return <GatewayStatusError onRetry={() => void gatewayQuery.refetch()} />;
   if (!gatewayQuery.data) {
     return (
       <section className="rounded-2xl border border-[#e1ebe6] bg-white p-6 shadow-sm" role="status">
@@ -92,7 +92,15 @@ export default function PlatformGatewayStatusPanel() {
           ) : null}
         </div>
         {status.editable === false ? <p className="mt-2 text-sm text-[#52736a]">{t("gateway.managedSettingsNote")}</p> : null}
+        {gatewayQuery.error ? (
+          <p role="alert" className="mt-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#b42318]">
+            {t("gateway.refreshStatusFailed")}
+          </p>
+        ) : null}
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" disabled={gatewayQuery.isFetching} onClick={() => void gatewayQuery.refetch()} className="rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#1f6a58] disabled:opacity-60">
+            {gatewayQuery.isFetching ? t("gateway.refreshingStatus") : t("gateway.refreshStatus")}
+          </button>
           <button type="button" disabled={healthMutation.isPending} onClick={() => { setHealthResult(null); healthMutation.mutate(); }} className="rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
             {healthMutation.isPending ? t("gateway.running") : t("gateway.runHealthCheck")}
           </button>

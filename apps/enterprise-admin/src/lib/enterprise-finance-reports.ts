@@ -10,6 +10,16 @@ import type {
 
 export const ENTERPRISE_FINANCE_REPORT_PAGE_SIZE = 25;
 
+export const ENTERPRISE_SETTLEMENT_STATUS_OPTIONS = [
+  { value: "pending", label: "Pending" },
+  { value: "processing", label: "Processing" },
+  { value: "paid", label: "Paid" },
+  { value: "review", label: "Under review" },
+  { value: "failed", label: "Failed" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: "on_hold", label: "On hold" },
+] as const;
+
 /** Report categories supported by the merchant Finance reports page. */
 export type EnterpriseFinanceReportCategory = "payments" | "refunds" | "settlements" | "currency" | "tax";
 

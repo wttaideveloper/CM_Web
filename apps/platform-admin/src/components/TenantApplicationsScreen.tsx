@@ -227,10 +227,12 @@ export default function TenantApplicationsScreen() {
 
         <div className="flex flex-wrap items-start gap-3">
           <div className="w-64 space-y-1">
-            <span className="block text-xs font-medium text-[#52736a]">
+            <label htmlFor="tenant-status-filter" className="block text-xs font-medium text-[#52736a]">
               {t("tenantApplications.filterStatusLabel")}
-            </span>
+            </label>
             <SearchableSelectField
+              id="tenant-status-filter"
+              ariaLabel={t("tenantApplications.filterStatusLabel")}
               value={status}
               options={statusOptions}
               placeholder={t("tenantApplications.filterStatusPlaceholder")}

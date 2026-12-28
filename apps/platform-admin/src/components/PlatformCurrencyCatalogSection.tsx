@@ -8,6 +8,7 @@ import { ConfirmationDialog, StatusPill } from "@ihp/ui";
 import { platformCommerceRequest } from "@/lib/platform-commerce-client";
 import SearchableSelectField from "./SearchableSelectField";
 import { currencySectionHeadingIds } from "./platform-currencies";
+import { readCurrencyDeactivationError } from "./platform-currencies-live";
 
 /** Lists all currencies with searchable filtering and working availability controls. */
 export default function PlatformCurrencyCatalogSection({
@@ -50,6 +51,7 @@ export default function PlatformCurrencyCatalogSection({
       ]);
     },
   });
+  const deactivationError = readCurrencyDeactivationError(mutation.error);
 
   return (
     <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6" aria-labelledby={currencySectionHeadingIds.supported}>
@@ -95,7 +97,19 @@ export default function PlatformCurrencyCatalogSection({
           </table>
         </div>
       ) : null}
-      {mutation.isError ? <p role="alert" className="mt-3 text-sm text-[#b42318]">{t("currencyCatalog.updateFailed")}</p> : null}
+      {deactivationError?.kind === "unsettled_balance" ? (
+        <p role="alert" className="mt-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#b42318]">
+          {t("currencyCatalog.unsettledBalance409", {
+            currency: deactivationError.currency ?? currencyToToggle?.code ?? "",
+            unpaidPayments: deactivationError.unpaidPayments,
+            openSettlements: deactivationError.openSettlements,
+          })}
+        </p>
+      ) : deactivationError?.kind === "base_currency" ? (
+        <p role="alert" className="mt-3 rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#b42318]">
+          {t("currencyCatalog.baseCurrency409")}
+        </p>
+      ) : mutation.isError ? <p role="alert" className="mt-3 text-sm text-[#b42318]">{t("currencyCatalog.updateFailed")}</p> : null}
       <ConfirmationDialog
         open={currencyToToggle !== null}
         title={t(currencyToToggle?.is_active ? "currencyCatalog.confirmDisableTitle" : "currencyCatalog.confirmEnableTitle")}
@@ -110,7 +124,15 @@ export default function PlatformCurrencyCatalogSection({
         cancelLabel={t("currencyCatalog.cancel")}
         destructive={currencyToToggle?.is_active === true}
         pending={mutation.isPending}
-        error={mutation.isError ? t("currencyCatalog.updateFailed") : null}
+        error={deactivationError?.kind === "unsettled_balance"
+          ? t("currencyCatalog.unsettledBalance409", {
+              currency: deactivationError.currency ?? currencyToToggle?.code ?? "",
+              unpaidPayments: deactivationError.unpaidPayments,
+              openSettlements: deactivationError.openSettlements,
+            })
+          : deactivationError?.kind === "base_currency"
+            ? t("currencyCatalog.baseCurrency409")
+            : mutation.isError ? t("currencyCatalog.updateFailed") : null}
         onCancel={() => { setCurrencyToToggle(null); mutation.reset(); }}
         onConfirm={() => {
           if (currencyToToggle && !currencyToToggle.is_base && currencyToToggle.code !== baseCurrency && !mutation.isPending) {

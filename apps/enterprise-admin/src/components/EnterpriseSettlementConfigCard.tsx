@@ -6,15 +6,15 @@ import { ConfirmationDialog } from "@ihp/ui";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { enterpriseFinanceAmount, enterpriseFinanceDate } from "@/lib/enterprise-refunds-invoices";
-import { ENTERPRISE_BILLING_POLICY_QUERY_KEY } from "@/lib/enterprise-gateway-connection";
+import { enterpriseFinanceAmount, enterpriseFinanceDate } from "../lib/enterprise-refunds-invoices";
+import { ENTERPRISE_BILLING_POLICY_QUERY_KEY } from "../lib/enterprise-gateway-connection";
 import {
   ENTERPRISE_SETTLEMENT_GATEWAYS,
   buildSettlementConfigUpdatePayload,
   createSettlementConfigFormState,
   validateSettlementConfigForm,
   type SettlementConfigFormState,
-} from "@/lib/enterprise-settlements";
+} from "../lib/enterprise-settlements";
 import { FinanceRecordError } from "./EnterpriseFinanceRecordStates";
 import EnterpriseSettlementConfigForm from "./EnterpriseSettlementConfigForm";
 import type { EnterpriseSelectOption } from "./EnterpriseSearchableSelectField";
@@ -153,6 +153,9 @@ export default function EnterpriseSettlementConfigCard({
       ? t(`gatewayOptions.${form.paymentGateway}`)
       : t("platformDefaultGatewayOption")
     : t("gatewaySelectionLocked");
+  const nettingLabel = (value: boolean | null | undefined) => value === null || value === undefined
+    ? t("netByCurrencyFollowsPolicy")
+    : t(value ? "netByCurrencyEnabled" : "netByCurrencyDisabled");
 
   const apiErrorMessage = saveMutation.error instanceof CommerceApiError
     ? saveMutation.error.message
@@ -194,8 +197,14 @@ export default function EnterpriseSettlementConfigCard({
             [t("weekday"), config.weekday],
             [t("monthDay"), config.month_day],
             [t("currency"), config.currency],
-            [t("commission"), config.effective_commission_percent ?? config.commission_percent ?? t("noValue")],
+            [t("baseCurrency"), config.base_currency ?? t("noValue")],
+            [t("bankCurrency"), config.bank_currency ?? t("noValue")],
+            [t("payoutMatchesBaseCurrency"), config.payout_matches_base_currency === null || config.payout_matches_base_currency === undefined ? t("noValue") : t(config.payout_matches_base_currency ? "yes" : "no")],
+            [t("payoutAccountConfigured"), config.payout_account_configured === undefined ? t("noValue") : t(config.payout_account_configured ? "configured" : "notConfigured")],
+            [t("commission"), config.effective_commission_percent ?? t("noValue")],
             [t("fixedFees"), enterpriseFinanceAmount(config.fixed_fee, config.currency)],
+            [t("enterpriseNetByCurrency"), nettingLabel(config.net_by_currency)],
+            [t("effectiveNetByCurrency"), nettingLabel(config.effective_net_by_currency)],
             [t("minimumPayout"), enterpriseFinanceAmount(config.min_payout, config.currency)],
             [t("holdStatus"), config.hold ? t("onHold") : t("notOnHold")],
             [t("payoutAccount"), formatPayoutAccountSummary(config.payout_account, t("noValue"))],
@@ -208,6 +217,9 @@ export default function EnterpriseSettlementConfigCard({
             </div>
           ))}
         </dl>
+      ) : null}
+      {config && !isEditing && config.payout_matches_base_currency === false ? (
+        <p role="status" className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{t("payoutCurrencyMismatch")}</p>
       ) : null}
 
       {config && isEditing && form ? (

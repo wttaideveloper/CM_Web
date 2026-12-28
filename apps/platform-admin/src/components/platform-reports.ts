@@ -22,6 +22,16 @@ export const reportCategories = [
 
 export type ReportCategory = (typeof reportCategories)[number];
 
+export const PLATFORM_SETTLEMENT_STATUS_OPTIONS = [
+  { value: "pending", label: "Pending" },
+  { value: "processing", label: "Processing" },
+  { value: "paid", label: "Paid" },
+  { value: "review", label: "Under review" },
+  { value: "failed", label: "Failed" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: "on_hold", label: "On hold" },
+] as const;
+
 /** Payment Reports is the initially selected tab, so its query panel mounts on page entry. */
 export const defaultReportCategory: ReportCategory = "payments";
 

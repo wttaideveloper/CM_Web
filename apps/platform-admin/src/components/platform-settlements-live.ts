@@ -161,6 +161,13 @@ export function formatSettlementPercentage(value: string | null | undefined, loc
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(percentage)}%`;
 }
 
+/** Returns the localized label for configured or effective currency netting. */
+export function getSettlementNettingLabelKey(value: boolean | null | undefined): "nettingPerCurrency" | "nettingInSettlementCurrency" | "nettingPlatformDefault" {
+  if (value === true) return "nettingPerCurrency";
+  if (value === false) return "nettingInSettlementCurrency";
+  return "nettingPlatformDefault";
+}
+
 export function settlementErrorKey(status: number | undefined): "sessionExpired" | "accessDenied" | "resourceNotFound" | "invalidRequest" | "dataUnavailable" {
   if (status === 401) return "sessionExpired";
   if (status === 403) return "accessDenied";

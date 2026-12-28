@@ -17,6 +17,9 @@ import { buildProductTaxClassPayload, getProductTaxClassOptions } from "../produ
 import { parseProductImages, serializeProductImages, extractImageName, extractMediaName, MAX_PRODUCT_IMAGES, MAX_PRODUCT_IMAGE_BYTES, MAX_PRODUCT_VIDEO_BYTES, isVideoMedia, type ProductImageItem } from "../utils/product-image.utils";
 import type { ProductCreateScreenProps, ProductProviderOption } from "../types/product-screen-config.types";
 import { clearProductCreateDraft, getProductCreateDraft, productCreateDraftKey, saveProductCreateDraft } from "../product-create-draft-memory";
+import type { ProductKind } from "../types/product.types";
+import { validateProductShipping } from "../utils/product-shipping";
+import { ProductShippingFields } from "../components/ProductShippingFields";
 
 const tabs = ["Product Info", "Pricing", "Images", "Review"];
 
@@ -264,11 +267,19 @@ export default function ProductCreateScreen({
   enterprisesLoader = getEnterprises,
   enterpriseLocationsLoader = getEnterpriseLocations,
   providerOptionsLoader,
+  countryOptionsLoader,
 }: ProductCreateScreenProps = {}) {
   const { t: taxClassT } = useTranslation("productTaxClass");
   const router = useRouter();
   const isEnterpriseAdmin = mode === "enterprise-admin";
   const currenciesQuery = useQuery({ queryKey: ["product-currencies"], queryFn: () => listCurrencies(), retry: false, staleTime: 30_000 });
+  const countryCatalogQuery = useQuery({
+    queryKey: ["commerce-country-catalog"],
+    queryFn: () => countryOptionsLoader ? countryOptionsLoader() : Promise.resolve([]),
+    enabled: Boolean(countryOptionsLoader),
+    retry: false,
+    staleTime: 300_000,
+  });
   const currencyOptions = currenciesQuery.data?.items?.filter((currency) => currency.is_active).map((currency) => ({ value: currency.code, label: currency.code })) ?? [];
   const draftKey = productCreateDraftKey(mode, ownerTenantId, ownerEnterpriseId);
   const [restoredDraft] = useState(() => draftKey ? getProductCreateDraft(draftKey) : null);
@@ -311,6 +322,9 @@ export default function ProductCreateScreen({
   const [stockManagement, setStockManagement] = useState(restoredDraft?.stockManagement ?? "");
   const [currency, setCurrency] = useState(restoredDraft?.currency ?? "");
   const [publishStatus, setPublishStatus] = useState(restoredDraft?.publishStatus ?? "");
+  const [productKind, setProductKind] = useState<ProductKind>(restoredDraft?.productKind ?? "physical");
+  const [shipsGlobally, setShipsGlobally] = useState(restoredDraft?.shipsGlobally ?? true);
+  const [shippingCountries, setShippingCountries] = useState<string[]>(restoredDraft?.shippingCountries ?? []);
   const [customAttributes, setCustomAttributes] = useState<CustomAttributeRow[]>(restoredDraft?.customAttributes ?? []);
   const [enterpriseOptions, setEnterpriseOptions] = useState<EnterpriseOption[]>([]);
   const [locationOptions, setLocationOptions] = useState<LocationOption[]>([]);
@@ -430,6 +444,9 @@ export default function ProductCreateScreen({
     setStockManagement(draft.stockManagement);
     setCurrency(draft.currency);
     setPublishStatus(draft.publishStatus);
+    setProductKind(draft.productKind);
+    setShipsGlobally(draft.shipsGlobally);
+    setShippingCountries(draft.shippingCountries);
     setCustomAttributes(draft.customAttributes);
   }, [draftKey, isEnterpriseAdmin]);
   useEffect(() => {
@@ -443,9 +460,9 @@ export default function ProductCreateScreen({
       activeTab, enterpriseId, productName, productDescription, productCategory, productPrice,
       productImages, locationId, providerUserId, providerName, sku, barcodeUpc, weight,
       dimensions, salePrice, costPrice, taxClass, stockQuantity, lowStockAlertThreshold,
-      stockManagement, currency, publishStatus, customAttributes,
+      stockManagement, currency, publishStatus, customAttributes, productKind, shipsGlobally, shippingCountries,
     });
-  }, [activeTab, barcodeUpc, costPrice, currency, customAttributes, dimensions, draftKey, enterpriseId, isEnterpriseAdmin, locationId, lowStockAlertThreshold, productCategory, productDescription, productImages, productName, productPrice, providerName, providerUserId, publishStatus, salePrice, sku, stockManagement, stockQuantity, taxClass, weight]);
+  }, [activeTab, barcodeUpc, costPrice, currency, customAttributes, dimensions, draftKey, enterpriseId, isEnterpriseAdmin, locationId, lowStockAlertThreshold, productCategory, productDescription, productImages, productKind, productName, productPrice, providerName, providerUserId, publishStatus, salePrice, shippingCountries, shipsGlobally, sku, stockManagement, stockQuantity, taxClass, weight]);
   const selectedEnterprise = enterpriseOptions.find((enterprise) => enterprise.id === enterpriseId);
   const parsedReviewPrice = Number(productPrice);
   const reviewCustomAttributes = customAttributes.filter(
@@ -550,10 +567,15 @@ export default function ProductCreateScreen({
     try {
       setIsLoadingProviders(true);
       setProviderError(null);
-      setProviderOptions(await providerOptionsLoader());
+      const providers = await providerOptionsLoader(enterpriseId.trim());
+      setProviderOptions(providers);
+      if (!providerUserId && providers.length === 1 && providers[0].businessType === "individual_provider") {
+        setProviderUserId(providers[0].userId);
+        setProviderName(providers[0].fullName);
+      }
     } catch (fetchError) {
       setProviderOptions([]);
-      setProviderError("Provider information couldn't be loaded. Please try again.");
+      setProviderError(fetchError instanceof Error ? fetchError.message : "Provider information couldn't be loaded. Please try again.");
     } finally {
       setIsLoadingProviders(false);
     }
@@ -572,8 +594,47 @@ export default function ProductCreateScreen({
   }, [enterpriseId]);
 
   useEffect(() => {
-    void fetchProviders();
-  }, [isEnterpriseAdmin, providerOptionsLoader]);
+    const resolvedEnterpriseId = enterpriseId.trim();
+    if (!isEnterpriseAdmin || !providerOptionsLoader || !resolvedEnterpriseId) {
+      setProviderOptions([]);
+      setProviderError(null);
+      setProviderUserId("");
+      setProviderName("");
+      setIsLoadingProviders(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingProviders(true);
+    setProviderOptions([]);
+    setProviderError(null);
+    setProviderUserId("");
+    setProviderName("");
+
+    void providerOptionsLoader(resolvedEnterpriseId)
+      .then((providers) => {
+        if (!cancelled) {
+          setProviderOptions(providers);
+          if (providers.length === 1 && providers[0].businessType === "individual_provider") {
+            setProviderUserId(providers[0].userId);
+            setProviderName(providers[0].fullName);
+          }
+        }
+      })
+      .catch((fetchError) => {
+        if (!cancelled) {
+          setProviderOptions([]);
+          setProviderError(fetchError instanceof Error ? fetchError.message : "Provider information couldn't be loaded. Please try again.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingProviders(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isEnterpriseAdmin, providerOptionsLoader, enterpriseId]);
 
   async function handleSubmit(saveAsDraft = false) {
     const trimmedEnterpriseId = enterpriseId.trim();
@@ -594,6 +655,12 @@ export default function ProductCreateScreen({
     const trimmedStockManagement = optionalText(stockManagement);
     const trimmedCurrency = optionalText(currency);
     const trimmedPublishStatus = optionalText(publishStatus);
+    const shippingValidation = validateProductShipping(
+      productKind,
+      shipsGlobally,
+      shippingCountries,
+      countryCatalogQuery.data?.map((country) => country.code),
+    );
 
     if (
       !trimmedEnterpriseId ||
@@ -604,6 +671,16 @@ export default function ProductCreateScreen({
       (isEnterpriseAdmin && !trimmedTenantId)
     ) {
       setError(saveAsDraft ? "Complete the required product details before saving this draft." : "Please complete all required product fields.");
+      return;
+    }
+
+    if (!shippingValidation.valid) {
+      setError(
+        shippingValidation.error === "shippingCountriesRequired"
+          ? taxClassT("shipping.shippingCountriesRequired")
+          : shippingValidation.error,
+      );
+      setActiveTab("Product Info");
       return;
     }
 
@@ -651,6 +728,7 @@ export default function ProductCreateScreen({
         product_price: parsedProductPrice,
         product_images: productImages.trim(),
         product_status: true,
+        ...shippingValidation.fields,
         ...(trimmedSku ? { sku: trimmedSku } : {}),
         ...(trimmedBarcodeUpc ? { barcode_upc: trimmedBarcodeUpc } : {}),
         ...(parsedWeight !== undefined ? { weight: parsedWeight } : {}),
@@ -694,7 +772,11 @@ export default function ProductCreateScreen({
       if (draftKey) clearProductCreateDraft(draftKey);
       router.push(redirectTo || (isEnterpriseAdmin ? "/admin/products" : "/products"));
     } catch (submitError) {
-      setError("The product couldn't be created. Please check the details and try again.");
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : "The product couldn't be created. Please check the details and try again.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -867,7 +949,26 @@ export default function ProductCreateScreen({
                     ))}
                   </select>
                   {providerError ? (
-                    <p className="mt-1.5 text-xs font-medium text-[#b42318]">{providerError}</p>
+                    <p className="mt-1.5 text-xs font-medium text-[#b42318]">
+                      {providerError === "PROVIDER_SUSPENDED"
+                        ? taxClassT("shipping.providerSuspended")
+                        : providerError === "ENTERPRISE_INACTIVE"
+                          ? taxClassT("shipping.enterpriseInactive")
+                          : providerError === "PROVIDER_NOT_APPROVED"
+                            ? taxClassT("shipping.providerNotApproved")
+                          : providerError === "PROVIDER_CHECK_UNAVAILABLE"
+                            ? taxClassT("shipping.providerCheckUnavailable")
+                            : providerError === "PROVIDER_FORBIDDEN"
+                              ? taxClassT("shipping.providerForbidden")
+                              : providerError === "ENTERPRISE_NOT_FOUND"
+                                ? taxClassT("shipping.enterpriseNotFound")
+                            : providerError}
+                      {providerError !== "PROVIDER_SUSPENDED" && providerError !== "ENTERPRISE_INACTIVE" && providerError !== "PROVIDER_NOT_APPROVED" ? (
+                        <button type="button" onClick={() => void fetchProviders()} className="ml-2 font-semibold underline">
+                          {taxClassT("shipping.retryEligibleProviders")}
+                        </button>
+                      ) : null}
+                    </p>
                   ) : null}
                 </label>
               ) : null}
@@ -911,6 +1012,28 @@ export default function ProductCreateScreen({
                   className={inputClass()}
                 />
               </label>
+              <ProductShippingFields
+                productKind={productKind}
+                shipsGlobally={shipsGlobally}
+                shippingCountries={shippingCountries}
+                translate={taxClassT}
+                countryOptions={countryCatalogQuery.data}
+                countryOptionsLoading={countryCatalogQuery.isPending}
+                countryOptionsError={countryCatalogQuery.isError}
+                onRetryCountryOptions={() => void countryCatalogQuery.refetch()}
+                onProductKindChange={(value) => {
+                  setProductKind(value);
+                  if (value === "digital") {
+                    setShipsGlobally(true);
+                    setShippingCountries([]);
+                  }
+                }}
+                onShipsGloballyChange={(value) => {
+                  setShipsGlobally(value);
+                  if (value) setShippingCountries([]);
+                }}
+                onShippingCountriesChange={setShippingCountries}
+              />
               <label className="block md:col-span-2">
                 <FieldLabel>Description*</FieldLabel>
                 <textarea
@@ -1455,7 +1578,7 @@ export default function ProductCreateScreen({
         </div>
 
         {error ? (
-          <div className="mt-4 rounded-2xl border border-[#f3d0cb] bg-[#fff6f5] px-4 py-3 text-sm text-[#b42318]">
+          <div role="alert" className="mt-4 rounded-2xl border border-[#f3d0cb] bg-[#fff6f5] px-4 py-3 text-sm text-[#b42318]">
             {error}
           </div>
         ) : null}

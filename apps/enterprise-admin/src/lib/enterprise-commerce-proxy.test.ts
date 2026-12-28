@@ -336,11 +336,11 @@ test("Enterprise Commerce BFF allows only documented Refund and Invoice GET path
 });
 
 test("Enterprise settlements allow only list, UUID detail and configuration GET paths", () => {
-  for (const path of [["settlements"], ["settlements", PAYMENT_ID], ["settlements", "config"]]) {
+  for (const path of [["settlements"], ["settlements", PAYMENT_ID], ["settlements", "config"], ["settlements", PAYMENT_ID, "export"]]) {
     assert.equal(isEnterpriseCommerceReadPath(path), true, path.join("/"));
   }
   for (const path of [
-    ["settlements", "bad-id"], ["settlements", PAYMENT_ID, "verify"], ["settlements", PAYMENT_ID, "export"],
+    ["settlements", "bad-id"], ["settlements", PAYMENT_ID, "verify"],
     ["settlements", "config", "extra"], ["settlements", PAYMENT_ID, "cancel"],
   ]) assert.equal(isEnterpriseCommerceReadPath(path), false, path.join("/"));
 });
@@ -783,6 +783,72 @@ test("Enterprise billing Stripe gateway connection POSTs are allowlisted and rej
   });
   assert.equal(refreshResult.response.status, 200);
   assert.equal(observedUrl, "https://chat.example/api/v1/billing/gateway-connections/stripe/refresh");
+});
+
+test("Enterprise commerce countries route is allowlisted with no query forwarding", () => {
+  assert.equal(isEnterpriseCommerceReadPath(["commerce", "countries"]), true);
+  assert.equal(
+    buildEnterpriseCommerceUpstreamUrl(
+      ["commerce", "countries"],
+      "https://enterprise.test/api/enterprise-commerce/commerce/countries",
+      "https://chat.example",
+    ),
+    "https://chat.example/api/v1/commerce/countries",
+  );
+  assert.throws(
+    () => buildEnterpriseCommerceUpstreamUrl(
+      ["commerce", "countries"],
+      "https://enterprise.test/api/enterprise-commerce/commerce/countries?tenant_id=other",
+      "https://chat.example",
+    ),
+  );
+});
+
+test("Enterprise eligible-providers route is allowlisted and rejects invalid UUID/query overrides", () => {
+  const enterpriseId = "6f1f7c2e-0d5b-4f5e-9a0d-9b6f0a4b1c11";
+  const path = ["enterprises", enterpriseId, "eligible-providers"] as const;
+  assert.equal(isEnterpriseCommerceReadPath(path), true);
+  assert.equal(
+    buildEnterpriseCommerceUpstreamUrl(
+      path,
+      `https://enterprise.test/api/enterprise-commerce/enterprises/${enterpriseId}/eligible-providers`,
+      "https://chat.example",
+    ),
+    `https://chat.example/api/v1/enterprises/${enterpriseId}/eligible-providers`,
+  );
+  assert.equal(isEnterpriseCommerceReadPath(["enterprises", "not-a-uuid", "eligible-providers"]), false);
+  assert.equal(
+    isEnterpriseCommerceReadPath([
+      "enterprises",
+      "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+      "eligible-providers",
+    ]),
+    false,
+  );
+  assert.throws(
+    () => buildEnterpriseCommerceUpstreamUrl(
+      path,
+      `https://enterprise.test/api/enterprise-commerce/enterprises/${enterpriseId}/eligible-providers?tenant_id=other`,
+      "https://chat.example",
+    ),
+  );
+});
+
+test("Enterprise eligible-providers rejects a UUID v7 locally with 403 before fetch", async () => {
+  let fetchCalled = false;
+  const result = await forwardEnterpriseCommerceRead({
+    path: ["enterprises", "01944c5e-7a2b-7c3d-8e4f-123456789abc", "eligible-providers"],
+    requestUrl: "https://enterprise.test/api/enterprise-commerce/enterprises/01944c5e-7a2b-7c3d-8e4f-123456789abc/eligible-providers",
+    accessToken: "enterprise-session-token",
+    apiBaseUrl: "https://chat.example",
+    fetcher: async () => {
+      fetchCalled = true;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  assert.equal(result.response.status, 403);
+  assert.equal(fetchCalled, false);
 });
 
 test("Enterprise billing agreements allow read/list/pdf and reject tenant overrides/invalid pagination", async () => {

@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { commerceGet, commercePost, CommerceApiError, getSettlement } from "@ihp/commerce";
+import { CommerceApiError, getSettlement, listPayoutAttempts, reconcilePayoutAttempt, retryPayoutAttempt } from "@ihp/commerce";
 import { ConfirmationDialog, DateCell, ShortId, StatusPill } from "@ihp/ui";
 import { platformCommerceRequest } from "../lib/platform-commerce-client";
 
 const CARD = "rounded-2xl border border-[#e1ebe6] bg-white p-4 shadow-sm sm:p-5";
 const PAYOUT_RETRY_WINDOW_MS = 5 * 60 * 60 * 1000;
+const PAYOUT_ATTEMPT_PAGE_SIZE = 50;
 type PayoutAttemptConfirmation =
   | { id: string; action: "reconcile" }
   | { id: string; settlementId: string; action: "retry" };
@@ -17,24 +18,6 @@ function err(error: unknown, fallback: string): string {
   if (error instanceof CommerceApiError) return error.message;
   if (error instanceof Error && error.message.trim()) return error.message;
   return fallback;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function rows(value: unknown): Record<string, unknown>[] {
-  const source = Array.isArray(value) ? value : isRecord(value) && Array.isArray(value.items) ? value.items : null;
-  if (!source || !source.every((item) => isRecord(item) && typeof item.id === "string" && item.id.trim())) {
-    throw new Error("Payout attempts returned an invalid response.");
-  }
-  return source;
-}
-
-function text(value: unknown): string | null {
-  if (typeof value === "string" && value.trim()) return value.trim();
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return null;
 }
 
 function getStatusDisplay(value: unknown): { status: string; labelKey: string } {
@@ -96,10 +79,11 @@ export default function PlatformPayoutAttemptsPanel() {
   const [referenceById, setReferenceById] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<PayoutAttemptConfirmation | null>(null);
-  const key = ["platform-commerce", "payout-attempts"] as const;
+  const [offset, setOffset] = useState(0);
+  const key = ["platform-commerce", "payout-attempts", offset] as const;
   const query = useQuery({
     queryKey: key,
-    queryFn: async () => rows(await commerceGet<unknown>("/billing/payout-attempts?offset=0&limit=50", undefined, platformCommerceRequest)),
+    queryFn: () => listPayoutAttempts({ offset, limit: PAYOUT_ATTEMPT_PAGE_SIZE }, platformCommerceRequest),
     retry: false,
     staleTime: 30_000,
   });
@@ -107,7 +91,7 @@ export default function PlatformPayoutAttemptsPanel() {
     mutationFn: async (id: string) => {
       const reference = (referenceById[id] ?? "").trim();
       if (!/^tr_[A-Za-z0-9]+$/.test(reference)) throw new Error(t("commerceSettlements.invalidTransferReference"));
-      return commercePost<unknown, { reference: string }>(`/billing/payout-attempts/${id}/reconcile`, { reference }, platformCommerceRequest);
+      return reconcilePayoutAttempt(id, { reference }, platformCommerceRequest);
     },
     onSuccess: async () => { setConfirmation(null); setNotice(t("commerceSettlements.payoutReconciled")); await queryClient.invalidateQueries({ queryKey: key }); },
   });
@@ -117,11 +101,14 @@ export default function PlatformPayoutAttemptsPanel() {
       if (settlement.status.trim().toLowerCase() !== "processing") {
         throw new Error(t("commerceSettlements.retryPayoutSettlementNotProcessing"));
       }
-      return commercePost<unknown, Record<string, never>>(`/billing/payout-attempts/${id}/retry`, {}, platformCommerceRequest);
+      return retryPayoutAttempt(id, platformCommerceRequest);
     },
     onSuccess: async () => { setConfirmation(null); setNotice(t("commerceSettlements.payoutRetryRequested")); await queryClient.invalidateQueries({ queryKey: key }); },
   });
-  const items = query.data ?? [];
+  const items = query.data?.items ?? [];
+  const total = query.data?.total ?? 0;
+  const visibleFrom = total === 0 ? 0 : offset + 1;
+  const visibleTo = Math.min(offset + items.length, total);
 
   return (
     <section className={CARD} aria-labelledby="payout-attempts-title">
@@ -136,20 +123,21 @@ export default function PlatformPayoutAttemptsPanel() {
         <div className="mt-4 overflow-x-auto">
           <table className="min-w-[900px] w-full text-left text-sm">
             <caption className="sr-only">{t("commerceSettlements.payoutAttemptsCaption")}</caption>
-            <thead className="border-b border-[#e1ebe6] bg-[#f9fcfa] text-xs font-bold uppercase text-[#52736a]"><tr><th scope="col" className="px-3 py-3">{t("commerceSettlements.id")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.statusLabel")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.reference")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.createdAt")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.actions")}</th></tr></thead>
+            <thead className="border-b border-[#e1ebe6] bg-[#f9fcfa] text-xs font-bold uppercase text-[#52736a]"><tr><th scope="col" className="px-3 py-3">{t("commerceSettlements.payoutAttemptId")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.settlementId")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.provider")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.statusLabel")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.reference")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.createdAt")}</th><th scope="col" className="px-3 py-3">{t("commerceSettlements.actions")}</th></tr></thead>
             <tbody>
-              {items.length === 0 ? <tr><td colSpan={5} className="px-3 py-8 text-center text-sm text-[#52736a]">{t("commerceSettlements.noPayoutAttempts")}</td></tr> : items.map((item, index) => {
-                const id = text(item.id) ?? "";
-                const reference = text(item.reference ?? item.payout_reference);
-                const status = getStatusDisplay(item.status ?? item.state);
-                const createdAt = text(item.created_at ?? item.updated_at);
-                const attemptCreatedAt = text(item.created_at);
-                const settlementId = text(item.settlement_id);
-                const canRetry = Boolean(settlementId) && canRetryPayoutAttempt(item.status ?? item.state, attemptCreatedAt);
+              {items.length === 0 ? <tr><td colSpan={7} className="px-3 py-8 text-center text-sm text-[#52736a]">{t("commerceSettlements.noPayoutAttempts")}</td></tr> : items.map((item, index) => {
+                const id = item.id;
+                const reference = item.gateway_reference?.trim() || null;
+                const status = getStatusDisplay(item.status);
+                const createdAt = item.created_at;
+                const settlementId = item.settlement_id;
+                const canRetry = canRetryPayoutAttempt(item.status, item.created_at);
                 const inputId = `payout-transfer-reference-${index}`;
                 return (
                   <tr key={id} className="border-b border-[#edf3f0] align-top">
                     <td className="px-3 py-3"><ShortId value={id} /></td>
+                    <td className="px-3 py-3"><ShortId value={settlementId} /></td>
+                    <td className="px-3 py-3">{item.provider}</td>
                     <td className="px-3 py-3"><StatusPill status={status.status} label={t(`commerceSettlements.${status.labelKey}`)} /></td>
                     <td className="px-3 py-3">{reference ? <ShortId value={reference} /> : t("commerceSettlements.notSupplied")}</td>
                     <td className="px-3 py-3 text-xs text-[#52736a]">{createdAt ? <DateCell value={createdAt} /> : t("commerceSettlements.notSupplied")}</td>
@@ -168,6 +156,15 @@ export default function PlatformPayoutAttemptsPanel() {
               })}
             </tbody>
           </table>
+        </div>
+      ) : null}
+      {query.data ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#52736a]">{t("commerceSettlements.payoutAttemptsPageStatus", { start: visibleFrom, end: visibleTo, total })}</p>
+          <div className="flex gap-2">
+            <button type="button" disabled={offset === 0 || query.isFetching} onClick={() => setOffset((current) => Math.max(0, current - PAYOUT_ATTEMPT_PAGE_SIZE))} className="rounded-full border border-[#d7e5df] px-3 py-1.5 text-xs font-semibold disabled:opacity-50">{t("commerceSettlements.previous")}</button>
+            <button type="button" disabled={offset + PAYOUT_ATTEMPT_PAGE_SIZE >= total || query.isFetching} onClick={() => setOffset((current) => current + PAYOUT_ATTEMPT_PAGE_SIZE)} className="rounded-full border border-[#d7e5df] px-3 py-1.5 text-xs font-semibold disabled:opacity-50">{t("commerceSettlements.next")}</button>
+          </div>
         </div>
       ) : null}
       <ConfirmationDialog

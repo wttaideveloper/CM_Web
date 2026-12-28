@@ -1,4 +1,5 @@
 const RESOURCE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RFC4122_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const INVOICE_LOGO_FILE_PATTERN = /^[a-f0-9]{32}(?:\.[a-z0-9]{1,10})?$/i;
 const PAYMENT_LIST_QUERY_KEYS = new Set([
   "page",
@@ -64,6 +65,8 @@ export function isEnterpriseCommerceReadPath(path: readonly string[]): boolean {
       || (path.length === 3 && RESOURCE_ID_PATTERN.test(path[1] ?? "") && path[2] === "redemptions");
   }
   if (path.length === 1 && path[0] === "currencies") return true;
+  if (path.length === 3 && path[0] === "enterprises" && RFC4122_UUID_PATTERN.test(path[1] ?? "") && path[2] === "eligible-providers") return true;
+  if (path.length === 2 && path[0] === "commerce" && path[1] === "countries") return true;
   if (path.length === 3 && path[0] === "currencies" && path[1] === "enterprises" && RESOURCE_ID_PATTERN.test(path[2] ?? "")) return true;
   if (path.length === 2 && path[0] === "invoices") {
     return path[1] === "templates" || RESOURCE_ID_PATTERN.test(path[1] ?? "");
@@ -72,6 +75,9 @@ export function isEnterpriseCommerceReadPath(path: readonly string[]): boolean {
   if (path.length === 1 && path[0] === "settlements") return true;
   if (path.length === 2 && path[0] === "settlements") {
     return path[1] === "config" || RESOURCE_ID_PATTERN.test(path[1] ?? "");
+  }
+  if (path.length === 3 && path[0] === "settlements" && RESOURCE_ID_PATTERN.test(path[1] ?? "")) {
+    return path[2] === "export";
   }
   if (path.length === 2 && path[0] === "payment-reports") {
     return ["payments", "refunds", "settlements", "currency"].includes(path[1] ?? "");
@@ -87,7 +93,6 @@ export function isEnterpriseCommerceReadPath(path: readonly string[]): boolean {
     if (path.length === 4 && path[1] === "payments" && RESOURCE_ID_PATTERN.test(path[2] ?? "") && path[3] === "eligibility") return true;
     return false;
   }
-  // Verification/export are intentionally withheld until their response contracts are documented.
   return false;
 }
 
@@ -254,6 +259,14 @@ export async function forwardEnterpriseCommerceRead(options: {
   identityApiBaseUrl?: string;
   fetcher?: EnterpriseCommerceProxyFetcher;
 }): Promise<EnterprisePaymentProxyResult> {
+  if (
+    options.path.length === 3
+    && options.path[0] === "enterprises"
+    && options.path[2] === "eligible-providers"
+    && !RFC4122_UUID_PATTERN.test(options.path[1] ?? "")
+  ) {
+    return { response: jsonResponse(403, "A valid RFC 4122 enterprise UUID is required.") };
+  }
   if (!isEnterpriseCommerceReadPath(options.path)) return { response: jsonResponse(404, "Commerce resource not found.") };
   if (options.path[0] === "payments") return forwardEnterprisePaymentRead(options);
   if (!options.accessToken) return { response: jsonResponse(401, "Not authenticated.") };
@@ -286,7 +299,13 @@ export async function forwardEnterpriseCommerceRead(options: {
     upstream = await (options.fetcher ?? fetch)(upstreamUrl, {
       method: "GET",
       headers: {
-        Accept: isInvoiceDownload(options.path) || isAgreementDownload(options.path) ? "application/pdf" : isEnterpriseInvoiceLogoPath(options.path) ? "image/*" : "application/json",
+        Accept: isInvoiceDownload(options.path) || isAgreementDownload(options.path)
+          ? "application/pdf"
+          : isEnterpriseInvoiceLogoPath(options.path)
+            ? "image/*"
+            : isSettlementExportPath(options.path)
+              ? "text/csv"
+              : "application/json",
         Authorization: `Bearer ${options.accessToken}`,
       },
       cache: "no-store",
@@ -313,6 +332,10 @@ export async function forwardEnterpriseCommerceRead(options: {
     return { response: new Response(upstream.body, { status: upstream.status, headers }) };
   }
   const headers = privateNoStoreHeaders(upstream.headers);
+  if (isSettlementExportPath(options.path)) {
+    const contentDisposition = upstream.headers.get("content-disposition");
+    if (contentDisposition) headers.set("Content-Disposition", contentDisposition);
+  }
   return { response: new Response(upstream.body, { status: upstream.status, headers }) };
 }
 
@@ -364,6 +387,10 @@ function isInvoiceDownload(path: readonly string[]): boolean {
 
 function isAgreementDownload(path: readonly string[]): boolean {
   return path.length === 4 && path[0] === "billing" && path[1] === "agreements" && path[3] === "pdf";
+}
+
+function isSettlementExportPath(path: readonly string[]): boolean {
+  return path.length === 3 && path[0] === "settlements" && RESOURCE_ID_PATTERN.test(path[1] ?? "") && path[2] === "export";
 }
 
 export function jsonResponse(status: number, detail: string): Response {

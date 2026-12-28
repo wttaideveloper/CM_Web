@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./media-limits": "./src/utils/product-media-limits.ts"
   },
   "dependencies": {
     "@ihp/attributes": "0.1.0",

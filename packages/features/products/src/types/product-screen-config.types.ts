@@ -8,8 +8,14 @@ export type EnterpriseLocationLoader = (locationId: string) => Promise<Enterpris
 export type ProductProviderOption = {
   userId: string;
   fullName: string;
+  businessType?: "individual_provider" | "organisation";
 };
-export type ProductProviderOptionsLoader = () => Promise<ProductProviderOption[]>;
+export type ProductProviderOptionsLoader = (enterpriseId?: string) => Promise<ProductProviderOption[]>;
+export type ProductCountryOption = {
+  code: string;
+  name: string;
+};
+export type ProductCountryOptionsLoader = () => Promise<readonly ProductCountryOption[]>;
 
 export type ProductsListScreenProps = {
   enterpriseFilterId?: string;
@@ -31,6 +37,7 @@ export type ProductCreateScreenProps = {
   enterprisesLoader?: EnterpriseOptionsLoader;
   enterpriseLocationsLoader?: EnterpriseLocationsLoader;
   providerOptionsLoader?: ProductProviderOptionsLoader;
+  countryOptionsLoader?: ProductCountryOptionsLoader;
 };
 
 export type ProductDetailsScreenProps = {
@@ -49,4 +56,5 @@ export type ProductEditScreenProps = {
   detailHrefBase?: string;
   enterpriseLocationsLoader?: EnterpriseLocationsLoader;
   providerOptionsLoader?: ProductProviderOptionsLoader;
+  countryOptionsLoader?: ProductCountryOptionsLoader;
 };

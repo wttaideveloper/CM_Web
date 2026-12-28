@@ -51,9 +51,7 @@ function AuthRegisterPageContent() {
     }
 
     if (providerSignup) {
-      router.replace(
-        `${ROUTE_PATHS.public.onboarding}?intent=provide-services&type=individual`,
-      );
+      router.replace(returnTo || ROUTE_PATHS.public.individualProviderOnboarding);
       return;
     }
 
@@ -76,6 +74,7 @@ function AuthRegisterPageContent() {
     isLoading,
     membership,
     providerSignup,
+    returnTo,
     router,
     updateRegistration,
     user?.email,
@@ -100,9 +99,7 @@ function AuthRegisterPageContent() {
             onVerified={() => {
               updateRegistration({ emailVerified: true });
               if (providerSignup) {
-                router.replace(
-                  `${ROUTE_PATHS.public.onboarding}?intent=provide-services&type=individual`,
-                );
+                router.replace(returnTo || ROUTE_PATHS.public.individualProviderOnboarding);
               } else {
                 advanceToStep(3);
               }

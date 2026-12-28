@@ -31,10 +31,19 @@ export function proxy(request: NextRequest): NextResponse {
     isDevelopment: process.env.NODE_ENV === "development",
     connectOrigins: [
       process.env.NEXT_PUBLIC_CHAT_SOCKET_URL,
+      "https://api.stripe.com",
+      "https://api.razorpay.com",
+      "https://lumberjack.razorpay.com",
       resolveConfiguredHttpsOrigin(process.env.NEXT_PUBLIC_TENANT_APPLICATION_UPLOAD_ORIGIN)
         ?? (process.env.NODE_ENV === "development"
           ? "https://ih-dev-tenant-applications.s3.amazonaws.com"
           : undefined),
+    ],
+    frameOrigins: [
+      "https://js.stripe.com",
+      "https://hooks.stripe.com",
+      "https://api.razorpay.com",
+      "https://checkout.razorpay.com",
     ],
   });
   const headerName = cspHeaderName(process.env.CSP_REPORT_ONLY === "true");

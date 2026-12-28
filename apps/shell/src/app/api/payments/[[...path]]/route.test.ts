@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("Shell payment BFF", () => {
+  const paymentId = "3f2a0b6e-0c1d-4a53-9a8e-6a4f3d6f9b10";
   const fetchMock = vi.fn();
 
   beforeEach(() => {
@@ -57,6 +58,57 @@ describe("Shell payment BFF", () => {
         new TextDecoder().decode(init?.body as ArrayBuffer),
       ),
     ).toEqual({ purchase_type: "provider_verification" });
+  });
+
+  it("forwards buyer geo headers on quotes while retaining no-store behavior", async () => {
+    vi.stubEnv("GEO_COUNTRY_HEADER", "X-Edge-Country");
+    const { POST } = await import("./route");
+    const quoteResponse = await POST(
+      new NextRequest("http://shell.test/api/payments/quote", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-access-token",
+          "content-type": "application/json",
+          "CF-IPCountry": "IN",
+          "CloudFront-Viewer-Country": "US",
+          "X-Country-Code": "FR",
+          "X-Edge-Country": "CA",
+        },
+        body: JSON.stringify({ product_id: "product-1" }),
+      }),
+      { params: Promise.resolve({ path: ["quote"] }) },
+    );
+    const paymentResponse = await POST(
+      new NextRequest("http://shell.test/api/payments", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-access-token",
+          "content-type": "application/json",
+          "CF-IPCountry": "IN",
+          "CloudFront-Viewer-Country": "US",
+          "X-Country-Code": "FR",
+          "X-Edge-Country": "CA",
+        },
+        body: JSON.stringify({ product_id: "product-1" }),
+      }),
+      { params: Promise.resolve({ path: undefined }) },
+    );
+
+    expect(quoteResponse.status).toBe(201);
+    expect(paymentResponse.status).toBe(201);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      const requestInit = init as RequestInit;
+      const headers = new Headers(requestInit.headers);
+      expect(headers.get("CF-IPCountry")).toBe("IN");
+      expect(headers.get("CloudFront-Viewer-Country")).toBe("US");
+      expect(headers.get("X-Country-Code")).toBe("FR");
+      expect(headers.get("X-Edge-Country")).toBe("CA");
+      expect(requestInit.cache).toBe("no-store");
+    }
+    expect(quoteResponse.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(quoteResponse.headers.get("Vary")).toContain("X-Edge-Country");
+    expect(paymentResponse.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
   it("rejects an oversized Content-Length before forwarding the request", async () => {
@@ -120,12 +172,12 @@ describe("Shell payment BFF", () => {
       { params: Promise.resolve({ path: ["quote"] }) },
     );
     const verification = await POST(
-      new NextRequest("http://shell.test/api/payments/payment-1/verify", {
+      new NextRequest(`http://shell.test/api/payments/${paymentId}/verify`, {
         method: "POST",
         headers: { authorization: "Bearer test-access-token" },
         body: "{}",
       }),
-      { params: Promise.resolve({ path: ["payment-1", "verify"] }) },
+      { params: Promise.resolve({ path: [paymentId, "verify"] }) },
     );
     const status = await GET(
       new NextRequest("http://shell.test/api/payments/gateway/status", {
@@ -146,6 +198,67 @@ describe("Shell payment BFF", () => {
       { params: Promise.resolve({ path: ["1", "refund"] }) },
     );
     expect(blocked.status).toBe(403);
+  });
+
+  it("allows an existing payment checkout lookup for dynamic Stripe parameters", async () => {
+    const { GET } = await import("./route");
+    const response = await GET(
+      new NextRequest(`http://shell.test/api/payments/${paymentId}/checkout`, {
+        headers: { authorization: "Bearer test-access-token" },
+      }),
+      { params: Promise.resolve({ path: [paymentId, "checkout"] }) },
+    );
+    expect(response.status).toBe(201);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `https://marketplace.example.test/api/v1/payments/${paymentId}/checkout`,
+      expect.objectContaining({ method: "GET", cache: "no-store" }),
+    );
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(init?.method).toBe("GET");
+    expect(init?.body).toBeUndefined();
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("rejects checkout lookups with a non-UUID payment ID locally", async () => {
+    const { GET } = await import("./route");
+    const response = await GET(
+      new NextRequest("http://shell.test/api/payments/not-a-uuid/checkout", {
+        headers: { authorization: "Bearer test-access-token" },
+      }),
+      { params: Promise.resolve({ path: ["not-a-uuid", "checkout"] }) },
+    );
+
+    expect(response.status).toBe(403);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects checkout lookup query parameters without forwarding them", async () => {
+    const { GET, POST } = await import("./route");
+    const response = await GET(
+      new NextRequest(
+        `http://shell.test/api/payments/${paymentId}/checkout?tenant_id=other`,
+        { headers: { authorization: "Bearer test-access-token" } },
+      ),
+      { params: Promise.resolve({ path: [paymentId, "checkout"] }) },
+    );
+    const quoteResponse = await POST(
+      new NextRequest("http://shell.test/api/payments/quote?tenant_id=other", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-access-token",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      }),
+      { params: Promise.resolve({ path: ["quote"] }) },
+    );
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(quoteResponse.status).toBe(400);
+    expect(quoteResponse.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("rejects requests without authentication", async () => {

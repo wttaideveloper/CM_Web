@@ -52,7 +52,7 @@ export function RegistrationStepper({
                 ? "border-[#1f6a58] bg-[#f5fbf8] text-[#1f6a58]"
                 : completed
                   ? "border-[#d6eadf] bg-white text-[#06201c] hover:border-[#9cc9b6]"
-                  : "border-[#e5ece8] bg-[#fafcfc] text-[#99ada6] opacity-70"
+                  : "border-[#d8e4df] bg-[#f7fbf9] text-[#4d6961]"
             } disabled:cursor-not-allowed`}
           >
             <span
@@ -61,7 +61,7 @@ export function RegistrationStepper({
                   ? "bg-[#1f6a58] text-white"
                   : completed
                     ? "bg-[#e8f6ee] text-[#1f6a58]"
-                    : "bg-[#edf2ef] text-[#99ada6]"
+                    : "bg-[#e3ece7] text-[#4d6961]"
               }`}
             >
               {completed ? <CheckIcon /> : item.step}

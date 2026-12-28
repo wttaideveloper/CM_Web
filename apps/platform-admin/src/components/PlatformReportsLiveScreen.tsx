@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { usePlatformEnterpriseTenants } from "@ihp/platform-enterprises";
 
-import { buildReportExportParams, reportCategories, reportCategoryFromQuery, type AppliedReportFilters, type ReportCategory } from "./platform-reports";
+import { buildReportExportParams, reportCategories, reportCategoryFromQuery, PLATFORM_SETTLEMENT_STATUS_OPTIONS, type AppliedReportFilters, type ReportCategory } from "./platform-reports";
 import { PlatformReportPanel } from "./PlatformReportPanels";
 import SearchableSelectField, { type SearchableSelectOption } from "./SearchableSelectField";
 
@@ -26,6 +26,7 @@ const titleKeys: Record<ReportCategory, string> = {
   payments: "paymentsTab", refunds: "refundsTab", currencies: "currenciesTab", tax: "taxTab",
   settlements: "settlementsTab", "exchange-rates": "exchangeRatesTab", reconciliation: "reconciliationTab", "finance-audit": "auditTab",
 };
+
 const STATUS_OPTIONS: Record<"payments" | "refunds" | "settlements", readonly { value: string; label: string }[]> = {
   payments: PAYMENT_STATUS_OPTIONS,
   refunds: [
@@ -36,16 +37,7 @@ const STATUS_OPTIONS: Record<"payments" | "refunds" | "settlements", readonly { 
     { value: "rejected", label: "Rejected" },
     { value: "failed", label: "Failed" },
   ],
-  settlements: [
-    { value: "pending", label: "Pending" },
-    { value: "processing", label: "Processing" },
-    { value: "paid", label: "Paid" },
-    { value: "completed", label: "Completed" },
-    { value: "failed", label: "Failed" },
-    { value: "cancelled", label: "Cancelled" },
-    { value: "on_hold", label: "On hold" },
-    { value: "review", label: "Under review" },
-  ],
+  settlements: PLATFORM_SETTLEMENT_STATUS_OPTIONS,
 };
 
 /** Presents read-only backend financial reports, mounting queries only for the active tab. */

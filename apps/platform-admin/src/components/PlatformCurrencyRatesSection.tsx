@@ -7,13 +7,19 @@ import { getCurrentRates, getRateHistory, refreshRates, type CurrencyResponse, t
 import { DateCell, ShortId, StatusPill } from "@ihp/ui";
 import { platformCommerceRequest } from "@/lib/platform-commerce-client";
 import SearchableSelectField from "./SearchableSelectField";
-import { resolveRateHistoryPagination } from "./platform-currencies-live";
+import { hasStaleExchangeRates, resolveRateHistoryPagination } from "./platform-currencies-live";
 import { currencySectionHeadingIds } from "./platform-currencies";
 
 const HISTORY_PAGE_SIZE = 25;
 
 /** Provides current rates, manual refresh, and paginated searchable rate history. */
-export default function PlatformCurrencyRatesSection({ currencies }: { currencies: readonly CurrencyResponse[] }) {
+export default function PlatformCurrencyRatesSection({
+  currencies,
+  maxAgeHours,
+}: {
+  currencies: readonly CurrencyResponse[];
+  maxAgeHours: number;
+}) {
   const { t } = useTranslation("platform");
   const [historyPage, setHistoryPage] = useState(1);
   const [quote, setQuote] = useState("all");
@@ -52,7 +58,7 @@ export default function PlatformCurrencyRatesSection({ currencies }: { currencie
 
   return (
     <div className="space-y-5">
-      <CurrentRates rates={rates.data?.items ?? []} isPending={rates.isPending} isError={rates.isError} onRetry={() => void rates.refetch()} onRefresh={() => refreshMutation.mutate()} isRefreshing={refreshMutation.isPending} refreshError={refreshMutation.error} />
+      <CurrentRates rates={rates.data?.items ?? []} maxAgeHours={maxAgeHours} isPending={rates.isPending} isError={rates.isError} onRetry={() => void rates.refetch()} onRefresh={() => refreshMutation.mutate()} isRefreshing={refreshMutation.isPending} refreshError={refreshMutation.error} />
       {refreshMutation.isSuccess ? <p role="status" className="text-sm font-medium text-[#167550]">{t("currencyForms.ratesRefreshed")}</p> : null}
       <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6" aria-labelledby={currencySectionHeadingIds.history}>
         <header className="flex flex-col gap-3 border-b border-[#edf3f0] pb-4 sm:flex-row sm:items-end sm:justify-between">
@@ -85,7 +91,7 @@ export default function PlatformCurrencyRatesSection({ currencies }: { currencie
   );
 }
 
-function CurrentRates({ rates, isPending, isError, onRetry, onRefresh, isRefreshing, refreshError }: { rates: readonly { base_currency: string; quote_currency: string; rate: string; source: string; updated_at?: string | null; pinned?: boolean }[]; isPending: boolean; isError: boolean; onRetry: () => void; onRefresh: () => void; isRefreshing: boolean; refreshError: unknown }) {
+function CurrentRates({ rates, maxAgeHours, isPending, isError, onRetry, onRefresh, isRefreshing, refreshError }: { rates: readonly { base_currency: string; quote_currency: string; rate: string; source: string; updated_at?: string | null; pinned?: boolean }[]; maxAgeHours: number; isPending: boolean; isError: boolean; onRetry: () => void; onRefresh: () => void; isRefreshing: boolean; refreshError: unknown }) {
   const { t } = useTranslation("platform");
   return <section className="rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6" aria-labelledby={currencySectionHeadingIds.exchangeRates}>
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[#edf3f0] pb-4"><div><h2 id={currencySectionHeadingIds.exchangeRates} className="text-lg font-bold text-[#06201c]">{t("currencyForms.currentExchangeRates")}</h2><p className="mt-1 text-sm text-[#52736a]">{t("currencyForms.currentExchangeRatesHelper")}</p></div><button type="button" disabled={isRefreshing} onClick={onRefresh} className="rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{isRefreshing ? t("currencyForms.refreshing") : t("currencyForms.refreshRates")}</button></header>
@@ -93,6 +99,11 @@ function CurrentRates({ rates, isPending, isError, onRetry, onRefresh, isRefresh
     {isPending ? <p role="status" className="mt-4 text-sm text-[#52736a]">{t("currencyForms.currentRatesLoading")}</p> : null}
     {isError ? <QueryError message={t("currencyForms.currentRatesLoadFailed")} onRetry={onRetry} /> : null}
     {refreshError ? <p role="alert" className="mt-3 text-sm text-[#b42318]">{t("currencyForms.refreshRatesFailed")}</p> : null}
+    {!isPending && !isError && hasStaleExchangeRates(rates, maxAgeHours) ? (
+      <p role="status" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        {t("currencyForms.staleRatesWarning")}
+      </p>
+    ) : null}
     {!isPending && !isError ? <div className="mt-4 overflow-x-auto rounded-xl border border-[#edf3f0]"><table className="min-w-[800px] w-full text-left text-sm"><caption className="sr-only">Current exchange rates</caption><thead className="bg-[#f9fcfa] text-xs font-bold uppercase text-[#52736a]"><tr>{["Currency pair", "Rate", "Inverse reference", "Source", "Updated", "Pinned"].map((label) => <th key={label} scope="col" className="px-4 py-3">{label}</th>)}</tr></thead><tbody>{rates.length ? rates.map((rate) => <tr key={`${rate.base_currency}-${rate.quote_currency}`} className="border-t border-[#edf3f0]"><td className="whitespace-nowrap px-4 py-3">{rate.base_currency}/{rate.quote_currency}</td><td className="whitespace-nowrap px-4 py-3" title={rate.rate}>{rate.rate}</td><td className="whitespace-nowrap px-4 py-3">{formatInverseRateHint(rate.rate, rate.base_currency, rate.quote_currency)}</td><td className="px-4 py-3"><SourcePill source={rate.source} /></td><td className="whitespace-nowrap px-4 py-3">{rate.updated_at ? <DateCell value={rate.updated_at} /> : "Not supplied"}</td><td className="px-4 py-3">{rate.pinned === true ? "Pinned" : rate.pinned === false ? "Not pinned" : "Not supplied"}</td></tr>) : <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-[#52736a]">No current exchange rates were returned.</td></tr>}</tbody></table></div> : null}
   </section>;
 }

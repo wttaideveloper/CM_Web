@@ -185,8 +185,10 @@ function PlatformAdminShellContent({ children }: { children: ReactNode }) {
           return { ...item, badge: approvalBadge > 0 ? String(approvalBadge) : undefined };
         }
         if (item.href === "/blog-approval-queue") {
-          const count = pendingBlogApprovals.data ?? 0;
-          return { ...item, badge: count > 0 ? String(count) : undefined };
+          const count = pendingBlogApprovals.isError
+            ? null
+            : pendingBlogApprovals.data ?? 0;
+          return { ...item, badge: count !== null && count > 0 ? String(count) : undefined };
         }
         if (item.href === "/tenant-applications") {
           const count = pendingEnterpriseRequests.data ?? 0;
@@ -201,6 +203,7 @@ function PlatformAdminShellContent({ children }: { children: ReactNode }) {
     pendingEbookApprovals.data,
     pendingEnterpriseRequests.data,
     pendingBlogApprovals.data,
+    pendingBlogApprovals.isError,
   ]);
 
   return (
@@ -215,7 +218,7 @@ function PlatformAdminShellContent({ children }: { children: ReactNode }) {
         approvalQueueHref: "/approval-queue",
         enterpriseRequestCount: pendingEnterpriseRequests.data ?? null,
         tenantApplicationsHref: "/tenant-applications",
-        blogCount: pendingBlogApprovals.data ?? null,
+        blogCount: pendingBlogApprovals.isError ? null : (pendingBlogApprovals.data ?? null),
         blogApprovalQueueHref: "/blog-approval-queue",
       }}
       workflowNotifications={{

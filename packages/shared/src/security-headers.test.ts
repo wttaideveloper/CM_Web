@@ -89,6 +89,20 @@ test("static headers include the handbook §7 set", () => {
   assert.equal(headers.get("X-Frame-Options"), "DENY");
 });
 
+test("frame-src allows self, blob, youtube-nocookie, and valid configured HTTPS frame origins", () => {
+  const policy = buildContentSecurityPolicy({
+    nonce: "n",
+    isDevelopment: false,
+    frameOrigins: ["https://js.stripe.com", "http://insecure.example.com", "not a url"],
+  });
+  assert.deepEqual(directive(policy, "frame-src"), [
+    "'self'",
+    "blob:",
+    "https://www.youtube-nocookie.com",
+    "https://js.stripe.com",
+  ]);
+});
+
 test("report-only switch selects the header name", () => {
   assert.equal(cspHeaderName(false), "Content-Security-Policy");
   assert.equal(cspHeaderName(true), "Content-Security-Policy-Report-Only");

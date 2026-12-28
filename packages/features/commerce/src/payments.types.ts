@@ -129,6 +129,111 @@ export type PaymentVerifyPayload =
   | { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
   | { test_token: string };
 
+/** Billing and tax address fields accepted by POST /payments/quote and POST /payments. */
+export interface PaymentBilling {
+  name?: string | null;
+  email?: string | null;
+  country?: string | null;
+  state?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  address_line1?: string | null;
+  address_line2?: string | null;
+  tax_id?: string | null;
+  is_business: boolean;
+}
+
+/** Backend-authoritative payment quote request. The amount is never supplied by the client. */
+export interface PaymentRequest {
+  purchase_type: "cart_order" | "event_order" | "service_order" | "training_order" | "custom" | "subscription_cycle" | "provider_verification";
+  purchase_id?: string | null;
+  currency?: string | null;
+  saved_method_id?: string | null;
+  return_url?: string | null;
+  billing?: PaymentBilling | null;
+  coupon_code?: string | null;
+  quote_key?: string | null;
+  items?: readonly CommerceRecord[] | null;
+  item_currency?: string | null;
+  customer_user_id?: string | null;
+  customer_email?: string | null;
+  tenant_id?: string | null;
+  description?: string | null;
+  prices_include_tax?: boolean;
+  capture_method?: "automatic" | "manual";
+}
+
+export interface QuoteTaxSummary {
+  tax_source: "third_party" | "manual_fallback" | "manual";
+  provider: "stripe_tax" | "manual";
+  calculation_id?: string | null;
+  tax_lines: readonly CommerceRecord[];
+  tax_total: string;
+  subtotal: string;
+  discount: string;
+  grand_total: string;
+  currency: string;
+  tax_exempt: boolean;
+  reverse_charge: boolean;
+}
+
+/** Exact quote fields used before a customer confirms a payment. */
+export interface QuoteResponse {
+  gateway: "stripe" | "razorpay" | "paypal" | "plaid" | "test";
+  item_currency: string;
+  charge_currency: string;
+  exchange_rate: string;
+  rate_updated_at?: string | null;
+  subtotal_amount: string;
+  tax_amount: string;
+  total_amount: string;
+  charge_subtotal: string;
+  charge_tax: string;
+  charge_total: string;
+  tax?: QuoteTaxSummary | null;
+  tax_breakdown: readonly TaxBreakdownRow[];
+  warnings: readonly string[];
+  quote_expires_at?: string | null;
+  quote_key?: string | null;
+  description?: string;
+  lines?: readonly PaymentLineOut[];
+  discount_amount?: string | null;
+  charge_discount?: string | null;
+  coupon?: CommerceRecord | null;
+  base_currency?: string;
+  base_total?: string;
+  is_tax_exempt?: boolean;
+  reverse_charge?: boolean;
+  note?: string | null;
+  min_amount?: string | null;
+  max_amount?: string | null;
+}
+
+export interface StripeCheckoutParams {
+  gateway: "stripe";
+  publishable_key?: string | null;
+  client_secret: string;
+  payment_intent_id: string;
+}
+
+export interface RazorpayCheckoutParams {
+  gateway: "razorpay";
+  key_id: string;
+  order_id: string;
+  amount: string | number;
+  currency: string;
+}
+
+export type PaymentCheckoutParams =
+  | StripeCheckoutParams
+  | RazorpayCheckoutParams
+  | (CommerceRecord & { gateway: "paypal" | "test" | "plaid" });
+
+export interface CheckoutResponse {
+  payment: PaymentResponse;
+  checkout: PaymentCheckoutParams;
+}
+
 /** Known payment statuses returned by the Payments API. */
 export type PaymentStatus =
   | "succeeded"

@@ -37,7 +37,10 @@ import { EnterpriseOnboardingBoundary } from "./EnterpriseOnboardingBoundary";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const copy = {
-  title: "Setup", description: "Description", prefillDescription: "Prefill", shortName: "Short", legalName: "Legal", email: "Email", currency: "Currency", optional: "optional", submit: "Create", submitting: "Creating", retry: "Retry", completed: "Done", completedRetry: "Retry", loadingTitle: "Loading", loadingDescription: "Loading", unavailableTitle: "Unavailable", noEnterprise: "None", ownerRequired: "Owner", tenantInactive: "Inactive", multiple: "Multiple", deactivated: "Deactivated", errors: { emailUsed: "Email", invalid: "Invalid", unauthorized: "Unauthorized", unavailable: "Unavailable", generic: "Generic" },
+  title: "Setup", description: "Description", prefillDescription: "Prefill", shortName: "Short", legalName: "Legal", email: "Email", currency: "Currency", optional: "optional",
+  currencyLoading: "Loading currencies", currencyLoadFailed: "Currency load failed", currencyFallback: "Continue without currency", currencyRetry: "Retry currencies",
+  submit: "Create", submitting: "Creating", retry: "Retry", completed: "Done", completedRetry: "Retry", loadingTitle: "Loading", loadingDescription: "Loading", unavailableTitle: "Unavailable", noEnterprise: "None", ownerRequired: "Owner", tenantInactive: "Inactive", multiple: "Multiple", deactivated: "Deactivated",
+  errors: { emailUsed: "Email", invalid: "Invalid", unauthorized: "Unauthorized", unavailable: "Unavailable", generic: "Generic", ownerRequired: "Owner", tenantNotActive: "Inactive", multipleEnterprises: "Multiple", enterpriseDeactivated: "Deactivated", invalidCurrency: "Currency" },
 };
 
 let root: Root | null = null;

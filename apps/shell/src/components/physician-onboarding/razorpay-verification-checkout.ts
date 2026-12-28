@@ -40,6 +40,8 @@ function loadRazorpay(): Promise<void> {
   if (window.Razorpay) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const activeNonce = document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce;
+    if (activeNonce) script.nonce = activeNonce;
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.async = true;
     script.onload = () =>

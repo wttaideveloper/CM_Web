@@ -2,16 +2,17 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { listCurrencies, getEnterpriseCurrencies, updateEnterpriseCurrencies } from "@ihp/commerce";
+import { listCurrencies, getEnterpriseCurrencies, updateEnterpriseCurrencies, type SettlementConfigResponse } from "@ihp/commerce";
 import { ConfirmationDialog } from "@ihp/ui";
 import { useTranslation } from "react-i18next";
 
-import { hasEnterpriseFinanceScope } from "@/lib/enterprise-refunds-invoices";
+import { hasEnterpriseFinanceScope } from "../lib/enterprise-refunds-invoices";
 import {
   assertEnterpriseCurrencyScope,
   enterpriseCurrencySettingsQueryKey,
   ENTERPRISE_SUPPORTED_CURRENCY_QUERY_KEY,
-} from "@/lib/enterprise-currencies";
+  getEnterpriseCurrencyErrorKey,
+} from "../lib/enterprise-currencies";
 
 const REQUEST_OPTIONS = { baseUrl: "/api/enterprise-commerce" } as const;
 
@@ -22,7 +23,17 @@ interface CurrencyDraft {
   settlementCurrency: string;
 }
 
-export default function EnterprisePaymentCurrencyCard({ accountId, tenantId, enterpriseId }: { accountId: string | null; tenantId: string | null; enterpriseId: string }) {
+export default function EnterprisePaymentCurrencyCard({
+  accountId,
+  tenantId,
+  enterpriseId,
+  settlementConfig = null,
+}: {
+  accountId: string | null;
+  tenantId: string | null;
+  enterpriseId: string;
+  settlementConfig?: SettlementConfigResponse | null;
+}) {
   const { t } = useTranslation("enterpriseFinanceRecords");
   const queryClient = useQueryClient();
   const enabled = hasEnterpriseFinanceScope(accountId, tenantId, enterpriseId);
@@ -110,8 +121,19 @@ export default function EnterprisePaymentCurrencyCard({ accountId, tenantId, ent
       {enabled && (enterpriseQuery.isPending || currenciesQuery.isPending) ? <p className="mt-4 text-sm text-[#52736a]" role="status">{t("paymentCurrencyLoading")}</p> : null}
       {enabled && (enterpriseQuery.isError || currenciesQuery.isError) ? (
         <p className="mt-4 text-sm text-[#b42318]" role="alert">
-          {t("paymentCurrencyLoadFailed")}
+          {t(getEnterpriseCurrencyErrorKey(enterpriseQuery.error ?? currenciesQuery.error))}
         </p>
+      ) : null}
+      {enterpriseQuery.data ? (
+        <>
+          <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div><dt className="text-xs font-semibold text-[#52736a]">{t("baseCurrency")}</dt><dd className="mt-1 text-sm font-medium text-[#06201c]">{enterpriseQuery.data.base_currency || t("noValue")}</dd></div>
+            <div><dt className="text-xs font-semibold text-[#52736a]">{t("bankCurrency")}</dt><dd className="mt-1 text-sm font-medium text-[#06201c]">{settlementConfig?.bank_currency || t("noValue")}</dd></div>
+            <div><dt className="text-xs font-semibold text-[#52736a]">{t("payoutMatchesBaseCurrency")}</dt><dd className="mt-1 text-sm font-medium text-[#06201c]">{settlementConfig?.payout_matches_base_currency === null || settlementConfig?.payout_matches_base_currency === undefined ? t("noValue") : t(settlementConfig.payout_matches_base_currency ? "yes" : "no")}</dd></div>
+            <div><dt className="text-xs font-semibold text-[#52736a]">{t("payoutAccountConfigured")}</dt><dd className="mt-1 text-sm font-medium text-[#06201c]">{settlementConfig?.payout_account_configured === undefined ? t("noValue") : t(settlementConfig.payout_account_configured ? "configured" : "notConfigured")}</dd></div>
+          </dl>
+          {settlementConfig?.payout_matches_base_currency === false ? <p role="status" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{t("payoutCurrencyMismatch")}</p> : null}
+        </>
       ) : null}
       {draft && currenciesQuery.data ? (
         <div className="mt-4 space-y-4">
@@ -179,7 +201,7 @@ export default function EnterprisePaymentCurrencyCard({ accountId, tenantId, ent
           <button type="button" disabled={!canSave} onClick={() => setConfirmOpen(true)} className="rounded-full bg-[#1f6a58] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
             {mutation.isPending ? t("saving") : t("savePaymentCurrency")}
           </button>
-          {mutation.isError && !confirmOpen ? <p className="text-sm text-[#b42318]" role="alert">{t("paymentCurrencySaveFailed")}</p> : null}
+          {mutation.isError && !confirmOpen ? <p className="text-sm text-[#b42318]" role="alert">{t(getEnterpriseCurrencyErrorKey(mutation.error))}</p> : null}
           {mutation.isSuccess ? <p className="text-sm font-medium text-[#167550]" role="status">{t("paymentCurrencySaved")}</p> : null}
         </div>
       ) : null}
@@ -193,7 +215,7 @@ export default function EnterprisePaymentCurrencyCard({ accountId, tenantId, ent
         confirmLabel={t("savePaymentCurrency")}
         cancelLabel={t("cancelEdit")}
         pending={mutation.isPending}
-        error={mutation.isError ? t("paymentCurrencySaveFailed") : null}
+        error={mutation.isError ? t(getEnterpriseCurrencyErrorKey(mutation.error)) : null}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => { if (canSave) mutation.mutate(); }}
       />

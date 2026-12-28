@@ -8,8 +8,16 @@ import PlatformI18nProvider from "@/i18n/PlatformI18nProvider";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "IHP Platform Admin",
-  description: "IHP Platform Admin scaffold.",
+  title: "Invigorate Health — Platform Admin",
+  description:
+    "Review provider and organization applications, configure verification rules, and manage marketplace operations.",
+  metadataBase: new URL("https://marketplace-platform.wisdomtoothstage.tech"),
+  openGraph: {
+    type: "website",
+    title: "Invigorate Health — Platform Admin",
+    description:
+      "Review provider and organization applications, configure verification rules, and manage marketplace operations.",
+  },
   robots: {
     index: false,
     follow: false,

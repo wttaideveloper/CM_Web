@@ -8,8 +8,11 @@ import { physicianQueryKeys } from "@ihp/physician-onboarding/service";
 import {
   createVerificationPayment,
   getVerificationPaymentQuote,
+  getVerificationPaymentCheckout,
   verifyVerificationPayment,
+  VerificationPaymentApiError,
   type VerificationPaymentCreated,
+  type VerificationBillingField,
   type VerificationPaymentQuote,
   type VerificationPaymentRequest,
 } from "./provider-verification-payment";
@@ -24,13 +27,34 @@ interface ApplicantBilling {
   name: string;
   email: string;
   country: string;
+  state?: string;
+  city?: string;
+  postal_code?: string;
+  address_line1?: string;
+  address_line2?: string;
+  tax_id?: string;
+  is_business?: boolean;
 }
+
+const BILLING_FIELD_TRANSLATION_KEYS: Record<VerificationBillingField, string> = {
+  name: "billingName",
+  email: "billingEmail",
+  country: "country",
+  state: "state",
+  city: "city",
+  postal_code: "postalCode",
+  address_line1: "addressLine1",
+  address_line2: "addressLine2",
+  tax_id: "taxId",
+  is_business: "businessCustomer",
+};
 
 export function useProviderVerificationCheckout(
   checkout: VerificationFeeCheckoutPayload,
   applicant: ApplicantBilling,
 ) {
   const { t } = useTranslation("physicianOnboarding");
+  const { t: tShell } = useTranslation("shell");
   const queryClient = useQueryClient();
   const [quote, setQuote] = useState<VerificationPaymentQuote | null>(null);
   const [payment, setPayment] = useState<VerificationPaymentCreated | null>(null);
@@ -42,6 +66,25 @@ export function useProviderVerificationCheckout(
     useState<RazorpayCheckoutResult | null>(null);
   const idempotencyKey = useRef<string | null>(null);
 
+  const paymentErrorMessage = (apiError: VerificationPaymentApiError) => {
+    if (
+      apiError.code !== "BILLING_ADDRESS_INCOMPLETE" ||
+      !apiError.field ||
+      !apiError.validationKind
+    ) {
+      return apiError.message;
+    }
+    const field = tShell(
+      `paymentFlow.${BILLING_FIELD_TRANSLATION_KEYS[apiError.field]}`,
+    );
+    return tShell(
+      apiError.validationKind === "required"
+        ? "paymentFlow.billingFieldRequired"
+        : "paymentFlow.billingFieldInvalid",
+      { field },
+    );
+  };
+
   const request: VerificationPaymentRequest = {
     purchase_type: checkout.purchase_type,
     purchase_id: checkout.purchase_id,
@@ -50,7 +93,13 @@ export function useProviderVerificationCheckout(
       name: applicant.name,
       email: applicant.email,
       country: applicant.country,
-      is_business: false,
+      state: applicant.state,
+      city: applicant.city,
+      postal_code: applicant.postal_code,
+      address_line1: applicant.address_line1,
+      address_line2: applicant.address_line2,
+      tax_id: applicant.tax_id,
+      is_business: applicant.is_business ?? false,
     },
   };
 
@@ -119,7 +168,33 @@ export function useProviderVerificationCheckout(
         throw new Error(t("fee.gatewayUnsupported"));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("errors.generic"));
+      if (caught instanceof VerificationPaymentApiError
+        && caught.code === "SHIPPING_COUNTRY_REQUIRED") {
+        setError(caught.message);
+      } else if (caught instanceof VerificationPaymentApiError
+        && caught.code === "PRODUCT_NOT_SHIPPABLE") {
+        setError(caught.message);
+      } else if (caught instanceof VerificationPaymentApiError
+        && caught.status === 503
+        && caught.code === "RATES_UNAVAILABLE") {
+        setError(caught.missing.length
+          ? tShell("paymentFlow.ratesUnavailableWithMissing", { missing: caught.missing.join(", ") })
+          : tShell("paymentFlow.ratesUnavailable"));
+      } else if (caught instanceof VerificationPaymentApiError && caught.code === "unsupported_tax_country") {
+        setError(tShell("paymentFlow.unsupportedTaxCountry"));
+      } else if (caught instanceof VerificationPaymentApiError && caught.code === "tax_class_missing") {
+        setError(tShell("paymentFlow.taxClassMissing"));
+      } else if (caught instanceof VerificationPaymentApiError && caught.code === "tax_calculation_unavailable") {
+        setError(tShell("paymentFlow.taxCalculationUnavailable"));
+      } else if (caught instanceof VerificationPaymentApiError
+        && caught.status === 503
+        && caught.code === "CHECKOUT_EXCHANGE_RATE_UNAVAILABLE") {
+        setError(tShell("paymentFlow.checkoutExchangeRateUnavailable"));
+      } else if (caught instanceof VerificationPaymentApiError && caught.status === 422) {
+        setError(paymentErrorMessage(caught));
+      } else {
+        setError(caught instanceof Error ? caught.message : t("errors.generic"));
+      }
     } finally {
       setBusy(false);
     }
@@ -140,6 +215,13 @@ export function useProviderVerificationCheckout(
         { ...request, quote_key: quote.quote_key, return_url: returnUrl },
         idempotencyKey.current ?? (idempotencyKey.current = crypto.randomUUID()),
       );
+      if (created.checkout.gateway === "stripe" && !created.checkout.publishable_key) {
+        const checkout = await getVerificationPaymentCheckout(created.payment.id);
+        created.checkout = {
+          ...created.checkout,
+          ...checkout.checkout,
+        };
+      }
       if (created.checkout.gateway !== quote.gateway) {
         setQuote(null);
         idempotencyKey.current = null;
@@ -188,7 +270,39 @@ export function useProviderVerificationCheckout(
         });
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("errors.generic"));
+      if (caught instanceof VerificationPaymentApiError
+        && (caught.code === "quote_expired" || caught.code === "quote_invalidated")) {
+        setQuote(null);
+        idempotencyKey.current = null;
+        setNotice(null);
+        setError(caught.code === "quote_expired"
+          ? tShell("paymentFlow.quoteExpired")
+          : tShell("paymentFlow.quoteInvalidated"));
+        try {
+          const nextQuote = await getVerificationPaymentQuote(request);
+          setQuote(nextQuote);
+          setError(tShell("paymentFlow.quoteRefreshed"));
+        } catch (refreshError) {
+          setError(refreshError instanceof Error ? refreshError.message : t("errors.generic"));
+        }
+      } else if (caught instanceof VerificationPaymentApiError
+        && (caught.code === "SHIPPING_COUNTRY_REQUIRED" || caught.code === "PRODUCT_NOT_SHIPPABLE")) {
+        setError(caught.message);
+      } else if (caught instanceof VerificationPaymentApiError && caught.code === "unsupported_tax_country") {
+        setError(tShell("paymentFlow.unsupportedTaxCountry"));
+      } else if (caught instanceof VerificationPaymentApiError && caught.code === "tax_class_missing") {
+        setError(tShell("paymentFlow.taxClassMissing"));
+      } else if (caught instanceof VerificationPaymentApiError && caught.code === "tax_calculation_unavailable") {
+        setError(tShell("paymentFlow.taxCalculationUnavailable"));
+      } else if (caught instanceof VerificationPaymentApiError
+        && caught.status === 503
+        && caught.code === "CHECKOUT_EXCHANGE_RATE_UNAVAILABLE") {
+        setError(tShell("paymentFlow.checkoutExchangeRateUnavailable"));
+      } else if (caught instanceof VerificationPaymentApiError && caught.status === 422) {
+        setError(paymentErrorMessage(caught));
+      } else {
+        setError(caught instanceof Error ? caught.message : t("errors.generic"));
+      }
     } finally {
       setBusy(false);
     }

@@ -17,9 +17,9 @@ export type ServiceProviderOption = {
   id: string;
   userId: string;
   fullName: string;
+  businessType?: "individual_provider" | "organisation";
 };
-
-export type ServiceProviderOptionsLoader = () => Promise<ServiceProviderOption[]>;
+export type ServiceProviderOptionsLoader = (enterpriseId?: string) => Promise<ServiceProviderOption[]>;
 
 export type ServicesListScreenProps = {
   enterpriseFilterId?: string;

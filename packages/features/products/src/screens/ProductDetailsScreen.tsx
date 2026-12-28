@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { useTranslation } from "react-i18next";
 
 import { getDynamicAttributes, type DynamicAttributeDto } from "@ihp/attributes";
 import { getEnterprises, getLocationById, type EnterpriseDto, type EnterpriseLocationDto } from "@ihp/enterprises";
@@ -48,7 +49,7 @@ function resolveLocationSummary(location: EnterpriseLocationDto) {
   return locationName || cityState || "Not provided";
 }
 
-function formatMaybeNumber(value: number | undefined, suffix = "") {
+function formatMaybeNumber(value: number | null | undefined, suffix = "") {
   if (value === undefined || value === null || Number.isNaN(value)) {
     return "N/A";
   }
@@ -168,6 +169,10 @@ export default function ProductDetailsScreen({
   blogsTab,
 }: ProductDetailsScreenProps = {}) {
   const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
+  const { t: productT } = useTranslation("productTaxClass");
+  const requestedDisplayCurrency = searchParams.get("display_currency") ?? undefined;
+  const country = searchParams.get("country") ?? undefined;
   const [product, setProduct] = useState<ProductDto | null>(null);
   const [enterpriseMap, setEnterpriseMap] = useState<Record<string, EnterpriseDto>>({});
   const [locationSummary, setLocationSummary] = useState<string>("Not provided");
@@ -192,7 +197,13 @@ export default function ProductDetailsScreen({
       setError(null);
       setAccessDenied(null);
 
-      const [productData, enterpriseData] = await Promise.all([getProductById(params.id), enterprisesLoader()]);
+      const [productData, enterpriseData] = await Promise.all([
+        getProductById(params.id, {
+          ...(requestedDisplayCurrency ? { display_currency: requestedDisplayCurrency } : {}),
+          ...(country ? { country } : {}),
+        }),
+        enterprisesLoader(),
+      ]);
 
       if (enterpriseFilterId && productData.enterprise_id !== enterpriseFilterId) {
         setProduct(null);
@@ -259,7 +270,7 @@ export default function ProductDetailsScreen({
 
   useEffect(() => {
     void fetchProduct();
-  }, [params.id]);
+  }, [params.id, country, requestedDisplayCurrency]);
 
   useEffect(() => {
     if (!product || window.location.hash !== "#product-reviews") return;
@@ -425,12 +436,36 @@ export default function ProductDetailsScreen({
           <span className="rounded-full bg-[#f1f4f3] px-3 py-1 text-xs font-bold text-[#6b7f79]">
             {product.product_category || "N/A"}
           </span>
+          {product.ships_to_you === false ? (
+            <span className="rounded-full bg-[#fff7e6] px-3 py-1 text-xs font-bold text-[#805900]">
+              {productT("shipping.doesNotShipToCountry")}
+            </span>
+          ) : null}
         </div>
 
         <div className="mt-6 grid gap-4 md:grid-cols-2">
           <DetailRow label="Product Name" value={product.product_name || "N/A"} />
           <DetailRow label="Category" value={product.product_category || "N/A"} />
           <DetailRow label="Price" value={formatCurrency(product.product_price, product.currency)} />
+          {requestedDisplayCurrency || product.display_currency ? (
+            <DetailRow
+              label={productT("price.displayPrice")}
+              value={
+                product.display_price !== undefined && product.display_price !== null
+                  ? productT("price.displayValue", {
+                      price: formatCurrency(
+                        product.display_price,
+                        product.display_currency ?? requestedDisplayCurrency ?? product.currency,
+                      ),
+                      currency: product.display_currency ?? requestedDisplayCurrency ?? product.currency ?? "",
+                    })
+                  : productT("price.conversionUnavailable", {
+                      currency: requestedDisplayCurrency ?? product.display_currency,
+                      price: formatCurrency(product.product_price, product.currency),
+                    })
+              }
+            />
+          ) : null}
           <DetailRow label="Enterprise" value={enterpriseName} />
           <DetailRow label="Provider" value={product.provider_name || product.provider_user_id || "N/A"} />
           <DetailRow label="Location" value={locationValue} />
@@ -444,15 +479,36 @@ export default function ProductDetailsScreen({
           <DetailRow
             label="Sale Price"
             value={
-              product.sale_price !== undefined
+              product.sale_price !== undefined && product.sale_price !== null
                 ? formatCurrency(product.sale_price, product.currency)
                 : "N/A"
             }
           />
+          {requestedDisplayCurrency || product.display_currency ? (
+            <DetailRow
+              label={productT("price.displaySalePrice")}
+              value={
+                product.sale_price === undefined || product.sale_price === null
+                  ? "N/A"
+                  : product.display_sale_price !== undefined && product.display_sale_price !== null
+                    ? productT("price.displayValue", {
+                        price: formatCurrency(
+                          product.display_sale_price,
+                          product.display_currency ?? requestedDisplayCurrency ?? product.currency,
+                        ),
+                        currency: product.display_currency ?? requestedDisplayCurrency ?? product.currency ?? "",
+                      })
+                    : productT("price.conversionUnavailable", {
+                        currency: requestedDisplayCurrency ?? product.display_currency,
+                        price: formatCurrency(product.sale_price, product.currency),
+                      })
+              }
+            />
+          ) : null}
           <DetailRow
             label="Cost Price"
             value={
-              product.cost_price !== undefined
+              product.cost_price !== undefined && product.cost_price !== null
                 ? formatCurrency(product.cost_price, product.currency)
                 : "N/A"
             }

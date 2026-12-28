@@ -22,7 +22,7 @@ export default function PlatformCalendarSyncMonitoring() {
   });
 
   return (
-    <main className="mx-auto w-full max-w-7xl space-y-5 px-4 py-6 sm:px-6 lg:px-8" aria-busy={query.isFetching}>
+    <main className="mx-auto w-full min-w-0 max-w-7xl space-y-5 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8" aria-busy={query.isFetching}>
       <header>
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#52736a]">Platform Monitoring</p>
         <h1 className="mt-1 text-2xl font-bold text-[#06201c]">Calendar Sync monitoring</h1>

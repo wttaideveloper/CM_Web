@@ -13,8 +13,12 @@ const service = vi.hoisted(() => ({
   deactivateProduct: vi.fn(),
 }));
 const attributes = vi.hoisted(() => ({ getDynamicAttributes: vi.fn() }));
+const navigation = vi.hoisted(() => ({ query: "" }));
 
-vi.mock("next/navigation", () => ({ useParams: () => ({ id: "product-1" }) }));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ id: "product-1" }),
+  useSearchParams: () => new URLSearchParams(navigation.query),
+}));
 vi.mock("next/link", async () => {
   const React = await import("react");
   return {
@@ -24,6 +28,20 @@ vi.mock("next/link", async () => {
 });
 vi.mock("../services/product.service", () => service);
 vi.mock("@ihp/attributes", () => attributes);
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, values?: Record<string, string>) => {
+      if (key === "price.conversionUnavailable") {
+        return `${values?.currency} conversion unavailable. Base price shown: ${values?.price}`;
+      }
+      if (key === "price.displayValue") return `${values?.price} (${values?.currency})`;
+      if (key === "price.displayPrice") return "Display price";
+      if (key === "price.displaySalePrice") return "Display sale price";
+      if (key === "shipping.doesNotShipToCountry") return "Does not ship to your country";
+      return key;
+    },
+  }),
+}));
 
 import ProductDetailsScreen from "./ProductDetailsScreen";
 
@@ -65,6 +83,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   window.location.hash = "";
+  navigation.query = "";
   service.getProductById.mockResolvedValue(product);
   service.activateProduct.mockResolvedValue(product);
   service.deactivateProduct.mockResolvedValue(product);
@@ -115,5 +134,29 @@ describe("ProductDetailsScreen read-only access", () => {
     expect(container.textContent).toContain("Edit Product");
     expect(container.textContent).toContain("Activate");
     expect(container.textContent).not.toContain("Deactivate");
+  });
+
+  it("passes selected display parameters and renders shipping and converted-price status", async () => {
+    navigation.query = "display_currency=EUR&country=IN";
+    service.getProductById.mockResolvedValue({
+      ...product,
+      product_kind: "physical",
+      ships_to_you: false,
+      display_currency: "EUR",
+      display_price: 40,
+      display_sale_price: 35,
+      sale_price: 45,
+    });
+    await renderScreen(true);
+
+    expect(service.getProductById).toHaveBeenCalledWith("product-1", {
+      display_currency: "EUR",
+      country: "IN",
+    });
+    expect(container.textContent).toContain("Does not ship to your country");
+    expect(container.textContent).toContain("Display price");
+    expect(container.textContent).toContain("€40.00");
+    expect(container.textContent).toContain("Display sale price");
+    expect(container.textContent).toContain("€35.00");
   });
 });

@@ -10,6 +10,9 @@ import { getUnifiedCalendarEntryDateRange, getUnifiedCalendarEntryDisplayDateKey
 vi.mock("@tanstack/react-query", () => ({ useQuery: vi.fn() }));
 const navigation = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), searchParams: new URLSearchParams() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/admin/calendar", useRouter: () => ({ replace: navigation.replace, push: navigation.push }), useSearchParams: () => navigation.searchParams }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,6 +43,55 @@ async function renderPanel() {
 }
 
 describe("UnifiedCalendarPanel", () => {
+  it("renders provider-load errors and refetches transient failures", async () => {
+    const retry = vi.fn();
+    await act(async () => {
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      root.render(
+        <UnifiedCalendarPanel
+          role="enterprise"
+          enterpriseId="enterprise-1"
+          serviceOptions={[]}
+          providerOptions={[]}
+          providerOptionsLoadFailed
+          providerOptionsErrorCode="PROVIDER_CHECK_UNAVAILABLE"
+          onRetryProviderOptions={retry}
+        />,
+      );
+    });
+
+    expect(container?.textContent).toContain("services.providerCheckUnavailable");
+    const retryButton = Array.from(container?.querySelectorAll("button") ?? [])
+      .find((button) => button.textContent === "services.retryEligibleProviders");
+    expect(retryButton).toBeInstanceOf(HTMLButtonElement);
+    await act(async () => (retryButton as HTMLButtonElement).click());
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders suspended and not-approved provider states without retry", async () => {
+    for (const code of ["PROVIDER_SUSPENDED", "PROVIDER_NOT_APPROVED"]) {
+      await act(async () => {
+        container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        root.render(
+          <UnifiedCalendarPanel
+            role="enterprise"
+            enterpriseId="enterprise-1"
+            serviceOptions={[]}
+            providerOptions={[]}
+            providerOptionsLoadFailed
+            providerOptionsErrorCode={code}
+            onRetryProviderOptions={vi.fn()}
+          />,
+        );
+      });
+      expect(container?.textContent).not.toContain("services.retryEligibleProviders");
+    }
+  });
+
   it("renders authorized entries and keeps filters/navigation in URL state", async () => {
     await renderPanel();
     expect(container?.textContent).toContain("Consultation");

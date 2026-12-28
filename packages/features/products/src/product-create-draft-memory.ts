@@ -1,4 +1,5 @@
 import type { ProductMode } from "./types/product-screen-config.types";
+import type { ProductKind } from "./types/product.types";
 
 /** Local form values retained for navigation recovery during the current app session. */
 export interface ProductCreateDraft {
@@ -24,6 +25,9 @@ export interface ProductCreateDraft {
   stockManagement: string;
   currency: string;
   publishStatus: string;
+  productKind: ProductKind;
+  shipsGlobally: boolean;
+  shippingCountries: string[];
   customAttributes: Array<{
     id: string;
     attribute_name: string;
@@ -32,7 +36,34 @@ export interface ProductCreateDraft {
   }>;
 }
 
-const productCreateDrafts = new Map<string, ProductCreateDraft>();
+/** Accepts an in-memory draft written before shipping fields were added. */
+export type ProductCreateDraftInput = Omit<
+  ProductCreateDraft,
+  "productKind" | "shipsGlobally" | "shippingCountries"
+> &
+  Partial<Pick<ProductCreateDraft, "productKind" | "shipsGlobally" | "shippingCountries">>;
+
+const productCreateDrafts = new Map<string, ProductCreateDraftInput>();
+
+function normalizeDraftShippingFields(
+  draft: ProductCreateDraftInput,
+): Pick<ProductCreateDraft, "productKind" | "shipsGlobally" | "shippingCountries"> {
+  const productKind =
+    draft.productKind === "digital" || draft.productKind === "physical"
+      ? draft.productKind
+      : "physical";
+  const countries: unknown[] = Array.isArray(draft.shippingCountries)
+    ? draft.shippingCountries
+    : [];
+  return {
+    productKind,
+    shipsGlobally:
+      typeof draft.shipsGlobally === "boolean" ? draft.shipsGlobally : true,
+    shippingCountries: countries.filter(
+      (country): country is string => typeof country === "string",
+    ),
+  };
+}
 
 /** Returns a tenant-scoped in-memory key for an Enterprise Admin's unfinished product form. */
 export function productCreateDraftKey(mode: ProductMode, tenantId?: string, enterpriseId?: string): string | null {
@@ -43,13 +74,20 @@ export function productCreateDraftKey(mode: ProductMode, tenantId?: string, ente
 /** Reads a copy of an unfinished product form without exposing the stored mutable object. */
 export function getProductCreateDraft(key: string): ProductCreateDraft | null {
   const draft = productCreateDrafts.get(key);
-  return draft ? { ...draft, customAttributes: draft.customAttributes.map((attribute) => ({ ...attribute })) } : null;
+  return draft
+    ? {
+        ...draft,
+        ...normalizeDraftShippingFields(draft),
+        customAttributes: draft.customAttributes.map((attribute) => ({ ...attribute })),
+      }
+    : null;
 }
 
 /** Keeps an unfinished product form available while navigating within the current app session. */
-export function saveProductCreateDraft(key: string, draft: ProductCreateDraft): void {
+export function saveProductCreateDraft(key: string, draft: ProductCreateDraftInput): void {
   productCreateDrafts.set(key, {
     ...draft,
+    ...normalizeDraftShippingFields(draft),
     customAttributes: draft.customAttributes.map((attribute) => ({ ...attribute })),
   });
 }

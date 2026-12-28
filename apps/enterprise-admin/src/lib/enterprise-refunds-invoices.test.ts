@@ -36,6 +36,62 @@ test("refund filters can be prefilled from a module payment link", () => {
 test("finance list fallback preserves totals and requested page metadata", () => {
   assert.deepEqual(normalizeEnterpriseFinancePage({ items: [], total: 0 }, 2, 25), { items: [], total: 0, page: 2, page_size: 25 });
   assert.deepEqual(normalizeEnterpriseFinancePage({ items: ["record"], total: 30, page: 1, page_size: 10 }, 2, 25), { items: ["record"], total: 30, page: 1, page_size: 10 });
+  assert.deepEqual(
+    normalizeEnterpriseFinancePage(
+      { data: { items: ["invoice"], total: 1, page: 1, page_size: 25 } },
+      1,
+      25,
+    ),
+    { items: ["invoice"], total: 1, page: 1, page_size: 25 },
+  );
+  assert.deepEqual(
+    normalizeEnterpriseFinancePage(
+      { data: ["invoice"], pagination: { total: 1, page: 1, page_size: 25 } },
+      1,
+      25,
+    ),
+    { items: ["invoice"], total: 1, page: 1, page_size: 25 },
+  );
+  assert.deepEqual(
+    normalizeEnterpriseFinancePage(
+      { data: ["invoice"], meta: { total: 1, page: 1, page_size: 25 } },
+      1,
+      25,
+    ),
+    { items: ["invoice"], total: 1, page: 1, page_size: 25 },
+  );
+  assert.deepEqual(
+    normalizeEnterpriseFinancePage(
+      { data: { invoices: ["invoice"], pagination: { count: 1, page: 1, size: 25 } } },
+      1,
+      25,
+    ),
+    { items: ["invoice"], total: 1, page: 1, page_size: 25 },
+  );
+  assert.deepEqual(
+    normalizeEnterpriseFinancePage(
+      { records: ["invoice"], total: 1, page: 1, per_page: 25 },
+      1,
+      25,
+    ),
+    { items: ["invoice"], total: 1, page: 1, page_size: 25 },
+  );
+  assert.deepEqual(
+    normalizeEnterpriseFinancePage(
+      { count: 1, next: null, previous: null, results: ["invoice"] },
+      1,
+      25,
+    ),
+    { items: ["invoice"], total: 1, page: 1, page_size: 25 },
+  );
+  assert.deepEqual(
+    normalizeEnterpriseFinancePage(
+      { data: { results: ["invoice"] }, meta: { total: "1", page: "1", per_page: "25" } },
+      1,
+      25,
+    ),
+    { items: ["invoice"], total: 1, page: 1, page_size: 25 },
+  );
   assert.throws(() => normalizeEnterpriseFinancePage({ items: [] }, 1, 25), /invalid list response/);
   assert.equal(enterpriseFinancePageCount(0, 25), 1);
   assert.equal(enterpriseFinancePageCount(26, 25), 2);
@@ -63,6 +119,9 @@ test("refund and invoice lists/details reject mismatched tenant records instead 
   const invoice = { id: "i1", tenant_id: "tenant-1" } as unknown as InvoiceResponse;
   assert.equal(assertEnterpriseRefundTenant(refund, "tenant-1"), refund);
   assert.equal(assertEnterpriseInvoiceTenant(invoice, "tenant-1"), invoice);
+  const nullTenantInvoice = assertEnterpriseInvoiceTenant({ id: "i2", tenant_id: null } as unknown as InvoiceResponse, "tenant-1");
+  assert.equal(nullTenantInvoice.id, "i2");
+  assert.equal(nullTenantInvoice.tenant_id, null);
   assert.equal(assertEnterpriseRefundListTenant({ items: [refund] }, "tenant-1").items.length, 1);
   assert.equal(assertEnterpriseInvoiceListTenant({ items: [invoice] }, "tenant-1").items.length, 1);
   assert.throws(() => assertEnterpriseRefundTenant({ ...refund, tenant_id: "tenant-2" }, "tenant-1"), /authenticated tenant scope/);

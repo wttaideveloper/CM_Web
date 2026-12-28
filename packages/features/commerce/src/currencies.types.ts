@@ -1,5 +1,15 @@
 import type { CommerceDateRangeParams, CommercePageParams } from "./common.types";
 
+/** Public ISO 3166 country catalog used for shipping and buyer location fields. */
+export interface CommerceCountry {
+  code: string;
+  name: string;
+}
+
+export interface CommerceCountryListResponse {
+  items: readonly CommerceCountry[];
+}
+
 export interface CurrencyResponse {
   code: string;
   name: string;
@@ -70,4 +80,13 @@ export interface RateHistoryResponse {
   page?: number;
   /** Older/deployed responses may omit the echoed request page size. */
   page_size?: number;
+}
+
+export interface CurrencyConversionResponse {
+  amount: string;
+  from_currency: string;
+  to_currency: string;
+  rate: string;
+  converted: string;
+  rate_updated_at?: string | null;
 }

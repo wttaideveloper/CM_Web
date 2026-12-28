@@ -115,7 +115,7 @@ export function ServiceBookingCalendarPanel({ enterpriseId, enabled, serviceOpti
   const range = useMemo(() => getServiceBookingCalendarRange(view, selectedDate), [selectedDate, view]);
   const providerOptionsQuery = useQuery({
     queryKey: ["enterprise-service-booking-calendar-provider-options", enterpriseId],
-    queryFn: () => providerOptionsLoader ? providerOptionsLoader() : Promise.resolve([]),
+    queryFn: () => providerOptionsLoader ? providerOptionsLoader(enterpriseId) : Promise.resolve([]),
     enabled: Boolean(scope === "enterprise" && enabled && enterpriseId && providerOptionsLoader),
     staleTime: 60_000,
     retry: false,
@@ -191,6 +191,35 @@ export function ServiceBookingCalendarPanel({ enterpriseId, enabled, serviceOpti
               {providerOptionsQuery.data?.map((provider) => <option key={provider.userId || provider.id} value={provider.userId || provider.id}>{provider.fullName}</option>)}
             </select>
           </label> : null}
+          {scope === "enterprise" && providerOptionsQuery.isError ? (
+            <div role="alert" className="col-span-full rounded-xl border border-[#f3d5d1] bg-[#fff7f6] p-3 text-sm text-[#b42318]">
+              {providerOptionsQuery.error instanceof Error
+                && providerOptionsQuery.error.message === "PROVIDER_SUSPENDED"
+                ? serviceBookingCopy.calendar.providerSuspended
+                : providerOptionsQuery.error instanceof Error
+                  && providerOptionsQuery.error.message === "ENTERPRISE_INACTIVE"
+                  ? serviceBookingCopy.calendar.enterpriseInactive
+                  : providerOptionsQuery.error instanceof Error
+                    && providerOptionsQuery.error.message === "PROVIDER_NOT_APPROVED"
+                    ? serviceBookingCopy.calendar.providerNotApproved
+                    : providerOptionsQuery.error instanceof Error
+                      && providerOptionsQuery.error.message === "PROVIDER_CHECK_UNAVAILABLE"
+                      ? serviceBookingCopy.calendar.providerCheckUnavailable
+                      : providerOptionsQuery.error instanceof Error
+                        && providerOptionsQuery.error.message === "PROVIDER_FORBIDDEN"
+                        ? serviceBookingCopy.calendar.providerForbidden
+                      : providerOptionsQuery.error instanceof Error
+                        && providerOptionsQuery.error.message === "ENTERPRISE_NOT_FOUND"
+                        ? serviceBookingCopy.calendar.enterpriseNotFound
+                      : serviceBookingCopy.calendar.providerUnavailable}
+              {!(providerOptionsQuery.error instanceof Error
+                && ["PROVIDER_SUSPENDED", "ENTERPRISE_INACTIVE", "PROVIDER_NOT_APPROVED"].includes(providerOptionsQuery.error.message)) ? (
+                <button type="button" onClick={() => void providerOptionsQuery.refetch()} className="ml-2 font-semibold underline">
+                  Retry
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <label className="text-sm font-semibold text-[#52736a]">
             <span className="mb-1 block text-xs font-bold uppercase tracking-[0.08em] text-[#7f9d94]">{serviceBookingCopy.statusLabel}</span>
             <select value={status} onChange={(event) => updateCalendarState({ status: event.target.value })} className="h-10 w-full rounded-xl border border-[#d7e5df] bg-[#f9fcfa] px-3 text-sm text-[#06201c] dark:border-[#40645a] dark:bg-[#162923] dark:text-[#eef7f3]">

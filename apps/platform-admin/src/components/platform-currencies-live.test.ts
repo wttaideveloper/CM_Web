@@ -16,6 +16,19 @@ test("rate history uses requested pagination when the live response omits echoed
   assert.equal(resolveRateHistoryPagination({ items: [], total: 1916 }, 2, 25).page, 2);
 });
 
+test("stale-rate detection uses the configured age and exempts pinned rates", async () => {
+  const { isStaleExchangeRate, readRateMaxAgeHours } = await import(new URL("./platform-currencies-live.ts", import.meta.url).href);
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const updatedAt = "2026-12-23T12:00:00Z";
+  assert.equal(readRateMaxAgeHours({ max_age_hours: 12 }), 12);
+  assert.equal(readRateMaxAgeHours(undefined), 48);
+  assert.equal(isStaleExchangeRate(updatedAt, 12, now), true);
+  assert.equal(isStaleExchangeRate(updatedAt, 72, now), false);
+  assert.equal(isStaleExchangeRate("2026-12-22T11:59:59Z", 48, now), true);
+  assert.equal(isStaleExchangeRate("2026-12-22T11:59:59Z", 12, now, true), false);
+  assert.equal(isStaleExchangeRate(null, 12, now), false);
+});
+
 test("RATES_UNAVAILABLE parsing preserves the exact missing currency codes", async () => {
   const [{ CommerceApiError }, { readRatesUnavailableError }] = await Promise.all([
     import("@ihp/commerce"),

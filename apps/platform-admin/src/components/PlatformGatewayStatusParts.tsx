@@ -40,6 +40,9 @@ export function ProviderCard({
   const verificationLabel = provider.webhookVerificationConfigured === null
     ? t("gateway.notSupplied")
     : t(provider.webhookVerificationConfigured ? "gateway.verificationAvailable" : "gateway.notConfigured");
+  const publishableLabel = provider.publishableKeySet === null
+    ? t("gateway.notApplicable")
+    : t(provider.publishableKeySet ? "gateway.publishableKeySet" : "gateway.publishableKeyMissing");
   return (
     <article
       className={`flex h-full flex-col rounded-2xl border bg-white p-5 shadow-sm transition ${
@@ -80,6 +83,10 @@ export function ProviderCard({
             {provider.assignedBusinesses === null ? t("gateway.notSupplied") : provider.assignedBusinesses}
           </dd>
         </div>
+        <div className="col-span-2">
+          <dt className="text-xs font-semibold text-[#52736a]">{t("gateway.publishableKey")}</dt>
+          <dd className="mt-1 font-semibold text-[#06201c]">{publishableLabel}</dd>
+        </div>
       </dl>
 
       <div className="mt-auto pt-5">
@@ -116,7 +123,9 @@ export function ProviderDetails({ provider, onClose }: { provider: GatewayProvid
   const verificationLabel = provider.webhookVerificationConfigured === null
     ? t("gateway.notSupplied")
     : t(provider.webhookVerificationConfigured ? "gateway.verificationAvailable" : "gateway.notConfigured");
-
+  const publishableLabel = provider.publishableKeySet === null
+    ? t("gateway.notApplicable")
+    : t(provider.publishableKeySet ? "gateway.publishableKeySet" : "gateway.publishableKeyMissing");
   const copyWebhookUrl = async () => {
     if (webhookUrl === null) return;
     if (typeof navigator === "undefined" || !navigator.clipboard) {
@@ -169,6 +178,10 @@ export function ProviderDetails({ provider, onClose }: { provider: GatewayProvid
           <dt className="text-sm font-semibold text-[#31594d]">{t("gateway.webhookVerification")}</dt>
           <dd className="mt-1 text-sm text-[#06201c]">{verificationLabel}</dd>
           <p className="mt-1 text-xs text-[#52736a]">{t("gateway.webhookVerificationHelper")}</p>
+        </div>
+        <div>
+          <dt className="text-sm font-semibold text-[#31594d]">{t("gateway.publishableKey")}</dt>
+          <dd className="mt-1 text-sm text-[#06201c]">{publishableLabel}</dd>
         </div>
         <div>
           <dt className="text-sm font-semibold text-[#31594d]">{t("gateway.enterpriseAssignments")}</dt>

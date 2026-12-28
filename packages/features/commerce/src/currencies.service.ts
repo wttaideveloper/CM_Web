@@ -1,10 +1,29 @@
 import { commerceGet, commercePatch, commercePost, commercePut, type CommerceRequestOptions } from "./commerce-client";
 import type { CommerceJsonValue, CommerceRecord } from "./common.types";
-import type { CurrencyListResponse, EnterpriseCurrencySettings, EnterpriseCurrencySettingsUpdate, RateHistoryParams, RateHistoryResponse, RateListResponse } from "./currencies.types";
+import type { CommerceCountryListResponse, CurrencyConversionResponse, CurrencyListResponse, EnterpriseCurrencySettings, EnterpriseCurrencySettingsUpdate, RateHistoryParams, RateHistoryResponse, RateListResponse } from "./currencies.types";
+
+/** Converts an amount using the backend's active exchange-rate contract. */
+export function convertCurrency(
+  amount: string | number,
+  fromCurrency: string,
+  toCurrency: string,
+  options?: CommerceRequestOptions,
+): Promise<CurrencyConversionResponse> {
+  return commerceGet<CurrencyConversionResponse>("/currencies/convert", {
+    amount,
+    from: fromCurrency,
+    to: toCurrency,
+  }, options);
+}
 
 /** Lists active platform-supported currencies. */
 export function getSupportedCurrencies(options?: CommerceRequestOptions): Promise<CurrencyListResponse> {
   return commerceGet<CurrencyListResponse>("/currencies", {}, options);
+}
+
+/** Retrieves the public backend ISO 3166 shipping-country catalog. */
+export function getCommerceCountries(options?: CommerceRequestOptions): Promise<CommerceCountryListResponse> {
+  return commerceGet<CommerceCountryListResponse>("/commerce/countries", {}, options);
 }
 
 /** Alias for getSupportedCurrencies, used by Super Admin transaction filters. */

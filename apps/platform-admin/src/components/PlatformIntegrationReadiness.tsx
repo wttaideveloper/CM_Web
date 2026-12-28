@@ -37,7 +37,7 @@ export default function PlatformIntegrationReadiness({ variant = "full" }: { var
           <h2 id="integration-readiness-title" className="mt-1 text-lg font-bold text-[#06201c]">{variant === "providers" ? "Provider readiness" : "Integration Readiness"}</h2>
           <p className="mt-1 max-w-3xl text-sm text-[#52736a]">Read-only server configuration checks for calendar and meeting providers. Configuration does not prove a live provider connection.</p>
         </div>
-        <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} className="rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} className="min-h-11 rounded-full border border-[#d7e5df] px-4 py-2 text-sm font-semibold text-[#1f6a58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f6a58] disabled:cursor-not-allowed disabled:opacity-50">
           {query.isFetching ? "Refreshing…" : "Refresh"}
         </button>
       </div>

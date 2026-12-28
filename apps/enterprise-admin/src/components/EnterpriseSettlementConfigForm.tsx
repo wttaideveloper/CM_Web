@@ -3,7 +3,7 @@
 import { type FormEvent, useId } from "react";
 import { useTranslation } from "react-i18next";
 
-import { isEnterpriseSettlementGateway, type SettlementConfigFormState } from "@/lib/enterprise-settlements";
+import { isEnterpriseSettlementGateway, type SettlementConfigFormState } from "../lib/enterprise-settlements";
 import type { SettlementSchedule } from "@ihp/commerce";
 import EnterpriseSearchableSelectField, { type EnterpriseSelectOption } from "./EnterpriseSearchableSelectField";
 
@@ -171,9 +171,8 @@ export default function EnterpriseSettlementConfigForm({
           <input
             value={form.accountLast4}
             placeholder={t("accountLast4Placeholder")}
-            maxLength={4}
             inputMode="numeric"
-            onChange={(e) => setForm((cur) => cur ? { ...cur, accountLast4: e.target.value.replace(/\D/g, "").slice(0, 4) } : cur)}
+            onChange={(e) => setForm((cur) => cur ? { ...cur, accountLast4: e.target.value } : cur)}
             className="mt-1 h-10 w-full rounded-lg border border-[#d7e5df] px-3 font-normal"
           />
           <span className="mt-1 block text-xs font-normal text-[#52736a]">{t("accountLast4Hint")}</span>

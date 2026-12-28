@@ -7,7 +7,7 @@ import { useCurrentEnterprise } from "@ihp/enterprise-runtime";
 import { getEnterpriseSidebarRoleLabel, resolveEnterprisePortalRole, useAuth } from "@ihp/auth";
 import { normalizeEnterpriseStatus } from "@ihp/enterprises";
 import { getProducts } from "@ihp/products";
-import { getServices } from "@ihp/services";
+import { getServicesPage } from "@ihp/services";
 
 export type EnterpriseDashboardRoutes = {
   enterpriseHref: string;
@@ -186,7 +186,10 @@ export default function EnterpriseDashboardScreen({ routes }: EnterpriseDashboar
       }
 
       setIsLoadingInventory(true);
-      const [productsResult, servicesResult] = await Promise.allSettled([getProducts(), getServices()]);
+      const [productsResult, servicesResult] = await Promise.allSettled([
+        getProducts(),
+        getServicesPage({ enterprise_id: enterpriseId, page: 1, page_size: 1 }),
+      ]);
 
       if (!active) {
         return;
@@ -199,7 +202,7 @@ export default function EnterpriseDashboardScreen({ routes }: EnterpriseDashboar
       );
       setServiceCount(
         servicesResult.status === "fulfilled"
-          ? servicesResult.value.filter((service) => service.enterprise_id === enterpriseId).length
+          ? servicesResult.value.pagination.total
           : null,
       );
       setIsLoadingInventory(false);

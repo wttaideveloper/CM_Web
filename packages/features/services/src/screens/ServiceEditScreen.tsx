@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -301,11 +301,28 @@ export default function ServiceEditScreen({
   const [locationId, setLocationId] = useState("");
   const [locationOptions, setLocationOptions] = useState<EnterpriseLocationDto[]>([]);
   const [isLoadingLocations, setIsLoadingLocations] = useState(false);
-  const [providerMembers, setProviderMembers] = useState<ServiceProviderOption[]>([]);
+  const [eligibleProviders, setEligibleProviders] = useState<readonly ServiceProviderOption[]>([]);
+  const [hasLoadedProviders, setHasLoadedProviders] = useState(false);
   const [isLoadingProviders, setIsLoadingProviders] = useState(
     isEnterpriseAdmin && Boolean(enterpriseFilterId && providerOptionsLoader),
   );
   const [providerOptionsLoadFailed, setProviderOptionsLoadFailed] = useState(false);
+  const [providerOptionsErrorCode, setProviderOptionsErrorCode] = useState<string | null>(null);
+  const [providerOptionsRetryCount, setProviderOptionsRetryCount] = useState(0);
+  const providerOptionsForSelect = useMemo(() => {
+    if (!hasLoadedProviders || !providerUserId) return eligibleProviders;
+    if (eligibleProviders.some((provider) => provider.userId === providerUserId)) return eligibleProviders;
+    return [{
+      id: providerUserId,
+      userId: providerUserId,
+      fullName: providerName || providerUserId,
+    }, ...eligibleProviders];
+  }, [eligibleProviders, hasLoadedProviders, providerName, providerUserId]);
+  const providerPreviouslyMissing = useMemo(
+    () => hasLoadedProviders && Boolean(providerUserId)
+      && !eligibleProviders.some((provider) => provider.userId === providerUserId),
+    [eligibleProviders, hasLoadedProviders, providerUserId],
+  );
   const [locationError, setLocationError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const [originalBannerImage, setOriginalBannerImage] = useState<string | null>(null);
@@ -564,17 +581,22 @@ export default function ServiceEditScreen({
     let active = true;
     setIsLoadingProviders(true);
     setProviderOptionsLoadFailed(false);
+    setProviderOptionsErrorCode(null);
+    setHasLoadedProviders(false);
 
-    void providerOptionsLoader()
+    void providerOptionsLoader(enterpriseFilterId)
       .then((members) => {
         if (active) {
-          setProviderMembers(members);
+          setEligibleProviders(members);
+          setHasLoadedProviders(true);
         }
       })
-      .catch(() => {
+      .catch((caught: unknown) => {
         if (active) {
-          setProviderMembers([]);
+          setEligibleProviders([]);
+          setHasLoadedProviders(true);
           setProviderOptionsLoadFailed(true);
+          setProviderOptionsErrorCode(caught instanceof Error ? caught.message : null);
         }
       })
       .finally(() => {
@@ -586,7 +608,7 @@ export default function ServiceEditScreen({
     return () => {
       active = false;
     };
-  }, [enterpriseFilterId, providerOptionsLoader]);
+  }, [enterpriseFilterId, providerOptionsLoader, providerOptionsRetryCount]);
 
   function validateServiceEditForm(): boolean {
     setHasAttemptedSubmit(true);
@@ -1115,23 +1137,23 @@ export default function ServiceEditScreen({
               <select
                 value={providerUserId}
                 onChange={(event) => {
-                  const selectedMember = providerMembers.find((member) => member.userId === event.target.value);
+                  const selectedMember = providerOptionsForSelect.find((member) => member.userId === event.target.value);
                   setProviderUserId(event.target.value);
                   setProviderName(selectedMember?.fullName ?? "");
                 }}
                 className={inputClass()}
-                disabled={isLoadingProviders || providerMembers.length === 0}
+                disabled={isLoadingProviders || providerOptionsForSelect.length === 0}
               >
                 <option value="">
                   {isLoadingProviders
                     ? t("services.loadingEligibleProviders")
                     : providerOptionsLoadFailed
                       ? t("services.providerOptionsUnavailable")
-                      : providerMembers.length === 0
+                      : providerOptionsForSelect.length === 0
                         ? t("services.noEligibleProvidersOption")
                         : t("services.selectProvider")}
                 </option>
-                {providerMembers.map((member) => (
+                {providerOptionsForSelect.map((member) => (
                   <option key={member.id} value={member.userId}>
                     {member.fullName}
                   </option>
@@ -1145,17 +1167,39 @@ export default function ServiceEditScreen({
                 className={inputClass()}
               />
             )}
-            {isEnterpriseAdmin && enterpriseFilterId && providerOptionsLoader && !providerUserId && !isLoadingProviders ? (
-              <p
-                className="mt-2 text-xs leading-5 text-[#52736a]"
-                role={providerOptionsLoadFailed ? "alert" : "status"}
-              >
-                {providerOptionsLoadFailed
-                  ? t("services.providerOptionsLoadFailed")
-                  : providerMembers.length === 0
+            {isEnterpriseAdmin && enterpriseFilterId && providerOptionsLoader && !isLoadingProviders ? (
+              providerOptionsLoadFailed ? (
+                <div className="mt-2 text-xs leading-5 text-[#52736a]" role="alert">
+                  <p>{providerOptionsErrorCode === "PROVIDER_SUSPENDED"
+                    ? t("services.providerSuspended")
+                    : providerOptionsErrorCode === "ENTERPRISE_INACTIVE"
+                      ? t("services.enterpriseInactive")
+                      : providerOptionsErrorCode === "PROVIDER_NOT_APPROVED"
+                        ? t("services.providerNotApproved")
+                      : providerOptionsErrorCode === "PROVIDER_CHECK_UNAVAILABLE"
+                        ? t("services.providerCheckUnavailable")
+                        : providerOptionsErrorCode === "PROVIDER_FORBIDDEN"
+                          ? t("services.providerForbidden")
+                          : providerOptionsErrorCode === "ENTERPRISE_NOT_FOUND"
+                            ? t("services.enterpriseNotFound")
+                        : t("services.providerOptionsLoadFailed")}</p>
+                  {providerOptionsErrorCode !== "PROVIDER_SUSPENDED" && providerOptionsErrorCode !== "ENTERPRISE_INACTIVE" && providerOptionsErrorCode !== "PROVIDER_NOT_APPROVED" ? (
+                    <button type="button" onClick={() => setProviderOptionsRetryCount((value) => value + 1)} className="mt-1 font-semibold underline">
+                      {t("services.retryEligibleProviders")}
+                    </button>
+                  ) : null}
+                </div>
+              ) : providerPreviouslyMissing ? (
+                <p className="mt-2 text-xs leading-5 text-amber-800" role="status">
+                  {t("services.savedProviderNoLongerEligible")}
+                </p>
+              ) : !providerUserId ? (
+                <p className="mt-2 text-xs leading-5 text-[#52736a]" role="status">
+                  {providerOptionsForSelect.length === 0
                     ? t("services.noEligibleProviders")
                     : t("services.providerAssignmentOptional")}
-              </p>
+                </p>
+              ) : null
             ) : null}
           </label>
           <label className="block">

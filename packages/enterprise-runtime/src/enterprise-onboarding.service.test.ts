@@ -4,6 +4,8 @@ import { authenticatedFetch } from "@ihp/auth";
 
 import {
   EnterpriseOnboardingApiError,
+  enterpriseOnboardingSetupErrorKey,
+  getEnterpriseSetupCurrencies,
   getEnterpriseSetupState,
   normalizeEnterpriseSetupState,
   setupEnterprise,
@@ -53,6 +55,25 @@ describe("Enterprise onboarding response normalization", () => {
 });
 
 describe("Enterprise onboarding API", () => {
+  it("loads only active supported currencies through the Enterprise Commerce proxy", async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(new Response(JSON.stringify({
+      base_currency: "INR",
+      total: 3,
+      items: [
+        { code: "USD", name: "US Dollar", is_active: true },
+        { code: "EUR", name: "Euro", is_active: false },
+        { code: "bad", name: "Malformed", is_active: true },
+      ],
+    }), { status: 200 }));
+
+    await expect(getEnterpriseSetupCurrencies()).resolves.toEqual([{ code: "USD", name: "US Dollar" }]);
+    expect(authenticatedFetch).toHaveBeenCalledWith("/api/enterprise-commerce/currencies", expect.objectContaining({
+      method: "GET",
+      cache: "no-store",
+      credentials: "include",
+    }));
+  });
+
   it("loads the authenticated onboarding state through the relative API path", async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(new Response(JSON.stringify({ state: "ready", setup_allowed: false, tenant: { id: "tenant-1", name: null, status: null }, enterprise, enterprises: [], prefill: null }), { status: 200 }));
 
@@ -83,5 +104,21 @@ describe("Enterprise onboarding API", () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(new Response(JSON.stringify({ detail: "Backend error" }), { status }));
 
     await expect(setupEnterprise({ business_short_name: "A", business_legal_name: "B", business_email: "owner@example.test" })).rejects.toMatchObject<Partial<EnterpriseOnboardingApiError>>({ status });
+  });
+
+  it("preserves structured setup error codes for localized handling", async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(new Response(JSON.stringify({
+      detail: { code: "TENANT_NOT_ACTIVE", message: "Approval is required." },
+    }), { status: 403 }));
+
+    await expect(setupEnterprise({
+      business_short_name: "A",
+      business_legal_name: "B",
+      business_email: "owner@example.test",
+    })).rejects.toMatchObject<Partial<EnterpriseOnboardingApiError>>({
+      code: "TENANT_NOT_ACTIVE",
+      message: "Approval is required.",
+    });
+    expect(enterpriseOnboardingSetupErrorKey(new EnterpriseOnboardingApiError("currency is inactive", 422))).toBe("invalidCurrency");
   });
 });

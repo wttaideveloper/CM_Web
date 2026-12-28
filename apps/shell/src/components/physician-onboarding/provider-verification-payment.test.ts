@@ -10,6 +10,7 @@ vi.mock("@ihp/auth", () => ({
 
 import {
   createVerificationPayment,
+  getVerificationPaymentCheckout,
   getVerificationPaymentQuote,
   verifyVerificationPayment,
   type VerificationPaymentRequest,
@@ -84,6 +85,116 @@ describe("provider verification payments", () => {
         "Idempotency-Key",
       ),
     ).toBe("attempt-1");
+  });
+
+  it("loads dynamic Stripe publishable and client parameters from checkout", async () => {
+    authenticatedFetchMock.mockResolvedValue(
+      new Response(JSON.stringify({
+        payment: { id: "payment-1", status: "pending" },
+        checkout: {
+          gateway: "stripe",
+          publishable_key: "pk_live_dynamic",
+          client_secret: "pi_secret_dynamic",
+          payment_intent_id: "pi_dynamic",
+        },
+      }), { status: 200 }),
+    );
+
+    await expect(getVerificationPaymentCheckout("payment-1")).resolves.toMatchObject({
+      checkout: {
+        gateway: "stripe",
+        publishable_key: "pk_live_dynamic",
+        client_secret: "pi_secret_dynamic",
+        payment_intent_id: "pi_dynamic",
+      },
+    });
+  });
+
+  it("preserves shipping and incomplete-billing 422 details", async () => {
+    authenticatedFetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: { code: "SHIPPING_COUNTRY_REQUIRED", message: "Send a valid delivery country." },
+      }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: { code: "PRODUCT_NOT_SHIPPABLE", message: "This item cannot be shipped to US." },
+      }), { status: 422 }));
+
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({
+      status: 422,
+      code: "SHIPPING_COUNTRY_REQUIRED",
+    });
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({
+      status: 422,
+      code: "PRODUCT_NOT_SHIPPABLE",
+    });
+  });
+
+  it("maps FastAPI billing validation arrays to a readable field error", async () => {
+    authenticatedFetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: [
+            {
+              loc: ["body", "billing", "postal_code"],
+              msg: "Field required",
+              type: "missing",
+            },
+          ],
+        }),
+        { status: 422 },
+      ),
+    );
+
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({
+      status: 422,
+      code: "BILLING_ADDRESS_INCOMPLETE",
+      field: "postal_code",
+      validationKind: "required",
+      message: "Billing postal code is required.",
+    });
+  });
+
+  it("maps tax and plain-text checkout exchange-rate 503 errors distinctly", async () => {
+    authenticatedFetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: { code: "unsupported_tax_country", message: "Tax is unsupported for ZZ." },
+      }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: { code: "tax_class_missing", message: "Tax class missing." },
+      }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: { code: "tax_calculation_unavailable", message: "Tax service unavailable." },
+      }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: "The exchange rate for USD is out of date",
+      }), { status: 503 }));
+
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({ status: 422, code: "unsupported_tax_country" });
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({ status: 422, code: "tax_class_missing" });
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({ status: 503, code: "tax_calculation_unavailable" });
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({
+      status: 503,
+      code: "CHECKOUT_EXCHANGE_RATE_UNAVAILABLE",
+    });
+  });
+
+  it("maps structured quote expiration and invalidation errors", async () => {
+    authenticatedFetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: { code: "quote_expired", message: "The price shown has expired." },
+      }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: { code: "quote_invalidated", message: "The billing details changed." },
+      }), { status: 409 }));
+
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({
+      status: 409,
+      code: "quote_expired",
+    });
+    await expect(getVerificationPaymentQuote(request)).rejects.toMatchObject({
+      status: 409,
+      code: "quote_invalidated",
+    });
   });
 
   it("URL-encodes the payment ID when verifying a gateway result", async () => {

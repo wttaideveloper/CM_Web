@@ -32,6 +32,7 @@ test("gateway status mapping preserves authoritative provider and webhook fields
   assert.equal(view.baseCurrency, "INR");
   assert.equal(view.providers[0]?.isConfigured, true);
   assert.equal(view.providers[0]?.webhookVerificationConfigured, true);
+  assert.equal(view.providers[0]?.publishableKeySet, null);
   assert.equal(view.providers[0]?.assignedBusinesses, 3);
   assert.deepEqual(view.providers[0]?.webhookEvents, ["payment_intent.amount_capturable_updated"]);
   assert.deepEqual(view.warnings, ["generalSetupReview"]);
@@ -67,5 +68,8 @@ test("gateway warnings map to user-friendly categories without exposing source d
   const { mapGatewayWarningToKey } = await getGatewayHelpers();
   assert.equal(mapGatewayWarningToKey("PUBLIC_API_BASE_URL is not set, so the webhook address shown is relative."), "webhookAddressIncomplete");
   assert.equal(mapGatewayWarningToKey("Stripe has no webhook secret, so its webhooks will be refused."), "webhookVerificationMissing");
+  assert.equal(mapGatewayWarningToKey("The test gateway is active in production and will be refused."), "testGatewayProduction");
+  assert.equal(mapGatewayWarningToKey("A live key is set while the server is in test mode."), "liveModeMismatch");
+  assert.equal(mapGatewayWarningToKey("A test key is set while the server is in production mode."), "testModeMismatch");
   assert.equal(mapGatewayWarningToKey("New warning from a future server version"), "generalSetupReview");
 });

@@ -68,6 +68,12 @@ export interface SettlementConfigResponse {
   weekday: number;
   month_day: number;
   currency: string;
+  base_currency?: string | null;
+  bank_currency?: string | null;
+  payout_matches_base_currency?: boolean | null;
+  payout_account_configured?: boolean;
+  net_by_currency?: boolean | null;
+  effective_net_by_currency?: boolean | null;
   commission_percent?: string | null;
   effective_commission_percent?: string | null;
   fixed_fee: string;
@@ -80,6 +86,34 @@ export interface SettlementConfigResponse {
   payment_gateway?: "stripe" | "razorpay" | "paypal" | "plaid" | "test" | null;
   payment_gateway_source?: "enterprise" | "platform_default" | null;
   payment_gateway_configured?: boolean;
+}
+
+export interface PayoutAttemptListParams {
+  offset?: number;
+  limit?: number;
+}
+
+/** Fields returned by GET /billing/payout-attempts. The current endpoint omits updated_at. */
+export interface PayoutAttemptResponse {
+  id: string;
+  settlement_id: string;
+  provider: string;
+  status: string;
+  gateway_reference: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface PayoutAttemptListResponse {
+  items: readonly PayoutAttemptResponse[];
+  total: number;
+}
+
+/** Mutation response returned by payout retry and reconcile routes. */
+export interface PayoutAttemptActionResponse {
+  id: string;
+  status: string;
+  reference: string | null;
 }
 
 /** Supported merchant payout schedules for settlement configuration updates. */
@@ -115,8 +149,9 @@ export interface PlatformSettlementConfigUpdatePayload {
   weekday?: number;
   month_day?: number;
   currency?: string;
+  net_by_currency?: boolean | null;
   min_payout?: string;
-  commission_percent?: string;
+  commission_percent?: string | null;
   fixed_fee?: string;
   hold?: boolean;
   payment_gateway?: SettlementPaymentGateway | null;

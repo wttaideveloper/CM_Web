@@ -5,10 +5,13 @@ export { EnterpriseOnboardingBoundary, type EnterpriseOnboardingCopy } from "./E
 export {
   EnterpriseOnboardingApiError,
   enterpriseOnboardingErrorKind,
+  enterpriseOnboardingSetupErrorKey,
+  getEnterpriseSetupCurrencies,
   getEnterpriseSetupState,
   normalizeEnterpriseSetupState,
   setupEnterprise,
   type EnterpriseSetupPrefill,
+  type EnterpriseSetupCurrency,
   type EnterpriseSetupRequest,
   type EnterpriseSetupResult,
   type EnterpriseSetupState,
@@ -41,3 +44,12 @@ export {
   type TenantRolesResponse,
   type UpdateTenantMemberProfilePayload,
 } from "./tenant.service";
+export {
+  EligibleProvidersApiError,
+  getEligibleProviders,
+  type EligibleProviderBusinessType,
+  type EligibleProviderEligibility,
+  type EligibleProviderItem,
+  type EligibleProvidersIneligibleReason,
+  type EligibleProvidersResponse,
+} from "./eligible-providers.service";

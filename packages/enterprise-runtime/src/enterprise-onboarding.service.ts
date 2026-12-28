@@ -54,6 +54,11 @@ export type EnterpriseSetupRequest = {
   website?: string | null;
 };
 
+export type EnterpriseSetupCurrency = {
+  code: string;
+  name: string;
+};
+
 /** Result returned after a new or idempotent Enterprise setup request. */
 export type EnterpriseSetupResult = {
   created: boolean;
@@ -64,12 +69,14 @@ export type EnterpriseSetupResult = {
 export class EnterpriseOnboardingApiError extends Error {
   readonly status: number;
   readonly fieldErrors: Record<string, string[]>;
+  readonly code: string | null;
 
-  constructor(message: string, status: number, fieldErrors: Record<string, string[]> = {}) {
+  constructor(message: string, status: number, fieldErrors: Record<string, string[]> = {}, code: string | null = null) {
     super(message);
     this.name = "EnterpriseOnboardingApiError";
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.code = code;
   }
 }
 
@@ -199,12 +206,41 @@ function collectFieldErrors(value: unknown): Record<string, string[]> {
 async function readApiError(response: Response): Promise<EnterpriseOnboardingApiError> {
   const body = await response.json().catch(() => null) as unknown;
   const fieldErrors = collectFieldErrors(body);
-  const message = isRecord(body) && typeof body.detail === "string"
-    ? body.detail
+  const detail = isRecord(body) ? body.detail : undefined;
+  const code = isRecord(detail) && typeof detail.code === "string" ? detail.code : null;
+  const message = typeof detail === "string"
+    ? detail
+    : isRecord(detail) && typeof detail.message === "string"
+      ? detail.message
     : isRecord(body) && typeof body.message === "string"
       ? body.message
       : `Enterprise onboarding request failed (HTTP ${response.status}).`;
-  return new EnterpriseOnboardingApiError(message, response.status, fieldErrors);
+  return new EnterpriseOnboardingApiError(message, response.status, fieldErrors, code);
+}
+
+/** Loads active currency choices through the authenticated Enterprise Commerce BFF. */
+export async function getEnterpriseSetupCurrencies(signal?: AbortSignal): Promise<readonly EnterpriseSetupCurrency[]> {
+  const response = await authenticatedFetch("/api/enterprise-commerce/currencies", {
+    method: "GET",
+    cache: "no-store",
+    credentials: "include",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) throw await readApiError(response);
+  const value: unknown = await response.json();
+  if (!isRecord(value) || !Array.isArray(value.items)) {
+    throw new Error("The supported currency response is malformed.");
+  }
+  const items: readonly unknown[] = value.items;
+  return items.flatMap((item): EnterpriseSetupCurrency[] => {
+    if (!isRecord(item) || item.is_active !== true
+      || typeof item.code !== "string" || !/^[A-Z]{3}$/.test(item.code)
+      || typeof item.name !== "string" || !item.name.trim()) {
+      return [];
+    }
+    return [{ code: item.code, name: item.name }];
+  });
 }
 
 /** Loads the authenticated tenant's Enterprise onboarding state. */
@@ -246,6 +282,30 @@ export function enterpriseOnboardingErrorKind(error: unknown): "unauthorized" | 
   if (error.status === 401 || error.status === 403) return "unauthorized";
   if (error.status === 409) return "email_used";
   if (error.status === 422) return "invalid";
+  if (error.status === 503) return "unavailable";
+  return "generic";
+}
+
+/** Maps setup endpoint error codes to localized, actionable screen messages. */
+export function enterpriseOnboardingSetupErrorKey(
+  error: unknown,
+): "emailUsed" | "invalid" | "unauthorized" | "unavailable" | "generic" | "ownerRequired" | "tenantNotActive" | "multipleEnterprises" | "enterpriseDeactivated" | "invalidCurrency" {
+  if (!(error instanceof EnterpriseOnboardingApiError)) return "generic";
+  switch (error.code?.toUpperCase()) {
+    case "OWNER_REQUIRED": return "ownerRequired";
+    case "TENANT_NOT_ACTIVE": return "tenantNotActive";
+    case "MULTIPLE_ENTERPRISES": return "multipleEnterprises";
+    case "ENTERPRISE_DEACTIVATED": return "enterpriseDeactivated";
+    case "BUSINESS_EMAIL_IN_USE": return "emailUsed";
+    case "TENANT_LOOKUP_FAILED": return "unavailable";
+  }
+  if (error.status === 401 || error.status === 403) return "unauthorized";
+  if (error.status === 409) return "emailUsed";
+  if (error.status === 422) {
+    const currencyError = error.fieldErrors.base_currency
+      || /currency/i.test(error.message);
+    return currencyError ? "invalidCurrency" : "invalid";
+  }
   if (error.status === 503) return "unavailable";
   return "generic";
 }
