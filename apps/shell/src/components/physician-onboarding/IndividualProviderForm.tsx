@@ -197,6 +197,25 @@ function IndividualProviderFormContent() {
           {t(`applicant.${state.notice}`)}
         </div>
       ) : null}
+      {state.versionConflict ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          <span>
+            {state.versionConflict === "FORM_VERSION_OUTDATED"
+              ? t("applicant.formVersionOutdated")
+              : t("applicant.formVersionMismatch")}
+          </span>
+          <button
+            type="button"
+            onClick={() => void state.reloadLatestForm()}
+            className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold"
+          >
+            {t("applicant.reloadLatestForm")}
+          </button>
+        </div>
+      ) : null}
       {!state.locked ? (
         <IndividualProviderIssueList
           issues={issues}
@@ -246,6 +265,13 @@ function IndividualProviderFormContent() {
           onPatch={state.patch}
           onRetryIdTypes={() => void state.idTypesQuery.refetch()}
           uploadControl={state.uploadControl}
+          dynamicConfiguration={state.dynamicConfiguration}
+          customValues={state.customValueMap}
+          customUploadingFieldId={state.customUploadingFieldId}
+          onCustomValueChange={state.patchCustomValue}
+          onCoreValueChange={state.patchCoreValue}
+          onCustomUpload={state.customUpload}
+          serverCustomErrors={state.submitServerErrors}
         />
       </form>
 

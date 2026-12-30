@@ -91,4 +91,35 @@ describe("ShellQuoteSummary", () => {
     });
     expect(container?.textContent).toContain("paymentFlow.testModeBanner");
   });
+
+  it("renders the backend service fee, tax, exact grand total, and non-refundable note", async () => {
+    await act(async () => {
+      root?.render(
+        <ShellQuoteSummary
+          quote={{
+            gateway: "stripe",
+            item_currency: "INR",
+            charge_currency: "USD",
+            subtotal_amount: "9007199254740993.01",
+            total_amount: "9007199254740993.14",
+            charge_tax: "0.00",
+            charge_total: "0.13",
+            service_fee_amount: "0.10",
+            charge_service_fee: "0.10",
+            charge_service_fee_tax: "0.03",
+            service_fee_refundable: false,
+            service_fee_breakdown: { label: "Platform fee", rate_percent: "0", fixed_amount: "0.10", taxable: true, source: "platform" },
+            tax: { service_fee: "0.10", grand_total: "9007199254740993.14" },
+          }}
+        />,
+      );
+    });
+
+    const text = container?.textContent ?? "";
+    expect(text).toContain("Platform fee");
+    expect(text).toContain("9007199254740993.14");
+    expect(text).toContain("0.10");
+    expect(text).toContain("0.03");
+    expect(text).toContain("paymentFlow.serviceFeeNonRefundable");
+  });
 });

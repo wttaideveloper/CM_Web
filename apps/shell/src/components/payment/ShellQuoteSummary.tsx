@@ -9,6 +9,17 @@ export interface ShellQuoteTaxSummary {
   calculation_id?: string | null;
   tax_exempt?: boolean;
   reverse_charge?: boolean;
+  service_fee?: string;
+  grand_total?: string;
+}
+
+/** Buyer service-fee details returned by the checkout quote API. */
+export interface ShellQuoteServiceFeeBreakdown {
+  label: string;
+  rate_percent: string;
+  fixed_amount: string;
+  taxable: boolean;
+  source: string;
 }
 
 export interface ShellQuoteSummaryData {
@@ -23,6 +34,11 @@ export interface ShellQuoteSummaryData {
   charge_subtotal?: string | number;
   charge_tax: string | number;
   charge_total: string | number;
+  service_fee_amount?: string | null;
+  charge_service_fee?: string | null;
+  charge_service_fee_tax?: string | null;
+  service_fee_refundable?: boolean;
+  service_fee_breakdown?: ShellQuoteServiceFeeBreakdown | null;
   tax_breakdown?: readonly Record<string, unknown>[];
   tax?: ShellQuoteTaxSummary | null;
   warnings?: readonly string[];
@@ -45,6 +61,11 @@ export default function ShellQuoteSummary({ quote }: { quote: ShellQuoteSummaryD
         ? t("paymentFlow.taxSourceManual")
         : null;
   const calculationId = quote.tax?.calculation_id?.trim();
+  const serviceFeeLabel = quote.service_fee_breakdown?.label.trim()
+    || t("paymentFlow.platformServiceFeeFallback");
+  const hasServiceFee = quote.service_fee_amount !== null && quote.service_fee_amount !== undefined
+    || quote.charge_service_fee !== null && quote.charge_service_fee !== undefined;
+  const quoteTotal = quote.tax?.grand_total ?? quote.total_amount;
   const hasTaxSummary = Boolean(
     taxProvider ||
     taxSource ||
@@ -66,12 +87,19 @@ export default function ShellQuoteSummary({ quote }: { quote: ShellQuoteSummaryD
         {quote.rate_updated_at ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.rateUpdatedAt")}</dt><dd>{quote.rate_updated_at}</dd></div> : null}
         {quote.subtotal_amount !== undefined ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.subtotal")}</dt><dd>{quote.item_currency ?? ""} {quote.subtotal_amount}</dd></div> : null}
         {quote.tax_amount !== undefined ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.tax")}</dt><dd>{quote.item_currency ?? ""} {quote.tax_amount}</dd></div> : null}
-        {quote.total_amount !== undefined ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.total")}</dt><dd>{quote.item_currency ?? ""} {quote.total_amount}</dd></div> : null}
+        {quoteTotal !== undefined ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.total")}</dt><dd>{quote.item_currency ?? ""} {quoteTotal}</dd></div> : null}
+        {hasServiceFee ? <div className="flex justify-between gap-4"><dt>{serviceFeeLabel}</dt><dd>
+          {quote.charge_service_fee !== null && quote.charge_service_fee !== undefined
+            ? <>{quote.charge_currency} {quote.charge_service_fee}{quote.service_fee_amount !== null && quote.service_fee_amount !== undefined ? <span className="ml-1 text-xs text-[#52736a]">({quote.item_currency ?? ""} {quote.service_fee_amount})</span> : null}</>
+            : <>{quote.item_currency ?? ""} {quote.service_fee_amount}</>}
+        </dd></div> : null}
+        {isPositiveDecimalString(quote.charge_service_fee_tax) ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.chargeServiceFeeTax")}</dt><dd>{quote.charge_currency} {quote.charge_service_fee_tax}</dd></div> : null}
         {quote.charge_subtotal !== undefined ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.chargeSubtotal")}</dt><dd>{quote.charge_currency} {quote.charge_subtotal}</dd></div> : null}
         <div className="flex justify-between gap-4"><dt>{t("paymentFlow.chargeTax")}</dt><dd>{quote.charge_currency} {quote.charge_tax}</dd></div>
         <div className="flex justify-between gap-4 font-semibold"><dt>{t("paymentFlow.chargeTotal")}</dt><dd>{quote.charge_currency} {quote.charge_total}</dd></div>
         {quote.quote_expires_at ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.quoteExpires")}</dt><dd>{quote.quote_expires_at}</dd></div> : null}
       </dl>
+      {quote.service_fee_refundable === false ? <p role="note" className="rounded-lg border border-[#e1ebe6] bg-[#f9fcfa] p-2 text-xs text-[#52736a]">{t("paymentFlow.serviceFeeNonRefundable")}</p> : null}
       {quote.tax_breakdown?.length ? (
         <div>
           <p className="text-xs font-bold text-[#31594d]">{t("paymentFlow.taxBreakdown")}</p>
@@ -90,6 +118,7 @@ export default function ShellQuoteSummary({ quote }: { quote: ShellQuoteSummaryD
           <dl className="mt-2 grid gap-1 text-xs text-[#52736a]">
             {taxProvider ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.taxProvider")}</dt><dd>{taxProvider}</dd></div> : null}
             {taxSource ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.taxSource")}</dt><dd>{taxSource}</dd></div> : null}
+            {quote.tax?.service_fee !== undefined ? <div className="flex justify-between gap-4"><dt>{serviceFeeLabel}</dt><dd>{quote.item_currency ?? ""} {quote.tax.service_fee}</dd></div> : null}
             {calculationId ? <div className="flex justify-between gap-4"><dt>{t("paymentFlow.taxCalculationId")}</dt><dd className="break-all font-mono">{calculationId}</dd></div> : null}
           </dl>
           {quote.tax?.tax_exempt === true || quote.tax?.reverse_charge === true ? (
@@ -110,4 +139,9 @@ export default function ShellQuoteSummary({ quote }: { quote: ShellQuoteSummaryD
       ) : null}
     </div>
   );
+}
+
+function isPositiveDecimalString(value: string | null | undefined): boolean {
+  if (!value || !/^\d+(?:\.\d+)?$/.test(value)) return false;
+  return value.replace(".", "").split("").some((digit) => digit !== "0");
 }

@@ -2,3 +2,9 @@ export { default as OnboardingFormsScreen } from "./screens/OnboardingFormsScree
 export { default as OnboardingFormCreateScreen } from "./screens/OnboardingFormCreateScreen";
 export { default as OnboardingFormViewScreen } from "./screens/OnboardingFormViewScreen";
 export { default as OnboardingFormEditScreen } from "./screens/OnboardingFormEditScreen";
+export { default as onboardingFormsEnglish } from "./locales/en/onboarding-forms";
+export { default as OnboardingFormGovernancePanel } from "./components/preview/OnboardingFormGovernancePanel";
+export { getOnboardingFormErrorMessage } from "./services/onboarding-form-errors";
+export { default as StudioHeader } from "./components/studio/StudioHeader";
+export { default as ChipPicker } from "./components/studio/ChipPicker";
+export { default as OptionRowEditor } from "./components/studio/OptionRowEditor";

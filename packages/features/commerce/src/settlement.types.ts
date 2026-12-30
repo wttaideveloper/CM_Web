@@ -50,6 +50,10 @@ export interface SettlementItemResponse {
   fee: string;
   fixed_fee: string;
   net: string;
+  service_fee?: string;
+  commission_percent?: string | null;
+  commission_source?: "product" | "service" | "enterprise" | "platform_default" | "mixed";
+  commission_lines?: readonly CommerceRecord[];
   exchange_rate?: string | null;
   fee_source?: "gateway" | "estimated" | null;
 }
@@ -86,6 +90,12 @@ export interface SettlementConfigResponse {
   payment_gateway?: "stripe" | "razorpay" | "paypal" | "plaid" | "test" | null;
   payment_gateway_source?: "enterprise" | "platform_default" | null;
   payment_gateway_configured?: boolean;
+  effective_buyer_service_fee_enabled?: boolean;
+  effective_buyer_service_fee_percent?: string;
+  effective_buyer_service_fee_fixed?: string;
+  effective_buyer_service_fee_currency?: string | null;
+  effective_buyer_service_fee_label?: string | null;
+  buyer_service_fee_taxable?: boolean;
 }
 
 export interface PayoutAttemptListParams {

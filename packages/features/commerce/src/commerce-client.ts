@@ -12,6 +12,8 @@ export interface CommerceRequestOptions {
   fetcher?: CommerceFetcher;
   /** Sets the accepted representation for read-only non-JSON resources. */
   accept?: string;
+  /** Adds the documented idempotency header to one state-changing request. */
+  idempotencyKey?: string;
 }
 
 /**
@@ -69,6 +71,7 @@ export async function commercePost<TResponse, TBody>(
     headers: {
       Accept: options.accept ?? "application/json",
       "Content-Type": "application/json",
+      ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
     },
     body: JSON.stringify(body),
   });

@@ -6,6 +6,7 @@ export const platformCommerceSections = [
   "transactions",
   "refunds",
   "settlements",
+  "wise",
   "invoices",
   "agreements",
   "subscriptions",

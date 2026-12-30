@@ -1,18 +1,19 @@
-import type { FormStatus, RegistrationType } from "./onboarding-form.types";
+import type {
+  FieldCompositeConfig,
+  FieldType,
+  FieldValidation,
+  LegacyFieldType,
+  FormAssignment,
+  FormStatus,
+  RegistrationType,
+} from "./onboarding-form.types";
 
-export type BuilderFieldType =
-  | "text"
-  | "textarea"
-  | "email"
-  | "phone"
-  | "number"
-  | "url"
-  | "date"
-  | "dropdown"
-  | "checkbox"
-  | "radio"
-  | "file"
-  | "image";
+export type BuilderFieldType = FieldType | LegacyFieldType;
+
+export type BuilderOption = {
+  value: string;
+  label: string;
+};
 
 export type BuilderField = {
   id: string;
@@ -20,12 +21,19 @@ export type BuilderField = {
   label: string;
   field_key: string;
   field_type: BuilderFieldType;
+  renderer?: BuilderFieldType;
   placeholder: string;
   help_text: string;
   required: boolean;
   locked: boolean;
   visible: boolean;
   options: string[];
+  optionItems?: BuilderOption[];
+  source?: "core" | "custom";
+  core_key?: string;
+  stable_key?: string;
+  validation?: FieldValidation;
+  composite_config?: FieldCompositeConfig;
 };
 
 export type BuilderSection = {
@@ -33,6 +41,7 @@ export type BuilderSection = {
   title: string;
   order: number;
   fields: BuilderField[];
+  stable_key?: string;
 };
 
 export type BuilderForm = {
@@ -42,6 +51,8 @@ export type BuilderForm = {
   enterprise_type: string | null;
   registration_type: RegistrationType;
   status: FormStatus;
+  scope?: string;
+  assignment?: FormAssignment;
   sections: BuilderSection[];
 };
 
@@ -54,6 +65,18 @@ export type FieldDraft = {
   required: boolean;
   visible: boolean;
   optionsText: string;
+  optionItems: BuilderOption[];
+  source?: "core" | "custom";
+  core_key?: string;
+  validation: FieldValidation;
+  visibilityFieldKey: string;
+  visibilityOperator: string;
+  visibilityValue: string;
+  tooltip: string;
+  step: string;
+  contentVisibility: string;
+  uploadMimeTypes: string;
+  uploadMaxFileSizeMb: string;
 };
 
 export type PreviewScope = "section" | "full";

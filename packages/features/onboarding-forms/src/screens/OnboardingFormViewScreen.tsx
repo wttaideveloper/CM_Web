@@ -10,13 +10,21 @@ import {
 } from "../components/preview/OnboardingFormViewStates";
 import { sortSections } from "../lib/builder.helpers";
 import { getOnboardingFormById } from "../services/onboarding-form.service";
+import { getOnboardingFormErrorMessage } from "../services/onboarding-form-errors";
 import type { OnboardingFormDto } from "../types/onboarding-form.types";
+import OnboardingFormGovernancePanel from "../components/preview/OnboardingFormGovernancePanel";
+import { useTranslation } from "react-i18next";
 
 function getFormIdFromParams(params: { id?: string | string[] }) {
   return Array.isArray(params.id) ? params.id[0] ?? "" : params.id ?? "";
 }
 
-export default function OnboardingFormViewScreen() {
+export default function OnboardingFormViewScreen({
+  apiBaseUrl,
+}: {
+  apiBaseUrl?: string;
+}) {
+  const { t } = useTranslation("onboardingForms");
   const params = useParams() as { id?: string | string[] };
   const formId = getFormIdFromParams(params);
   const [form, setForm] = useState<OnboardingFormDto | null>(null);
@@ -36,13 +44,13 @@ export default function OnboardingFormViewScreen() {
       setIsLoading(true);
       setError(null);
       try {
-        const data = await getOnboardingFormById(formId);
+        const data = await getOnboardingFormById(formId, { apiBaseUrl });
         if (cancelled) return;
         setForm({ ...data, sections: sortSections(data.sections) });
       } catch (fetchError) {
         if (!cancelled) {
           setForm(null);
-          setError(fetchError instanceof Error ? fetchError.message : "Unable to load onboarding form.");
+          setError(getOnboardingFormErrorMessage(fetchError, t));
         }
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -50,9 +58,16 @@ export default function OnboardingFormViewScreen() {
     }
     void fetchForm();
     return () => { cancelled = true; };
-  }, [formId, reloadToken]);
+  }, [formId, reloadToken, apiBaseUrl, t]);
 
   if (isLoading) return <OnboardingFormViewLoadingState />;
   if (error) return <OnboardingFormViewErrorState message={error} onRetry={() => setReloadToken((current) => current + 1)} />;
-  return form ? <OnboardingFormPreview form={form} /> : null;
+  return form ? (
+    <>
+      <OnboardingFormPreview form={form} />
+      {form.registration_type === "individual" ? (
+        <OnboardingFormGovernancePanel form={form} apiBaseUrl={apiBaseUrl} />
+      ) : null}
+    </>
+  ) : null;
 }

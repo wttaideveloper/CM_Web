@@ -3,6 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useTranslation } from "react-i18next";
 import { usePlatformEnterpriseTenants } from "@ihp/platform-enterprises";
 import { ConfirmationDialog, DateCell, MoneyCell, ShortId } from "@ihp/ui";
 
@@ -111,21 +112,27 @@ function RefundDetailPanel({ refundId, onClose }: { refundId: string; onClose: (
 }
 
 function RefundDetail({ refund }: { refund: RefundResponse }) {
-  const fields: readonly [string, string][] = [
+  const { t } = useTranslation("platform");
+  const fields: readonly (readonly [string, string])[] = [
     ["Customer", refund.customer_name?.trim() || refund.customer_email?.trim() || refund.customer_user_id || "Not supplied"],
     ["Refund ID", refund.id], ["Original payment ID", refund.payment_id], ["Tenant", refund.tenant_id ?? "—"],
     ["Status", refund.status_label || refund.status], ["Refund type", refund.refund_type], ["Amount", refund.amount],
     ["Destination", refund.destination], ["Reason", refund.reason ?? "—"], ["Decision reason", refund.decision_reason ?? "—"],
     ["Tax refunded", refund.tax_refunded], ["Bank reference", refund.bank_reference ?? "—"], ["Gateway failure reason", refund.failure_reason ?? "—"],
+    ...(isNonZeroDecimalString(refund.refunded_service_fee_amount) ? [[t("commerceRefunds.refundedServiceFee"), refund.refunded_service_fee_amount!] as const] : []),
     ["Credit note ID", refund.credit_note_id ?? "—"], ["Requested by role", refund.requested_by_role ?? "—"],
     ["Created at", refund.created_at], ["Decided at", refund.decided_at ?? "—"], ["Approved at", refund.approved_at ?? "—"],
     ["Completed at", refund.completed_at ?? "—"], ["SLA due at", refund.sla_due_at ?? "—"],
     ["Overdue", refund.is_overdue === undefined ? "—" : refund.is_overdue ? "Yes" : "No"], ["Escalated at", refund.escalated_at ?? "—"],
   ];
   return <>
-    <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{fields.map(([label, value]) => <div key={label} className="min-w-0 rounded-xl border border-[#edf3f0] bg-white p-3"><dt className="text-xs font-bold uppercase tracking-wide text-[#52736a]">{label}</dt><dd className="mt-1 break-words text-sm text-[#31594d]">{label === "Amount" || label === "Tax refunded" ? <MoneyCell value={label === "Amount" ? refund.amount : refund.tax_refunded} currency={refund.currency} /> : label.includes("ID") || label === "Tenant" ? <ShortId value={value === "—" ? null : value} /> : label.endsWith(" at") && value !== "—" ? <DateCell value={value} /> : ["Status", "Refund type", "Destination", "Requested by role"].includes(label) ? formatLabel(value) : value}</dd></div>)}</dl>
+    <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{fields.map(([label, value]) => <div key={label} className="min-w-0 rounded-xl border border-[#edf3f0] bg-white p-3"><dt className="text-xs font-bold uppercase tracking-wide text-[#52736a]">{label}</dt><dd className="mt-1 break-words text-sm text-[#31594d]">{label === "Amount" || label === "Tax refunded" || label === t("commerceRefunds.refundedServiceFee") ? <MoneyCell value={label === "Amount" ? refund.amount : label === "Tax refunded" ? refund.tax_refunded : refund.refunded_service_fee_amount ?? null} currency={refund.currency} /> : label.includes("ID") || label === "Tenant" ? <ShortId value={value === "—" ? null : value} /> : label.endsWith(" at") && value !== "—" ? <DateCell value={value} /> : ["Status", "Refund type", "Destination", "Requested by role"].includes(label) ? formatLabel(value) : value}</dd></div>)}</dl>
     <RefundActionBar refund={refund} />
   </>;
+}
+
+function isNonZeroDecimalString(value: string | null | undefined): value is string {
+  return value !== undefined && value !== null && /^-?\d+(?:\.\d+)?$/.test(value) && value.replace(/[-.]/g, "").split("").some((digit) => digit !== "0");
 }
 
 function RefundActionBar({ refund }: { refund: RefundResponse }) {

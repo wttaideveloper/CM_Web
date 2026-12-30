@@ -3,11 +3,12 @@ import type {
   FormStatus,
   OnboardingFormDto,
   OnboardingFormField,
+  OnboardingFormOption,
   OnboardingFormSection,
   RegistrationType,
 } from "../types/onboarding-form.types";
-import type { BuilderField, BuilderFieldType, BuilderForm, BuilderSection, FieldDraft } from "../types/builder.types";
-import { enterpriseTypeOptions, registrationTypeOptions } from "./builder.constants";
+import type { BuilderField, BuilderFieldType, BuilderForm, BuilderOption, BuilderSection, FieldDraft } from "../types/builder.types";
+import { backendFieldTypes, enterpriseTypeOptions, registrationTypeOptions } from "./builder.constants";
 
 export function createBuilderId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -47,18 +48,52 @@ export function createUniqueFieldKey(baseValue: string, sections: BuilderSection
 }
 
 export function supportsOptions(fieldType: BuilderFieldType) {
-  return fieldType === "dropdown" || fieldType === "checkbox" || fieldType === "radio";
+  return ["dropdown", "select", "checkbox", "radio", "multiselect"].includes(fieldType);
 }
 
-export function parseOptions(value: string) {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+export function parseOptions(value: string): BuilderOption[] {
+  return value.split(/\r?\n/).flatMap((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return [];
+    const separator = trimmed.indexOf("|");
+    if (separator >= 0) {
+      const optionValue = trimmed.slice(0, separator).trim();
+      const label = trimmed.slice(separator + 1).trim();
+      return optionValue ? [{ value: optionValue, label: label || optionValue }] : [];
+    }
+    return trimmed.split(",").map((item) => item.trim()).filter(Boolean)
+      .map((item) => ({ value: item, label: item }));
+  });
 }
 
-export function joinOptions(options: string[]) {
-  return options.join(", ");
+export function joinOptions(options: BuilderOption[]) {
+  return options.map(({ value, label }) => value === label ? value : `${value}|${label}`).join("\n");
+}
+
+export function updateOptionLabel(
+  options: BuilderOption[],
+  index: number,
+  label: string,
+): BuilderOption[] {
+  return options.map((option, optionIndex) => {
+    if (optionIndex !== index) return option;
+    const slug = label.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const nextValue = option.value === option.label ? (slug || option.value) : option.value;
+    return { value: nextValue, label };
+  });
+}
+
+export function normalizeOptionItems(options: OnboardingFormField["options"] | undefined): BuilderOption[] {
+  return (options ?? [])
+    .map((option, index) => ({
+      option,
+      index,
+      position: typeof option === "string" ? index + 1 : option.position ?? index + 1,
+    }))
+    .sort((left, right) => left.position - right.position)
+    .map(({ option }) => typeof option === "string"
+      ? { value: option, label: option }
+      : { value: option.value, label: option.label ?? option.value });
 }
 
 export function moveItem<T>(items: T[], fromIndex: number, toIndex: number) {
@@ -87,7 +122,19 @@ export function createFieldDraft(field?: BuilderField): FieldDraft {
     help_text: field?.help_text ?? "",
     required: field?.required ?? false,
     visible: field?.visible ?? true,
-    optionsText: field ? joinOptions(field.options) : "",
+    optionsText: field ? joinOptions(field.optionItems ?? field.options.map((value) => ({ value, label: value }))) : "",
+    optionItems: field?.optionItems ?? field?.options.map((value) => ({ value, label: value })) ?? [],
+    source: field?.source ?? "custom",
+    core_key: field?.core_key,
+    validation: field?.validation ?? {},
+    visibilityFieldKey: field?.composite_config?.frontend_settings?.visibility?.field_key ?? "",
+    visibilityOperator: field?.composite_config?.frontend_settings?.visibility?.operator ?? "equals",
+    visibilityValue: String(field?.composite_config?.frontend_settings?.visibility?.value ?? ""),
+    tooltip: field?.composite_config?.frontend_settings?.tooltip ?? "",
+    step: String(field?.composite_config?.frontend_settings?.step ?? ""),
+    contentVisibility: field?.composite_config?.frontend_settings?.content_visibility ?? "published",
+    uploadMimeTypes: field?.composite_config?.frontend_settings?.upload?.allowed_mime_types?.join(", ") ?? "",
+    uploadMaxFileSizeMb: String(field?.composite_config?.frontend_settings?.upload?.max_file_size_mb ?? ""),
   };
 }
 
@@ -112,6 +159,7 @@ export function createSection(title: string, fields: BuilderField[] = []): Build
   return {
     id: createBuilderId(),
     title,
+    stable_key: `section_${createBuilderId()}`,
     order: 1,
     fields,
   };
@@ -154,28 +202,58 @@ function isBackendId(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
-function toApiField(field: BuilderField) {
+function toApiField(field: BuilderField, registrationType: RegistrationType) {
+  if (registrationType === "individual") {
+    const renderer = backendFieldTypes.find((supported) => supported === (field.renderer ?? field.field_type));
+    if (!renderer) throw new Error("Unsupported renderer for individual forms.");
+    const individualField = {
+      source: field.source ?? "custom",
+      required: field.required,
+      position: field.order,
+      renderer,
+      ...((field.optionItems ?? field.options.map((value) => ({ value, label: value }))).length
+        ? { options: (field.optionItems ?? field.options.map((value) => ({ value, label: value }))).map((option, index) => ({ ...option, position: index + 1 } satisfies OnboardingFormOption)) }
+        : {}),
+      ...(field.source === "core"
+        ? { core_key: field.core_key ?? field.field_key }
+        : {
+            stable_key: field.stable_key ?? field.field_key,
+            label: field.label,
+            ...(field.validation ? { validation: field.validation } : {}),
+            ...(field.composite_config ? { composite_config: field.composite_config } : {}),
+          }),
+    };
+    return field.id && isBackendId(field.id) ? { id: field.id, ...individualField } : individualField;
+  }
   const payload = {
     label: field.label,
     field_key: field.field_key,
     field_type: field.field_type,
-    placeholder: field.placeholder,
-    help_text: field.help_text,
+    placeholder: field.placeholder ?? "",
+    help_text: field.help_text ?? "",
     required: field.required,
-    locked: field.locked,
-    visible: field.visible,
+    locked: field.locked ?? false,
+    visible: field.visible ?? true,
     order: field.order,
-    options: field.options,
+    options: field.optionItems?.map((option) => option.value) ?? field.options,
   };
 
   return field.id && isBackendId(field.id) ? { id: field.id, ...payload } : payload;
 }
 
-function toApiSection(section: BuilderSection) {
+function toApiSection(section: BuilderSection, registrationType: RegistrationType) {
+  if (registrationType === "individual") {
+    return {
+      stable_key: section.stable_key ?? (slugifyFieldKey(section.title) || `section_${section.order}`),
+      label: section.title,
+      position: section.order,
+      fields: section.fields.map((field) => toApiField(field, registrationType)),
+    };
+  }
   const payload = {
     title: section.title,
     order: section.order,
-    fields: section.fields.map(toApiField),
+    fields: section.fields.map((field) => toApiField(field, registrationType)),
   };
 
   return section.id && isBackendId(section.id) ? { id: section.id, ...payload } : payload;
@@ -189,19 +267,28 @@ function hydrateFields(
     return fallbackFields;
   }
 
-  return fields.map((field, index) => ({
+  return fields.map((field, index) => {
+    const optionItems = normalizeOptionItems(field.options);
+    return {
     id: field.id ?? fallbackFields[index]?.id ?? createBuilderId(),
-    order: field.order ?? index + 1,
-    label: field.label,
-    field_key: field.field_key,
-    field_type: field.field_type,
-    placeholder: field.placeholder,
-    help_text: field.help_text,
+    order: field.position ?? field.order ?? index + 1,
+    label: field.label ?? field.core_key ?? field.stable_key ?? `Field ${index + 1}`,
+    field_key: field.field_key ?? field.stable_key ?? field.core_key ?? `field_${index + 1}`,
+    field_type: field.renderer ?? field.field_type ?? "text",
+    placeholder: field.placeholder ?? "",
+    help_text: field.help_text ?? "",
     required: field.required,
-    locked: field.locked,
-    visible: field.visible,
-    options: field.options ?? [],
-  }));
+    locked: field.locked ?? false,
+    visible: field.visible ?? true,
+    options: optionItems.map((option) => option.label),
+    optionItems,
+    source: field.source,
+    core_key: field.core_key,
+    stable_key: field.stable_key,
+    validation: field.validation,
+    composite_config: field.composite_config,
+    };
+  });
 }
 
 export function hydrateSections(
@@ -217,20 +304,21 @@ export function hydrateSections(
 
     return {
       id: section.id ?? fallbackSection?.id ?? createBuilderId(),
-      title: section.title,
-      order: section.order ?? index + 1,
+      title: section.label ?? section.title ?? `Section ${index + 1}`,
+      order: section.position ?? section.order ?? index + 1,
+      stable_key: section.stable_key,
       fields: hydrateFields(section.fields, fallbackSection?.fields ?? []),
     };
   });
 }
 
-export function sortFields<T extends Pick<OnboardingFormField, "order">>(fields: T[]) {
-  return [...fields].sort((left, right) => left.order - right.order);
+export function sortFields<T extends Pick<OnboardingFormField, "order" | "position">>(fields: T[]) {
+  return [...fields].sort((left, right) => (left.position ?? left.order ?? 0) - (right.position ?? right.order ?? 0));
 }
 
 export function sortSections<T extends OnboardingFormSection>(sections: T[]) {
   return [...sections]
-    .sort((left, right) => left.order - right.order)
+    .sort((left, right) => (left.position ?? left.order ?? 0) - (right.position ?? right.order ?? 0))
     .map((section) => ({
       ...section,
       fields: sortFields(section.fields),
@@ -238,7 +326,7 @@ export function sortSections<T extends OnboardingFormSection>(sections: T[]) {
 }
 
 export function isVisibleField(field: OnboardingFormField) {
-  return field.visible;
+  return field.visible !== false;
 }
 
 export function toRegistrationTypeValue(
@@ -265,14 +353,17 @@ export function buildFormPayload(
   enterpriseType: string | null,
   registrationType: (typeof registrationTypeOptions)[number],
 ): CreateOnboardingFormPayload {
+  const nextRegistrationType = toRegistrationTypeValue(registrationType);
   return {
     name: form.name,
     description: form.description,
-    entity_type: form.entity_type,
-    enterprise_type: enterpriseType,
-    registration_type: toRegistrationTypeValue(registrationType),
+    ...(nextRegistrationType === "enterprise" ? { entity_type: form.entity_type } : {}),
+    enterprise_type: nextRegistrationType === "enterprise" ? enterpriseType : null,
+    registration_type: nextRegistrationType,
     status,
-    sections: form.sections.map(toApiSection),
+    ...(nextRegistrationType === "individual" ? { scope: form.scope ?? "global" } : {}),
+    ...(nextRegistrationType === "individual" && form.assignment ? { assignment: form.assignment } : {}),
+    sections: form.sections.map((section) => toApiSection(section, nextRegistrationType)),
   };
 }
 
@@ -427,11 +518,9 @@ export function createEditPlaceholderForm(): BuilderForm {
 }
 
 export function badgeClass(status: FormStatus) {
-  return status === "draft"
+  return status === "draft" || status === "in_review"
     ? "bg-[#f1f4f3] text-[#6b7f79]"
-    : status === "inactive"
-      ? "bg-[#fff3e6] text-[#a15c00]"
-      : "bg-[#e8f6ee] text-[#16825b]";
+    : "bg-[#e8f6ee] text-[#16825b]";
 }
 
 export function fieldTypeLabel(fieldType: string) {
@@ -446,7 +535,6 @@ export function fieldTypeLabel(fieldType: string) {
 
 export function statusLabel(status: FormStatus) {
   if (status === "draft") return "Draft";
-  if (status === "inactive") return "Inactive";
   if (status === "published") return "Published";
   return status;
 }

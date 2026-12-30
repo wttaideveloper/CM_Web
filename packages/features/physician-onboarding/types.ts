@@ -14,7 +14,12 @@ export type ProviderPortalAccess =
   | "active"
   | "failed";
 
-export type DocumentKind = "license" | "identity" | "personal_id" | "certificate";
+export type BuiltInDocumentKind =
+  | "license"
+  | "identity"
+  | "personal_id"
+  | "certificate";
+export type DocumentKind = BuiltInDocumentKind | "custom";
 export type FreeConsultationCount = 0 | 1 | 2;
 export type DecisionAction =
   | "approve"
@@ -31,12 +36,15 @@ export const ISO2_REGEX = /^[A-Z]{2}$/;
 export interface FieldError {
   field: string;
   message: string;
+  code?: string;
+  field_id?: string | null;
 }
 
 export interface PhysicianApiError {
   code: string;
   message: string;
   errors?: FieldError[];
+  expected_version_id?: string | null;
 }
 
 export interface ProfessionConfig {
@@ -173,6 +181,11 @@ export interface PhysicianApplication {
   enterprise_id?: string | null;
   portal_access?: ProviderPortalAccess | null;
   portal_access_error?: string | null;
+  form_configuration_id?: string | null;
+  form_configuration_version_id?: string | null;
+  custom_values?: CustomValue[] | null;
+  domain?: string | null;
+  pillar?: string | null;
   status: ApplicationStatus;
   can_edit: boolean;
   can_submit: boolean;
@@ -219,6 +232,8 @@ export interface PhysicianApplicationDraftInput {
   email?: string;
   phone?: string;
   specialty?: string;
+  domain?: string;
+  pillar?: string;
   qualification?: string;
   years_experience?: number;
   bio?: string;
@@ -239,6 +254,123 @@ export interface PhysicianApplicationDraftInput {
   identity_document_id?: string | null;
   personal_id_document_id?: string | null;
   certificate_document_id?: string | null;
+  form_configuration_version_id?: string | null;
+  custom_values?: CustomValue[];
+}
+
+export type CustomValueScalar = string | number | boolean | null;
+export type CustomValuePayload = CustomValueScalar | string[];
+
+export interface CustomValue {
+  field_id?: string | null;
+  stable_key: string;
+  value: CustomValuePayload;
+}
+
+export type FormFieldRenderer =
+  | "text"
+  | "rich_text"
+  | "textarea"
+  | "dropdown"
+  | "select"
+  | "radio"
+  | "checkbox"
+  | "multiselect"
+  | "number"
+  | "date"
+  | "time"
+  | "url"
+  | "image"
+  | "media_upload"
+  | "file"
+  | "file_upload"
+  | "video"
+  | "tags";
+
+export type FormFieldSource = "core" | "custom";
+
+export interface FormFieldOption {
+  value: string;
+  label: string;
+  position?: number;
+}
+
+export interface FormFieldValidation {
+  required?: boolean;
+  pattern?: string | null;
+  min?: number | null;
+  max?: number | null;
+  min_length?: number | null;
+  max_length?: number | null;
+}
+
+export interface FormFieldVisibility {
+  field_key: string;
+  operator: "equals" | "not_equals" | "in" | "not_in";
+  value: string | string[] | boolean | number | null;
+}
+
+export interface FormFieldUploadSettings {
+  allowed_mime_types?: string[] | null;
+  allowed_extensions?: string[] | null;
+  max_file_size_mb?: number | null;
+  max_files?: number | null;
+  max?: number | null;
+  min?: number | null;
+}
+
+export interface FormFieldFrontendSettings {
+  visibility?: FormFieldVisibility | null;
+  upload?: FormFieldUploadSettings | null;
+  content_visibility?: "draft" | "published" | "hidden" | string | null;
+  tooltip?: string | null;
+  step?: number | null;
+}
+
+export interface FormFieldCompositeConfig {
+  frontend_settings?: FormFieldFrontendSettings | null;
+  [key: string]: unknown;
+}
+
+export interface FormConfigurationField {
+  id: string;
+  stable_key: string;
+  source: FormFieldSource;
+  core_key?: string | null;
+  renderer: FormFieldRenderer;
+  label?: string | null;
+  help_text?: string | null;
+  placeholder?: string | null;
+  required?: boolean;
+  admin_only?: boolean;
+  disabled?: boolean;
+  read_only?: boolean;
+  position?: number;
+  options?: FormFieldOption[] | null;
+  validation?: FormFieldValidation | null;
+  composite_config?: FormFieldCompositeConfig | null;
+  system_required?: boolean;
+  system_added?: boolean;
+  platform_required?: boolean;
+}
+
+export interface FormConfigurationSection {
+  stable_key: string;
+  label: string;
+  position?: number;
+  fields: FormConfigurationField[];
+}
+
+export interface FormConfigurationVersion {
+  form_configuration_id?: string | null;
+  configuration_id?: string | null;
+  form_configuration_version_id?: string | null;
+  version_id?: string | null;
+  version: number;
+  name?: string | null;
+  source?: "published" | "default";
+  sections: FormConfigurationSection[];
+  platform_required?: string[] | null;
 }
 
 export interface ApplicationsQueueQuery {

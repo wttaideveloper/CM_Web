@@ -30,6 +30,16 @@ export function PhysicianReviewDetail({ applicationId }: { applicationId: string
     queryFn: () =>
       platformAdminPhysicianService.getApplicationById(applicationId),
   });
+  const historicalQuery = useQuery({
+    queryKey: ["physician-application-form-configuration", applicationId],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      platformAdminPhysicianService.getApplicationFormConfiguration(
+        applicationId,
+        { signal },
+      ),
+    enabled: Boolean(detailQuery.data?.form_configuration_version_id),
+    retry: false,
+  });
   if (detailQuery.isLoading) {
     return <div className="h-64 animate-pulse rounded-2xl bg-[#f0f5f2]" />;
   }
@@ -77,7 +87,10 @@ export function PhysicianReviewDetail({ applicationId }: { applicationId: string
           </div>
         ) : null}
       </section>
-      <PhysicianApplicationSummary application={app} />
+      <PhysicianApplicationSummary
+        application={app}
+        formConfiguration={historicalQuery.data ?? null}
+      />
       <PhysicianDocumentsPanel documents={app.documents} />
       <PhysicianVerificationPanel applicationId={app.id} />
       <ProviderPortalAccessPanel application={app} />

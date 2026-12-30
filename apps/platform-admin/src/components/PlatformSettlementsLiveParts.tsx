@@ -17,6 +17,7 @@ import {
   verifySettlement,
   type SettlementDetailResponse,
   type SettlementResponse,
+  type CommerceJsonValue,
 } from "@ihp/commerce";
 import { platformCommerceRequest } from "../lib/platform-commerce-client";
 import { canOfferSettlementTransfer, getSettlementAmountFields, getSettlementPagination, type SettlementFilters } from "./platform-settlements-live";
@@ -116,51 +117,37 @@ export function SettlementDetailData({ settlement }: { settlement: SettlementDet
 /** Displays settlement line-item identifiers without exposing absent values as raw sentinels. */
 export function SettlementItems({ items, currency }: { items: NonNullable<SettlementDetailResponse["items"]>; currency: string }) {
   const { t } = useTranslation("platform");
-  const columns = ["kind", "payment_id", "refund_id", "charge_currency", "charge_amount", "gross", "commission", "fee", "fixed_fee", "net", "exchange_rate", "fee_source"] as const;
+  const columns = ["kind", "payment_id", "refund_id", "charge_currency", "charge_amount", "gross", "service_fee", "commission_percent", "commission", "commission_source", "commission_lines", "fee", "fixed_fee", "net", "exchange_rate", "fee_source"] as const;
   return (
     <section className="mt-5" aria-labelledby="settlement-items-title">
       <h3 id="settlement-items-title" className="text-base font-bold text-[#06201c]">{t("commerceSettlements.breakdown")}</h3>
       {items.length ? (
-        <div className="mt-2 overflow-x-auto rounded-xl border border-[#edf3f0]">
-          <table className="min-w-[1000px] w-full text-left text-sm">
+        <div className="mt-2 space-y-2 overflow-x-auto rounded-xl border border-[#edf3f0]">
+          <p className="px-3 pt-3 text-xs text-[#52736a]">{t("commerceSettlements.platformServiceFeeExclusion")}</p>
+          <table className="min-w-[1450px] w-full text-left text-sm">
             <caption className="sr-only">{t("commerceSettlements.breakdownCaption")}</caption>
             <thead className="bg-[#f9fcfa] text-xs font-semibold text-[#31594d]">
               <tr>{columns.map((key) => <th key={key} scope="col" className="px-3 py-2">{t(`commerceSettlements.item.${key}`)}</th>)}</tr>
             </thead>
             <tbody>{items.map((item) => {
-              const values: readonly (string | null)[] = [
-                item.kind,
-                item.payment_id ?? null,
-                item.refund_id ?? null,
-                item.charge_currency,
-                item.charge_amount,
-                item.gross,
-                item.commission,
-                item.fee,
-                item.fixed_fee,
-                item.net,
-                item.exchange_rate ?? null,
-                item.fee_source ?? null,
-              ];
               return (
                 <tr key={item.id} className="border-t border-[#edf3f0]">
-                  {values.map((value, index) => (
-                    <td key={`${item.id}-${index}`} className="whitespace-nowrap px-3 py-2">
-                      {index === 0
-                        ? value?.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())
-                        : index === 1 || index === 2
-                          ? <ShortId value={value} />
-                          : index === 4
-                            ? <MoneyCell value={value} currency={item.charge_currency} />
-                            : index >= 5 && index <= 9
-                              ? <MoneyCell value={value} currency={currency} />
-                              : index === 10 && value
-                                ? `${item.charge_currency} 1 = ${value} ${currency}`
-                                : index === 11 && value
-                                  ? t(`commerceSettlements.feeSource.${value}`)
-                          : value ?? t("commerceSettlements.notSupplied")}
-                    </td>
-                  ))}
+                  <td className="whitespace-nowrap px-3 py-2">{formatLabel(item.kind)}</td>
+                  <td className="px-3 py-2"><ShortId value={item.payment_id} /></td>
+                  <td className="px-3 py-2"><ShortId value={item.refund_id} /></td>
+                  <td className="whitespace-nowrap px-3 py-2">{item.charge_currency}</td>
+                  <td className="whitespace-nowrap px-3 py-2"><MoneyCell value={item.charge_amount} currency={item.charge_currency} /></td>
+                  <td className="whitespace-nowrap px-3 py-2"><MoneyCell value={item.gross} currency={currency} /></td>
+                  <td className="whitespace-nowrap px-3 py-2"><MoneyCell value={item.service_fee ?? null} currency={currency} /></td>
+                  <td className="whitespace-nowrap px-3 py-2">{item.commission_percent === null || item.commission_percent === undefined ? t("commerceSettlements.notSupplied") : `${item.commission_percent}%`}</td>
+                  <td className="whitespace-nowrap px-3 py-2"><MoneyCell value={item.commission} currency={currency} /></td>
+                  <td className="whitespace-nowrap px-3 py-2">{item.commission_source ? <span className="rounded-full bg-[#eef6f1] px-2.5 py-1 text-xs font-semibold">{t(`commerceSettlements.commissionSources.${item.commission_source === "platform_default" ? "platformDefault" : item.commission_source}`)}</span> : t("commerceSettlements.notSupplied")}</td>
+                  <td className="px-3 py-2">{item.commission_lines?.length ? <details><summary className="cursor-pointer font-semibold text-[#1f6a58]">{t("commerceSettlements.item.commission_lines")}</summary><ul className="mt-2 space-y-1">{item.commission_lines.map((line, index) => <li key={index}>{formatCommissionLine(line, t("commerceSettlements.notSupplied"))}</li>)}</ul></details> : t("commerceSettlements.notSupplied")}</td>
+                  <td className="whitespace-nowrap px-3 py-2"><MoneyCell value={item.fee} currency={currency} /></td>
+                  <td className="whitespace-nowrap px-3 py-2"><MoneyCell value={item.fixed_fee} currency={currency} /></td>
+                  <td className="whitespace-nowrap px-3 py-2"><MoneyCell value={item.net} currency={currency} /></td>
+                  <td className="whitespace-nowrap px-3 py-2">{item.exchange_rate ? `${item.charge_currency} 1 = ${item.exchange_rate} ${currency}` : t("commerceSettlements.notSupplied")}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{item.fee_source ? t(`commerceSettlements.feeSource.${item.fee_source}`) : t("commerceSettlements.notSupplied")}</td>
                 </tr>
               );
             })}</tbody>
@@ -169,6 +156,16 @@ export function SettlementItems({ items, currency }: { items: NonNullable<Settle
       ) : <p className="mt-2 text-sm text-[#52736a]">{t("commerceSettlements.noBreakdown")}</p>}
     </section>
   );
+}
+
+function formatLabel(value: string): string {
+  return value.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function formatCommissionLine(line: Readonly<Record<string, CommerceJsonValue>>, fallback: string): string {
+  return Object.entries(line)
+    .map(([key, value]) => `${formatLabel(key)}: ${value === null ? fallback : typeof value === "object" ? fallback : String(value)}`)
+    .join(" · ");
 }
 
 export function SettlementActionBar({ settlement }: { settlement: SettlementDetailResponse }) {

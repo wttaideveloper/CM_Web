@@ -27,6 +27,7 @@ const PlatformCommerceOverviewMetrics = dynamic(() => import("./PlatformCommerce
 const EnterpriseSearchSelect = dynamic(() => import("./EnterpriseSearchSelect"), { loading: CommerceSectionFallback });
 const PlatformSettlementsLiveScreen = dynamic(() => import("./PlatformSettlementsLiveScreen"), { loading: CommerceSectionFallback });
 const PlatformReportsScreen = dynamic(() => import("./PlatformReportsLiveScreen"), { loading: CommerceSectionFallback });
+const PlatformWiseTreasuryScreen = dynamic(() => import("./PlatformWiseTreasuryScreen"), { loading: CommerceSectionFallback });
 
 function CommerceSectionFallback() {
   return <div aria-hidden="true" className="min-h-40 animate-pulse rounded-2xl border border-[#e1ebe6] bg-[#f1f5f3]" />;
@@ -54,6 +55,7 @@ const sections: Record<PlatformCommerceSection, { title: string; description: st
   transactions: { title: "Transactions", description: "Review payments, inspect customer and enterprise details, and follow payment activity." },
   refunds: { title: "Refund Management", description: "Review refund requests, track their progress, and take eligible actions." },
   settlements: { title: "Merchant Settlements", description: "Review settlement totals, verify calculations, and manage eligible payout actions." },
+  wise: { title: "Wise Treasury", description: "Review Wise balances, configure funding preferences, and initiate supported currency sweeps." },
   invoices: { title: "Invoices", description: "View invoice and credit note records, download PDFs, and review invoice templates." },
   agreements: { title: "Payment Agreements", description: "Create, issue, withdraw, and review payment agreements with enterprises." },
   subscriptions: { title: "Subscriptions", description: "Create and retire billing plans and review active subscriptions." },
@@ -72,7 +74,10 @@ function filtersFromQuery(query: { get: (key: string) => string | null }, defaul
 /** Renders the Super Admin commerce pages and overview. */
 export default function PlatformCommerceScreen({ section }: { section: PlatformCommerceSection }) {
   const activeSection = section;
-  const meta = sections[activeSection];
+  const { t } = useTranslation("platform");
+  const meta = activeSection === "wise"
+    ? { title: t("commerceWise.pageTitle"), description: t("commerceWise.pageDescription") }
+    : sections[activeSection];
   const searchParams = useSearchParams();
 
   return (
@@ -83,7 +88,7 @@ export default function PlatformCommerceScreen({ section }: { section: PlatformC
           <h1 className="mt-1 text-2xl font-bold text-[#06201c]">{meta.title}</h1>
           <p className="mt-1 max-w-3xl text-sm leading-6 text-[#52736a]">{meta.description}</p>
         </header>
-        {activeSection === "overview" ? <CommerceOverview key={searchParams.toString()} /> : activeSection === "payment-settings" ? <PlatformPaymentSettingsScreen /> : activeSection === "currencies" ? <PlatformCurrenciesScreen /> : activeSection === "tax" ? <PlatformTaxProviderConfigScreen /> : activeSection === "transactions" ? <PlatformTransactionsLiveScreen /> : activeSection === "refunds" ? <PlatformRefundsLiveScreen /> : activeSection === "settlements" ? <PlatformSettlementsLiveScreen /> : activeSection === "invoices" ? <PlatformInvoicesLiveScreen /> : activeSection === "agreements" ? <PlatformAgreementsScreen /> : activeSection === "subscriptions" ? <PlatformSubscriptionsScreen /> : activeSection === "coupons" ? <PlatformCouponsScreen /> : activeSection === "reports" ? <PlatformReportsScreen /> : <ComingSoonSection title={meta.title} />}
+        {activeSection === "overview" ? <CommerceOverview key={searchParams.toString()} /> : activeSection === "payment-settings" ? <PlatformPaymentSettingsScreen /> : activeSection === "currencies" ? <PlatformCurrenciesScreen /> : activeSection === "tax" ? <PlatformTaxProviderConfigScreen /> : activeSection === "transactions" ? <PlatformTransactionsLiveScreen /> : activeSection === "refunds" ? <PlatformRefundsLiveScreen /> : activeSection === "settlements" ? <PlatformSettlementsLiveScreen /> : activeSection === "wise" ? <PlatformWiseTreasuryScreen /> : activeSection === "invoices" ? <PlatformInvoicesLiveScreen /> : activeSection === "agreements" ? <PlatformAgreementsScreen /> : activeSection === "subscriptions" ? <PlatformSubscriptionsScreen /> : activeSection === "coupons" ? <PlatformCouponsScreen /> : activeSection === "reports" ? <PlatformReportsScreen /> : <ComingSoonSection title={meta.title} />}
       </div>
     </main>
   );

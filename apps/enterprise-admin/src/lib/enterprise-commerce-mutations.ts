@@ -89,6 +89,14 @@ export function isEnterpriseCommercePutPath(path: readonly string[]): boolean {
     || (path.length === 3 && path[0] === "currencies" && path[1] === "enterprises" && RESOURCE_ID_PATTERN.test(path[2] ?? ""));
 }
 
+function isCommissionOverridePath(path: readonly string[]): boolean {
+  return path.length === 4
+    && path[0] === "finance"
+    && (path[1] === "products" || path[1] === "services")
+    && RESOURCE_ID_PATTERN.test(path[2] ?? "")
+    && path[3] === "commission";
+}
+
 export async function forwardEnterpriseCommercePut(options: {
   path: readonly string[];
   requestUrl: string;
@@ -97,6 +105,15 @@ export async function forwardEnterpriseCommercePut(options: {
   apiBaseUrl: string | undefined;
   fetcher?: EnterpriseCommerceProxyFetcher;
 }): Promise<EnterpriseCommerceMutationResult> {
+  if (isCommissionOverridePath(options.path)) {
+    if (!options.accessToken) return { response: jsonResponse(401, "Not authenticated.") };
+    return {
+      response: Response.json(
+        { detail: "Enterprise administrators cannot change commission overrides.", code: "COMMISSION_OVERRIDE_FORBIDDEN" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      ),
+    };
+  }
   if (!isEnterpriseCommercePutPath(options.path)) return { response: jsonResponse(404, "Commerce resource not found.") };
   if (!options.accessToken) return { response: jsonResponse(401, "Not authenticated.") };
   if (!options.apiBaseUrl?.trim()) return { response: jsonResponse(503, "Commerce API is not configured.") };

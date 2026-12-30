@@ -20,6 +20,7 @@ const SETTLEMENT_LIST_QUERY_KEYS = new Set(["page", "page_size", "status", "date
 const AGREEMENT_LIST_QUERY_KEYS = new Set(["offset", "limit"]);
 const SUBSCRIPTION_LIST_QUERY_KEYS = new Set(["offset", "limit"]);
 const PLAN_LIST_QUERY_KEYS = new Set(["tenant_id", "offset", "limit"]);
+const COMMISSION_LIST_QUERY_KEYS = new Set(["enterprise_id", "offset", "limit"]);
 const COUPON_LIST_QUERY_KEYS = new Set(["page", "page_size", "search", "state"]);
 const COUPON_REDEMPTION_QUERY_KEYS = new Set(["page", "page_size"]);
 const COUPON_STATES = new Set(["active", "inactive", "scheduled", "expired", "used_up"]);
@@ -43,12 +44,28 @@ export type EnterprisePaymentProxyResult = {
 /** Checks the exact read-only payment paths owned by the Enterprise Finance BFF. */
 export function isEnterprisePaymentReadPath(path: readonly string[]): boolean {
   if (path.some((segment) => !segment)) return false;
+  if (isEnterpriseCommissionListPath(path) || isEnterpriseCommissionItemPath(path)) return true;
   if (path.length === 1) return path[0] === "payments";
   if (path.length === 2) return path[0] === "payments" && RESOURCE_ID_PATTERN.test(path[1] ?? "");
   return path.length === 3
     && path[0] === "payments"
     && RESOURCE_ID_PATTERN.test(path[1] ?? "")
     && path[2] === "transactions";
+}
+
+function isEnterpriseCommissionListPath(path: readonly string[]): boolean {
+  return path.length === 3
+    && path[0] === "finance"
+    && (path[1] === "products" || path[1] === "services")
+    && path[2] === "commission";
+}
+
+function isEnterpriseCommissionItemPath(path: readonly string[]): boolean {
+  return path.length === 4
+    && path[0] === "finance"
+    && (path[1] === "products" || path[1] === "services")
+    && RFC4122_UUID_PATTERN.test(path[2] ?? "")
+    && path[3] === "commission";
 }
 
 /** Checks the read-only Finance routes exposed by the Enterprise Commerce BFF. */
@@ -112,6 +129,37 @@ export function buildEnterprisePaymentUpstreamUrl(
 ): string {
   if (!isEnterprisePaymentReadPath(path)) throw new Error("Payment resource not found.");
   const request = new URL(requestUrl);
+  if (isEnterpriseCommissionListPath(path)) {
+    const queryEntries = [...request.searchParams.entries()];
+    if (queryEntries.some(([key]) => key !== "tenant_id" && !COMMISSION_LIST_QUERY_KEYS.has(key))) {
+      throw new Error("Unsupported commission query parameter.");
+    }
+    for (const key of new Set(queryEntries.map(([name]) => name))) {
+      if (request.searchParams.getAll(key).length !== 1) throw new Error("Duplicate commission query parameter.");
+    }
+    const enterpriseId = request.searchParams.get("enterprise_id");
+    if (enterpriseId !== null && !RFC4122_UUID_PATTERN.test(enterpriseId)) throw new Error("Invalid enterprise_id.");
+    for (const key of ["offset", "limit"]) {
+      const value = request.searchParams.get(key);
+      if (value !== null && (!/^\d+$/.test(value) || Number(value) < (key === "limit" ? 1 : 0) || Number(value) > (key === "limit" ? 100 : Number.MAX_SAFE_INTEGER))) {
+        throw new Error(`Invalid commission ${key}.`);
+      }
+    }
+    const normalizedBase = apiBaseUrl.replace(/\/+$/, "");
+    const apiV1Base = /\/api\/v1$/i.test(normalizedBase) ? normalizedBase : `${normalizedBase}/api/v1`;
+    const upstream = new URL(`${apiV1Base}/${path.map((segment) => encodeURIComponent(segment)).join("/")}`);
+    for (const key of ["enterprise_id", "offset", "limit"]) {
+      const value = request.searchParams.get(key);
+      if (value !== null) upstream.searchParams.set(key, value);
+    }
+    return upstream.toString();
+  }
+  if (isEnterpriseCommissionItemPath(path)) {
+    if ([...request.searchParams.keys()].length > 0) throw new Error("Commission detail does not accept query parameters.");
+    const normalizedBase = apiBaseUrl.replace(/\/+$/, "");
+    const apiV1Base = /\/api\/v1$/i.test(normalizedBase) ? normalizedBase : `${normalizedBase}/api/v1`;
+    return `${apiV1Base}/${path.map((segment) => encodeURIComponent(segment)).join("/")}`;
+  }
   const queryEntries = [...request.searchParams.entries()];
 
   for (const [key] of queryEntries) {

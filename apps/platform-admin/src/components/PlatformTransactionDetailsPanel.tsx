@@ -11,6 +11,7 @@ import {
 import { getPaymentStatusLabel, getTransactionActionLabel } from "./platform-transactions";
 import { platformCommerceRequest } from "@/lib/platform-commerce-client";
 import { PaymentReviewActions } from "./PlatformTransactionReviewActions";
+import { useTranslation } from "react-i18next";
 import PlatformPaymentCancelAction from "./PlatformPaymentCancelAction";
 import PlatformPaymentClearingPanel from "./PlatformPaymentClearingPanel";
 import {
@@ -43,12 +44,23 @@ export default function PlatformTransactionDetailsPanel({ paymentId, onClose }: 
 function PaymentDetails({ payment }: { payment: PaymentResponse }) {
   const tenantsQuery = usePlatformEnterpriseTenants();
   const tenantName = payment.tenant_id ? tenantsQuery.data?.items?.find((tenant) => tenant.id === payment.tenant_id)?.name : null;
+  const { t } = useTranslation("platform");
+  const serviceFeeLabel = payment.service_fee_breakdown?.label.trim() || t("paymentDetails.platformServiceFee");
   const fields = [
     ["Purchase type", formatLabel(payment.purchase_type)],
     ["Original amount", formatMoneyCellValue(payment.total_amount, payment.item_currency) ?? "Not supplied"],
     ["Charged amount", formatMoneyCellValue(payment.charge_total, payment.charge_currency) ?? "Not supplied"],
     ["Tax amount", formatMoneyCellValue(payment.tax_amount, payment.item_currency) ?? "Not supplied"],
     ["Charged tax", formatMoneyCellValue(payment.charge_tax, payment.charge_currency) ?? "Not supplied"],
+    ...(payment.service_fee_amount !== undefined && payment.service_fee_amount !== null
+      ? [[serviceFeeLabel, formatMoneyCellValue(payment.service_fee_amount, payment.item_currency) ?? "Not supplied"] as const]
+      : []),
+    ...(payment.charge_service_fee !== undefined && payment.charge_service_fee !== null
+      ? [[t("paymentDetails.chargedServiceFee"), formatMoneyCellValue(payment.charge_service_fee, payment.charge_currency) ?? "Not supplied"] as const]
+      : []),
+    ...(payment.charge_service_fee_tax !== undefined && payment.charge_service_fee_tax !== null
+      ? [[t("paymentDetails.platformServiceFeeTax"), formatMoneyCellValue(payment.charge_service_fee_tax, payment.charge_currency) ?? "Not supplied"] as const]
+      : []),
     ["Tax exempt", payment.is_tax_exempt ? "Yes" : "No"],
     ["Reverse charge", payment.reverse_charge ? "Yes" : "No"],
     ["Base-currency amount", formatMoneyCellValue(payment.base_total, payment.base_currency) ?? "Not supplied"],
@@ -58,6 +70,7 @@ function PaymentDetails({ payment }: { payment: PaymentResponse }) {
     ["Gateway / provider", formatLabel(payment.provider)],
     ["Payment attempt", String(payment.attempt_no)],
     ["Created at", formatDateTime(payment.created_at)],
+    ...(payment.service_fee_refundable === false ? [[t("paymentDetails.serviceFeeRefundable"), t("paymentDetails.no")] as const] : []),
   ] as const;
   const customerName = payment.customer_name?.trim() || payment.user_name?.trim() || payment.buyer_name?.trim() || "Not supplied";
   const customerEmail = payment.customer_email?.trim() || payment.email?.trim() || "Not supplied";

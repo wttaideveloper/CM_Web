@@ -141,7 +141,8 @@ export default function EnterprisePaymentDetailsPanel({ accountId, tenantId, ent
 
 function PaymentFields({ payment }: { payment: PaymentResponse }) {
   const { t } = useTranslation("enterpriseFinance");
-  const fields: readonly [string, string][] = [
+  const serviceFeeLabel = payment.service_fee_breakdown?.label.trim() || t("serviceFee");
+  const fields: readonly (readonly [string, string])[] = [
     ["Customer", ""],
     [t("paymentStatus"), enterprisePaymentStatusLabel(payment.status, payment.status_label)],
     [t("purchaseTypeLabel"), formatPurchaseType(payment.purchase_type, t("noValue"))],
@@ -154,12 +155,22 @@ function PaymentFields({ payment }: { payment: PaymentResponse }) {
     [t("itemCurrency"), payment.item_currency || t("noValue")],
     [t("subtotal"), formatEnterprisePaymentAmount(payment.subtotal_amount, payment.item_currency)],
     [t("tax"), formatEnterprisePaymentAmount(payment.tax_amount, payment.item_currency)],
+    ...(payment.service_fee_amount !== undefined && payment.service_fee_amount !== null
+      ? [[serviceFeeLabel, formatEnterprisePaymentAmount(payment.service_fee_amount, payment.item_currency)] as const]
+      : []),
     [t("taxExempt"), payment.is_tax_exempt ? "Yes" : "No"],
     [t("reverseCharge"), payment.reverse_charge ? "Yes" : "No"],
     [t("total"), formatEnterprisePaymentAmount(payment.total_amount, payment.item_currency)],
     [t("chargeCurrency"), payment.charge_currency || t("noValue")],
     [t("chargeSubtotal"), formatEnterprisePaymentAmount(payment.charge_subtotal, payment.charge_currency)],
     [t("chargeTax"), formatEnterprisePaymentAmount(payment.charge_tax, payment.charge_currency)],
+    ...(payment.charge_service_fee !== undefined && payment.charge_service_fee !== null
+      ? [[t("chargedServiceFee"), formatEnterprisePaymentAmount(payment.charge_service_fee, payment.charge_currency)] as const]
+      : []),
+    ...(payment.charge_service_fee_tax !== undefined && payment.charge_service_fee_tax !== null
+      ? [[t("serviceFeeTax"), formatEnterprisePaymentAmount(payment.charge_service_fee_tax, payment.charge_currency)] as const]
+      : []),
+    ...(payment.service_fee_refundable === false ? [[t("serviceFeeRefundable"), t("no")] as const] : []),
     [t("chargeTotal"), formatEnterprisePaymentAmount(payment.charge_total, payment.charge_currency)],
     [t("exchangeRate"), formatExchangeRate(payment)],
     [t("baseAmount"), formatEnterprisePaymentAmount(payment.base_total, payment.base_currency)],

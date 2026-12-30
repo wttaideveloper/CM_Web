@@ -1,6 +1,9 @@
 "use client";
 
 import type {
+  CustomValue,
+  FormConfigurationField,
+  FormConfigurationVersion,
   CountryIdTypesResponse,
   CountryRule,
   PhysicianApplicationDraftInput,
@@ -11,6 +14,7 @@ import { IndividualProviderCredentialFields } from "./IndividualProviderCredenti
 import { IndividualProviderPersonalIdFields } from "./IndividualProviderPersonalIdFields";
 import { IndividualProviderProfileFields } from "./IndividualProviderProfileFields";
 import type { IndividualProviderUploadControl } from "./IndividualProviderFields.types";
+import { DynamicCustomFields } from "./DynamicCustomFields";
 
 /** Props for the applicant's editable profile and credential fields. */
 export interface IndividualProviderFieldsProps {
@@ -32,6 +36,13 @@ export interface IndividualProviderFieldsProps {
   onPatch: (value: Partial<PhysicianApplicationDraftInput>) => void;
   onRetryIdTypes: () => void;
   uploadControl: IndividualProviderUploadControl;
+  dynamicConfiguration?: FormConfigurationVersion | null;
+  customValues?: Record<string, CustomValue["value"]>;
+  customUploadingFieldId?: string | null;
+  onCustomValueChange?: (stableKey: string, value: CustomValue["value"]) => void;
+  onCoreValueChange?: (coreKey: string, value: CustomValue["value"]) => void;
+  onCustomUpload?: (field: FormConfigurationField, files: File[]) => void;
+  serverCustomErrors?: Array<{ field: string; message: string }>;
 }
 
 /** Coordinates independently maintainable applicant field groups. */
@@ -54,6 +65,13 @@ export function IndividualProviderFields({
   onPatch,
   onRetryIdTypes,
   uploadControl,
+  dynamicConfiguration = null,
+  customValues = {},
+  customUploadingFieldId = null,
+  onCustomValueChange,
+  onCoreValueChange,
+  onCustomUpload,
+  serverCustomErrors = [],
 }: IndividualProviderFieldsProps) {
   return (
     <>
@@ -65,6 +83,58 @@ export function IndividualProviderFields({
         savedCountry={savedCountry}
         savedProfession={savedProfession}
         onPatch={onPatch}
+        dynamicConfiguration={dynamicConfiguration}
+        practiceCustomFields={
+          <DynamicCustomFields
+            configuration={dynamicConfiguration}
+            customValues={{
+              ...customValues,
+              domain: form.domain ?? null,
+              pillar: form.pillar ?? null,
+            }}
+            locked={locked}
+            uploadingFieldId={customUploadingFieldId}
+            onChange={onCustomValueChange ?? (() => undefined)}
+            onUpload={onCustomUpload ?? (() => undefined)}
+            onCoreChange={onCoreValueChange}
+            serverErrors={serverCustomErrors}
+            includeSectionKeys={["practice_profession"]}
+            inlineOnly
+          />
+        }
+        profileCustomFields={
+          <DynamicCustomFields
+            configuration={dynamicConfiguration}
+            customValues={{
+              ...customValues,
+              domain: form.domain ?? null,
+              pillar: form.pillar ?? null,
+            }}
+            locked={locked}
+            uploadingFieldId={customUploadingFieldId}
+            onChange={onCustomValueChange ?? (() => undefined)}
+            onUpload={onCustomUpload ?? (() => undefined)}
+            onCoreChange={onCoreValueChange}
+            serverErrors={serverCustomErrors}
+            includeSectionKeys={["professional_profile"]}
+            inlineOnly
+          />
+        }
+      />
+      <DynamicCustomFields
+        configuration={dynamicConfiguration}
+        customValues={{
+          ...customValues,
+          domain: form.domain ?? null,
+          pillar: form.pillar ?? null,
+        }}
+        locked={locked}
+        uploadingFieldId={customUploadingFieldId}
+        onChange={onCustomValueChange ?? (() => undefined)}
+        onUpload={onCustomUpload ?? (() => undefined)}
+        onCoreChange={onCoreValueChange}
+        serverErrors={serverCustomErrors}
+        excludeSectionKeys={["practice_profession", "professional_profile"]}
       />
       {selectedProfession && selectedCountry ? (
         <IndividualProviderCredentialFields

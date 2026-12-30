@@ -12,6 +12,7 @@ import EnterpriseMerchantTaxProfileCard from "./EnterpriseMerchantTaxProfileCard
 import EnterprisePaymentCurrencyCard from "./EnterprisePaymentCurrencyCard";
 import EnterpriseSettlementConfigCard from "./EnterpriseSettlementConfigCard";
 import EnterpriseSettlementDetailsPanel from "./EnterpriseSettlementDetailsPanel";
+import EnterpriseCommissionReadOnlyCard from "./EnterpriseCommissionReadOnlyCard";
 import { FinanceRecordError, FinanceRecordPager } from "./EnterpriseFinanceRecordStates";
 
 const REQUEST_OPTIONS = { baseUrl: "/api/enterprise-commerce" } as const;
@@ -97,6 +98,7 @@ export default function EnterpriseSettlementsScreen({ accountId, tenantId, enter
       gatewaySource={scopedConfig?.payment_gateway_source}
       gatewayConfigured={scopedConfig?.payment_gateway_configured}
     />
+    {accountId && tenantId ? <EnterpriseCommissionReadOnlyCard accountId={accountId} tenantId={tenantId} enterpriseId={enterpriseId} /> : null}
     <EnterpriseSettlementConfigCard
       config={scopedConfig ?? null}
       configQueryKey={keys?.config ?? ["enterprise-commerce", "unavailable-account", enterpriseId, "settlements", "config"]}

@@ -21,6 +21,7 @@ test("Platform navigation exposes the complete Commerce Management section", () 
     "/commerce/transactions",
     "/commerce/refunds",
     "/commerce/settlements",
+    "/commerce/wise",
     "/commerce/invoices",
     "/commerce/agreements",
     "/commerce/subscriptions",

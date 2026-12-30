@@ -179,6 +179,19 @@ export default function EnterpriseSettlementConfigCard({
             {t("editSettlementConfig")}
           </button>
         ) : null}
+        {config && !isEditing ? <section className="mt-4 rounded-xl border border-[#edf3f0] bg-[#fbfdfc] p-4" aria-labelledby="buyer-platform-service-fee-heading">
+          <h3 id="buyer-platform-service-fee-heading" className="text-sm font-bold text-[#06201c]">{t("buyerPlatformServiceFee")}</h3>
+          <p className="mt-1 text-xs text-[#52736a]">{t("buyerPlatformServiceFeeReadOnly")}</p>
+          <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              [t("buyerServiceFeeEnabled"), config.effective_buyer_service_fee_enabled === undefined ? t("noValue") : t(config.effective_buyer_service_fee_enabled ? "yes" : "no")],
+              [t("buyerServiceFeePercent"), config.effective_buyer_service_fee_percent === undefined ? t("noValue") : `${config.effective_buyer_service_fee_percent}%`],
+              [t("buyerServiceFeeFixed"), config.effective_buyer_service_fee_fixed === undefined ? t("noValue") : enterpriseFinanceAmount(config.effective_buyer_service_fee_fixed, config.effective_buyer_service_fee_currency ?? config.currency)],
+              [t("buyerServiceFeeLabel"), config.effective_buyer_service_fee_label ?? t("noValue")],
+              [t("buyerServiceFeeTaxable"), config.buyer_service_fee_taxable === undefined ? t("noValue") : t(config.buyer_service_fee_taxable ? "yes" : "no")],
+            ].map(([label, value]) => <div key={label}><dt className="text-xs font-semibold text-[#52736a]">{label}</dt><dd className="mt-1 text-sm font-medium text-[#06201c]">{value}</dd></div>)}
+          </dl>
+        </section> : null}
       </div>
 
       {savedNotice ? (

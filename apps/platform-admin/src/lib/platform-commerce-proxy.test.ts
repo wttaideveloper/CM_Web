@@ -30,6 +30,32 @@ test("Platform BFF forwards a payment detail request through the server bridge",
   assert.equal("Authorization" in (calls[0]?.init.headers ?? {}), false);
 });
 
+test("Platform BFF allowlists exact service-fee and commission routes with strict UUIDs", async () => {
+  const { isPlatformCommerceReadPath, isPlatformCommerceMutationPathForMethod, buildPlatformCommerceProxyRequest } = await getProxyHelpers();
+  const itemId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const itemPath = ["finance", "products", itemId, "commission"];
+  assert.equal(isPlatformCommerceReadPath(["finance", "service-fee-policy"]), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(["finance", "service-fee-policy"], "PUT"), true);
+  assert.equal(isPlatformCommerceReadPath(["finance", "products", "commission"]), true);
+  assert.equal(isPlatformCommerceReadPath(itemPath), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(itemPath, "PUT"), true);
+  assert.equal(isPlatformCommerceMutationPathForMethod(itemPath, "POST"), false);
+  assert.equal(isPlatformCommerceReadPath(["finance", "products", "not-a-uuid", "commission"]), false);
+  assert.equal(isPlatformCommerceReadPath(["finance", "services", "46fcd847-ee32-4f75-1bc8-a3cbb9d6a174", "commission"]), false);
+
+  const request = buildPlatformCommerceProxyRequest(
+    ["finance", "products", "commission"],
+    `https://platform.test/api/platform-super-admin/commerce/finance/products/commission?enterprise_id=${itemId}&offset=0&limit=25`,
+    CHAT_API_BASE_URL,
+  );
+  assert.equal(request.upstreamUrl, `https://chat.example.test/api/v1/finance/products/commission?enterprise_id=${itemId}&offset=0&limit=25`);
+  assert.throws(() => buildPlatformCommerceProxyRequest(
+    ["finance", "products", "commission"],
+    "https://platform.test/api/platform-super-admin/commerce/finance/products/commission?tenant_id=external",
+    CHAT_API_BASE_URL,
+  ));
+});
+
 test("Platform BFF forwards only read-only settlement list, detail and config paths", async () => {
   const { isPlatformCommerceReadPath, buildPlatformCommerceProxyRequest } = await getProxyHelpers();
   const settlementId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";

@@ -14,10 +14,16 @@ import {
 import {
   createDraftInputFromApplication,
   getProviderApplicationIssues,
+  hydrateCustomValues,
+  preserveCompatibleCustomValues,
+  serializeCustomValues,
+  validateDynamicCustomFields,
   pruneDraftExtraFieldsForCountry,
 } from "@ihp/physician-onboarding/form";
 import type {
   ApplicationStatus,
+  CustomValue,
+  FormConfigurationVersion,
   FieldError,
   PhysicianApplicationDraftInput,
 } from "@ihp/physician-onboarding/types";
@@ -33,6 +39,32 @@ interface ApplicationDraftState {
 }
 
 type ProviderApplicationNotice = "draftSaved" | "submittedSuccess";
+
+export interface Flow5BMutationErrorNormalization {
+  submitServerErrors: FieldError[];
+  versionConflict: "FORM_VERSION_OUTDATED" | "FORM_VERSION_MISMATCH" | null;
+}
+
+export function normalizeFlow5BMutationError(
+  caught: unknown,
+): Flow5BMutationErrorNormalization {
+  if (!(caught instanceof PhysicianServiceError)) {
+    return { submitServerErrors: [], versionConflict: null };
+  }
+  const submitServerErrors =
+    (caught.code === "INVALID_CUSTOM_VALUE" ||
+      caught.code === "APPLICATION_INCOMPLETE") &&
+    Array.isArray(caught.errors)
+      ? caught.errors
+      : [];
+  const versionConflict =
+    caught.code === "FORM_VERSION_OUTDATED"
+      ? "FORM_VERSION_OUTDATED"
+      : caught.code === "FORM_VERSION_MISMATCH"
+        ? "FORM_VERSION_MISMATCH"
+        : null;
+  return { submitServerErrors, versionConflict };
+}
 
 /** Hides a stale submission notice once the backend reports another status. */
 export function getVisibleProviderApplicationNotice(
@@ -58,6 +90,9 @@ export function useIndividualProviderForm(loginPath: string) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<ProviderApplicationNotice | null>(null);
   const [submitServerErrors, setSubmitServerErrors] = useState<FieldError[]>([]);
+  const [versionConflict, setVersionConflict] = useState<
+    "FORM_VERSION_OUTDATED" | "FORM_VERSION_MISMATCH" | null
+  >(null);
   const [isStartingNewDraft, setIsStartingNewDraft] = useState(false);
 
   const { professionsQuery, countriesQuery, applicationQuery } =
@@ -135,11 +170,59 @@ export function useIndividualProviderForm(loginPath: string) {
       ),
     [countriesQuery.data, form.country],
   );
-  const buildSavePayload = () =>
-    pruneDraftExtraFieldsForCountry(form, selectedCountry);
+  const dynamicConfigQuery = useQuery({
+    queryKey: application?.form_configuration_version_id
+      ? [
+          "physician-application-form-configuration",
+          application.id,
+        ] as const
+      : [
+          "physician-active-form-configuration",
+          form.profession,
+          form.country,
+          form.specialty,
+          form.domain,
+          form.pillar,
+        ] as const,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      application?.form_configuration_version_id
+        ? applicantPhysicianService.getApplicationFormConfiguration(
+            application.id,
+            { signal },
+          )
+        : applicantPhysicianService.getActiveFormConfiguration({
+            profession: form.profession,
+            country: form.country,
+            specialty: form.specialty,
+            domain: form.domain,
+            pillar: form.pillar,
+          }, { signal }),
+    enabled:
+      !application?.form_configuration_version_id || Boolean(application?.id),
+    retry: retryPhysicianQuery,
+  });
+  const dynamicConfiguration =
+    dynamicConfigQuery.data as FormConfigurationVersion | undefined;
+  const customValueMap = useMemo(
+    () => hydrateCustomValues(form.custom_values),
+    [form.custom_values],
+  );
+  const buildSavePayload = () => {
+    const payload = pruneDraftExtraFieldsForCountry(form, selectedCountry);
+    const versionId =
+      application?.form_configuration_version_id ??
+      dynamicConfiguration?.version_id ??
+      dynamicConfiguration?.form_configuration_version_id ??
+      null;
+    return {
+      ...payload,
+      ...(versionId ? { form_configuration_version_id: versionId } : {}),
+      custom_values: serializeCustomValues(customValueMap),
+    };
+  };
   const applicationIssues = useMemo(
-    () =>
-      getProviderApplicationIssues(form, {
+    () => {
+      const builtIn = getProviderApplicationIssues(form, {
         profession: selectedProfession,
         country: selectedCountry,
         idTypes,
@@ -150,8 +233,25 @@ export function useIndividualProviderForm(loginPath: string) {
               country: application.country,
             }
           : undefined,
-      }),
-    [application, form, idTypes, selectedCountry, selectedProfession],
+      });
+      const custom = validateDynamicCustomFields(
+        dynamicConfiguration ?? null,
+        customValueMap,
+      ).map((issue) => ({
+        field: issue.field,
+        reason: issue.reason,
+      }));
+      return [...builtIn, ...custom];
+    },
+    [
+      application,
+      form,
+      idTypes,
+      selectedCountry,
+      selectedProfession,
+      dynamicConfiguration,
+      customValueMap,
+    ],
   );
   const locked = Boolean(application && !application.can_edit);
 
@@ -160,6 +260,17 @@ export function useIndividualProviderForm(loginPath: string) {
     if (caught.status === 401) {
       router.replace(loginPath);
       return t("errors.generic");
+    }
+    if (
+      caught.code === "FORM_VERSION_OUTDATED" ||
+      caught.code === "FORM_VERSION_MISMATCH"
+    ) {
+      setVersionConflict(caught.code);
+      return t(
+        caught.code === "FORM_VERSION_OUTDATED"
+          ? "applicant.formVersionOutdated"
+          : "applicant.formVersionMismatch",
+      );
     }
     if (caught.code === "APPLICATION_INCOMPLETE" && caught.errors?.length) {
       return `${t("errors.APPLICATION_INCOMPLETE")} ${caught.errors
@@ -181,7 +292,12 @@ export function useIndividualProviderForm(loginPath: string) {
       setError(null);
       setNotice("draftSaved");
     },
-    onError: (caught) => setError(mapError(caught)),
+    onError: (caught) => {
+      const normalized = normalizeFlow5BMutationError(caught);
+      setSubmitServerErrors(normalized.submitServerErrors);
+      setVersionConflict(normalized.versionConflict);
+      setError(mapError(caught));
+    },
   });
   const submitMutation = useMutation({
     mutationFn: async () => {
@@ -194,15 +310,9 @@ export function useIndividualProviderForm(loginPath: string) {
         queryClient.setQueryData(physicianQueryKeys.myApplication, saved);
         setIsStartingNewDraft(false);
         setForm((current) => ({ ...current, personal_id_number: undefined }));
-        if (
-          caught instanceof PhysicianServiceError &&
-          caught.code === "APPLICATION_INCOMPLETE" &&
-          caught.errors?.length
-        ) {
-          setSubmitServerErrors(caught.errors);
-        } else {
-          setSubmitServerErrors([]);
-        }
+        const normalized = normalizeFlow5BMutationError(caught);
+        setSubmitServerErrors(normalized.submitServerErrors);
+        setVersionConflict(normalized.versionConflict);
         throw caught;
       }
     },
@@ -213,17 +323,39 @@ export function useIndividualProviderForm(loginPath: string) {
       setError(null);
       setNotice("submittedSuccess");
     },
-    onError: (caught) => setError(mapError(caught)),
+    onError: (caught) => {
+      const normalized = normalizeFlow5BMutationError(caught);
+      setSubmitServerErrors(normalized.submitServerErrors);
+      setVersionConflict(normalized.versionConflict);
+      setError(mapError(caught));
+    },
   });
   const documentUpload = useProviderDocumentUpload({
     disabled: locked || saveMutation.isPending || submitMutation.isPending,
     setForm,
     applicationId: application?.id ?? null,
+    formConfigurationVersionId:
+      application?.form_configuration_version_id ??
+      dynamicConfiguration?.version_id ??
+      dynamicConfiguration?.form_configuration_version_id ??
+      null,
+    existingCustomValueIds: Object.fromEntries(
+      Object.entries(customValueMap).flatMap(([key, value]) =>
+        Array.isArray(value)
+          ? [[key, value.filter((item): item is string => typeof item === "string")]]
+          : [],
+      ),
+    ),
     initialDocuments: application?.documents ?? [],
     onClearError: () => setError(null),
     onError: (caught) => setError(mapError(caught)),
   });
-  const { uploadingKind, uploadControl } = documentUpload;
+  const {
+    uploadingKind,
+    uploadControl,
+    customUploadingFieldId,
+    customUpload,
+  } = documentUpload;
   const loading =
     professionsQuery.isLoading ||
     countriesQuery.isLoading ||
@@ -305,6 +437,68 @@ export function useIndividualProviderForm(loginPath: string) {
     setSubmitServerErrors([]);
     setIsStartingNewDraft(true);
   };
+  const reloadLatestForm = async () => {
+    try {
+      const latest = await applicantPhysicianService.getActiveFormConfiguration({
+        profession: form.profession,
+        country: form.country,
+        specialty: form.specialty,
+        domain: form.domain,
+        pillar: form.pillar,
+      });
+      const previousFields =
+        dynamicConfiguration?.sections.flatMap((section) => section.fields) ??
+        [];
+      const nextFields = latest.sections.flatMap((section) => section.fields);
+      setForm((current) => ({
+        ...current,
+        custom_values: preserveCompatibleCustomValues(
+          Array.isArray(current.custom_values) ? current.custom_values : [],
+          previousFields,
+          nextFields,
+        ),
+      }));
+      setVersionConflict(null);
+      await dynamicConfigQuery.refetch();
+    } catch (caught) {
+      setError(mapError(caught));
+    }
+  };
+  const patchCustomValue = (
+    stableKey: string,
+    value: CustomValue["value"],
+  ) => {
+    setForm((current) => {
+      const existing = Array.isArray(current.custom_values)
+        ? current.custom_values
+        : [];
+      const field = dynamicConfiguration?.sections
+        .flatMap((section) => section.fields)
+        .find((item) => item.stable_key === stableKey);
+      return {
+        ...current,
+        custom_values: [
+          ...existing.filter((item) => item.stable_key !== stableKey),
+          {
+            ...(field?.id ? { field_id: field.id } : {}),
+            stable_key: stableKey,
+            value,
+          },
+        ],
+      };
+    });
+  };
+  const patchCoreValue = (
+    coreKey: string,
+    value: CustomValue["value"],
+  ) => {
+    if (coreKey === "domain" || coreKey === "pillar") {
+      setForm((current) => ({
+        ...current,
+        [coreKey]: typeof value === "string" ? value : undefined,
+      }));
+    }
+  };
 
   return {
     application,
@@ -331,6 +525,14 @@ export function useIndividualProviderForm(loginPath: string) {
     submitMutation,
     submitServerErrors,
     uploadControl,
+    dynamicConfiguration: dynamicConfiguration ?? null,
+    customValueMap,
+    customUploadingFieldId,
+    customUpload,
+    patchCustomValue,
+    patchCoreValue,
+    versionConflict,
+    reloadLatestForm,
     handleApplicationSubmit,
     startNewApplication,
     retryQueries,

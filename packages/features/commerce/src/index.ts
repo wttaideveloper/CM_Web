@@ -23,3 +23,8 @@ export * from "./coupons.service";
 export * from "./subscriptions.types";
 export * from "./subscriptions.validation";
 export * from "./subscriptions.service";
+export * from "./wise.types";
+export * from "./wise.service";
+export * from "./wise-errors";
+export * from "./finance.types";
+export * from "./finance.service";

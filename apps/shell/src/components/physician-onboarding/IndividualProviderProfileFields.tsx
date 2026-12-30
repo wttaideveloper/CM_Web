@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   createDraftCountryChangePatch,
@@ -11,6 +13,8 @@ import {
 } from "@ihp/physician-onboarding/form";
 import type {
   CountryRule,
+  FormConfigurationField,
+  FormConfigurationVersion,
   PhysicianApplicationDraftInput,
   ProfessionConfig,
 } from "@ihp/physician-onboarding/types";
@@ -27,6 +31,9 @@ interface IndividualProviderProfileFieldsProps {
   savedCountry?: string | null;
   savedProfession?: string | null;
   onPatch: (value: Partial<PhysicianApplicationDraftInput>) => void;
+  dynamicConfiguration?: FormConfigurationVersion | null;
+  practiceCustomFields?: ReactNode;
+  profileCustomFields?: ReactNode;
 }
 
 /** Renders the provider's registration selection and professional profile. */
@@ -38,16 +45,45 @@ export function IndividualProviderProfileFields({
   savedCountry,
   savedProfession,
   onPatch,
+  dynamicConfiguration = null,
+  practiceCustomFields = null,
+  profileCustomFields = null,
 }: IndividualProviderProfileFieldsProps) {
   const { t } = useTranslation("physicianOnboarding");
+  const coreFieldMap = useMemo(() => {
+    const map = new Map<string, FormConfigurationField>();
+    for (const section of dynamicConfiguration?.sections ?? []) {
+      for (const field of section.fields ?? []) {
+        if (field.source === "core" && field.core_key) {
+          map.set(field.core_key, field);
+        }
+      }
+    }
+    return map;
+  }, [dynamicConfiguration]);
+
+  const fieldMeta = (coreKey: string, defaultLabel: string, defaultPlaceholder: string, defaultHelp: string, defaultRequired: boolean) => {
+    const configured = coreFieldMap.get(coreKey);
+    return {
+      label: configured?.label?.trim() || defaultLabel,
+      placeholder: configured?.placeholder?.trim() || defaultPlaceholder,
+      help: configured?.help_text?.trim() || defaultHelp,
+      required: configured ? Boolean(configured.required) : defaultRequired,
+    };
+  };
+
+  const professionMeta = fieldMeta("profession", t("applicant.selectProfession"), t("applicant.placeholders.selectProfession"), t("applicant.help.profession"), true);
+  const countryMeta = fieldMeta("country", t("applicant.selectCountry"), t("applicant.placeholders.selectCountry"), t("applicant.help.country"), true);
+  const yearsMeta = fieldMeta("years_experience", t("applicant.yearsExperience"), t("applicant.placeholders.yearsExperience"), t("applicant.help.yearsExperience"), true);
+  const bioMeta = fieldMeta("bio", t("applicant.bio"), t("applicant.placeholders.bio"), t("applicant.help.bio"), true);
 
   return (
     <>
       <section className="grid gap-4 rounded-2xl border border-[#e1ebe6] bg-white p-5 shadow-sm sm:p-6 md:grid-cols-2">
         <label className="text-xs font-medium text-[#52736a]">
-          {t("applicant.selectProfession")} <span aria-hidden="true">*</span>
+          {professionMeta.label} {professionMeta.required ? <span aria-hidden="true">*</span> : null}
           <select
-            required
+            required={professionMeta.required}
             disabled={locked || professions.length === 0}
             value={form.profession ?? ""}
             onChange={(event) =>
@@ -55,7 +91,7 @@ export function IndividualProviderProfileFields({
             }
             className={inputClass}
           >
-            <option value="">{t("applicant.placeholders.selectProfession")}</option>
+            <option value="">{professionMeta.placeholder}</option>
             {professions.map((profession) => (
               <option key={profession.code} value={profession.code}>
                 {profession.label}
@@ -63,13 +99,13 @@ export function IndividualProviderProfileFields({
             ))}
           </select>
           <span className="mt-1 block text-xs font-normal text-[#52736a]">
-            {t("applicant.help.profession")}
+            {professionMeta.help}
           </span>
         </label>
         <label className="text-xs font-medium text-[#52736a]">
-          {t("applicant.selectCountry")} <span aria-hidden="true">*</span>
+          {countryMeta.label} {countryMeta.required ? <span aria-hidden="true">*</span> : null}
           <select
-            required
+            required={countryMeta.required}
             disabled={locked}
             value={form.country ?? ""}
             onChange={(event) =>
@@ -77,7 +113,7 @@ export function IndividualProviderProfileFields({
             }
             className={inputClass}
           >
-            <option value="">{t("applicant.placeholders.selectCountry")}</option>
+            <option value="">{countryMeta.placeholder}</option>
             {countries.map((country) => (
               <option key={country.country} value={country.country}>
                 {country.country_name}
@@ -85,9 +121,10 @@ export function IndividualProviderProfileFields({
             ))}
           </select>
           <span className="mt-1 block text-xs font-normal text-[#52736a]">
-            {t("applicant.help.country")}
+            {countryMeta.help}
           </span>
         </label>
+        {practiceCustomFields}
         {savedCountry && form.country && savedCountry !== form.country ? (
           <p role="status" className="text-xs text-amber-800 md:col-span-2">
             {t("applicant.countryChangeReviewHint")}
@@ -115,25 +152,33 @@ export function IndividualProviderProfileFields({
             ["qualification", "qualification", "text"],
             ["linkedin_url", "linkedinUrl", "url"],
           ] as const
-        ).map(([field, label, type]) => (
+        ).map(([field, label, type]) => {
+          const meta = fieldMeta(
+            field,
+            t(`applicant.${label}`),
+            t(`applicant.placeholders.${label}`),
+            t(`applicant.help.${label}`),
+            field !== "linkedin_url",
+          );
+          return (
           <label
             key={field}
             className="text-xs font-medium text-[#52736a]"
           >
-            {t(`applicant.${label}`)}
-            {field !== "linkedin_url" ? (
+            {meta.label}
+            {meta.required ? (
               <span aria-hidden="true"> *</span>
             ) : null}
             <input
               type={type}
-              required={field !== "linkedin_url"}
+              required={meta.required}
               aria-describedby={
                 field === "linkedin_url"
                   ? "linkedin-profile-help"
                   : undefined
               }
               disabled={locked}
-              placeholder={t(`applicant.placeholders.${label}`)}
+              placeholder={meta.placeholder}
               value={String(form[field] ?? "")}
               onChange={(event) => onPatch({ [field]: event.target.value })}
               className={inputClass}
@@ -148,27 +193,28 @@ export function IndividualProviderProfileFields({
             form.email?.trim() &&
             !isValidEmailAddress(form.email) ? (
               <span role="alert" className="mt-1 block text-xs font-normal text-red-700">
-                {t("validation.invalid", { field: t("applicant.email") })}
+                {t("validation.invalid", { field: meta.label })}
               </span>
             ) : null}
             <span
               id={field === "linkedin_url" ? "linkedin-profile-help" : undefined}
               className="mt-1 block text-xs font-normal text-[#52736a]"
             >
-              {t(`applicant.help.${label}`)}
+              {meta.help}
             </span>
           </label>
-        ))}
+          );
+        })}
         <label className="text-xs font-medium text-[#52736a]">
-          {t("applicant.yearsExperience")} <span aria-hidden="true">*</span>
+          {yearsMeta.label} {yearsMeta.required ? <span aria-hidden="true">*</span> : null}
           <input
             type="number"
             min={0}
             max={MAX_PROVIDER_YEARS_EXPERIENCE}
             step={1}
-            required
+            required={yearsMeta.required}
             disabled={locked}
-            placeholder={t("applicant.placeholders.yearsExperience")}
+            placeholder={yearsMeta.placeholder}
             value={form.years_experience ?? ""}
             onChange={(event) =>
               onPatch({
@@ -189,28 +235,29 @@ export function IndividualProviderProfileFields({
             </span>
           ) : null}
           <span className="mt-1 block text-xs font-normal text-[#52736a]">
-            {t("applicant.help.yearsExperience")}
+            {yearsMeta.help}
           </span>
         </label>
         <label className="text-xs font-medium text-[#52736a] md:col-span-2">
-          {t("applicant.bio")} <span aria-hidden="true">*</span>
+          {bioMeta.label} {bioMeta.required ? <span aria-hidden="true">*</span> : null}
           <textarea
             rows={3}
             maxLength={MAX_PROVIDER_BIO_LENGTH}
-            required
+            required={bioMeta.required}
             disabled={locked}
-            placeholder={t("applicant.placeholders.bio")}
+            placeholder={bioMeta.placeholder}
             value={form.bio ?? ""}
             onChange={(event) => onPatch({ bio: event.target.value })}
             className={inputClass}
           />
           <span className="mt-1 flex items-center justify-between text-xs font-normal text-[#52736a]">
-            <span>{t("applicant.help.bio")}</span>
+            <span>{bioMeta.help}</span>
             <span aria-live="polite">
               {(form.bio?.length ?? 0).toLocaleString()} / {MAX_PROVIDER_BIO_LENGTH.toLocaleString()}
             </span>
           </span>
         </label>
+        {profileCustomFields}
       </section>
     </>
   );

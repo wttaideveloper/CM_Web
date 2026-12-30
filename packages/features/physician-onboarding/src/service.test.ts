@@ -155,6 +155,122 @@ describe("physician-onboarding contracts", () => {
     expect(url.searchParams.has("registration_type")).toBe(false);
   });
 
+  it("forwards AbortSignal to active and historical form fetches", async () => {
+    const calls: Array<{ init?: RequestInit }> = [];
+    const fetcher: typeof fetch = async (_input, init) => {
+      calls.push({ init });
+      return Response.json({ version: 1, sections: [] });
+    };
+    const service = createPhysicianOnboardingService("/api/physicians", {
+      fetcher,
+    });
+    const controller = new AbortController();
+
+    await service.getActiveFormConfiguration(
+      { profession: "physician", country: "IN" },
+      { signal: controller.signal },
+    );
+    await service.getApplicationFormConfiguration(
+      "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+      { signal: controller.signal },
+    );
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.init?.signal).toBe(controller.signal);
+    expect(calls[1]?.init?.signal).toBe(controller.signal);
+  });
+
+  it("loads active and locked form configurations and sends custom values", async () => {
+    const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      calls.push({ input, init });
+      return Response.json({
+        version_id: "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+        version: 3,
+        sections: [],
+      });
+    };
+    const service = createPhysicianOnboardingService("/api/physicians", {
+      fetcher,
+    });
+
+    await service.getActiveFormConfiguration({
+      profession: "physician",
+      country: "IN",
+      specialty: "cardiology",
+      domain: "fitness",
+      pillar: "wellness",
+    });
+    await service.getApplicationFormConfiguration(
+      "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+    );
+    await service.saveMyDraft({
+      form_configuration_version_id:
+        "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+      custom_values: [
+        {
+          field_id: "field-1",
+          stable_key: "has_clinic",
+          value: "yes",
+        },
+      ],
+    });
+
+    expect(calls[0]?.input).toBe(
+      "/api/physicians/form-configuration/active?profession=physician&country=IN&specialty=cardiology&domain=fitness&pillar=wellness",
+    );
+    expect(calls[1]?.input).toBe(
+      "/api/physicians/applications/01944c5e-7a2b-7c3d-8e4f-123456789abc/form-configuration",
+    );
+    expect(JSON.parse(String(calls[2]?.init?.body))).toMatchObject({
+      form_configuration_version_id:
+        "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+      custom_values: [
+        {
+          field_id: "field-1",
+          stable_key: "has_clinic",
+          value: "yes",
+        },
+      ],
+    });
+  });
+
+  it("uploads custom fields with version and field ids", async () => {
+    let requestBody: BodyInit | null | undefined;
+    const fetcher: typeof fetch = async (_input, init) => {
+      requestBody = init?.body;
+      return Response.json({
+        id: "document-1",
+        kind: "custom",
+        name: "clinic.jpg",
+        content_type: "image/jpeg",
+        size: 1024,
+        uploaded_at: "2026-06-07T12:00:00Z",
+      });
+    };
+    const service = createPhysicianOnboardingService("/api/physicians", {
+      fetcher,
+    });
+
+    await service.uploadDocument(
+      new File(["image"], "clinic.jpg", { type: "image/jpeg" }),
+      "custom",
+      {
+        formConfigurationVersionId:
+          "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+        fieldId: "field-photos",
+      },
+    );
+
+    expect(requestBody).toBeInstanceOf(FormData);
+    const formData = requestBody as FormData;
+    expect(formData.get("kind")).toBe("custom");
+    expect(formData.get("form_configuration_version_id")).toBe(
+      "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+    );
+    expect(formData.get("field_id")).toBe("field-photos");
+  });
+
   it("uploads provider documents as multipart file and kind fields", async () => {
     let requestBody: BodyInit | null | undefined;
     let requestUrl = "";

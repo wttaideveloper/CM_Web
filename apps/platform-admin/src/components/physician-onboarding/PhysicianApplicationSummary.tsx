@@ -1,13 +1,21 @@
 "use client";
 
 import { useTranslation } from "react-i18next";
-import type { PhysicianApplication } from "@ihp/physician-onboarding/types";
+import type {
+  CustomValue,
+  FormConfigurationField,
+  FormConfigurationVersion,
+  PhysicianApplication,
+} from "@ihp/physician-onboarding/types";
+import { documentContentUrl } from "./document-preview";
 
 /** Displays the applicant profile and credential details for Platform Admin review. */
 export function PhysicianApplicationSummary({
   application,
+  formConfiguration = null,
 }: {
   application: PhysicianApplication;
+  formConfiguration?: FormConfigurationVersion | null;
 }) {
   const { t } = useTranslation("physicianOnboarding");
 
@@ -35,6 +43,12 @@ export function PhysicianApplicationSummary({
         </dl>
       </section>
       <CredentialsSummary application={application} />
+      {formConfiguration ? (
+        <CustomValuesSummary
+          application={application}
+          formConfiguration={formConfiguration}
+        />
+      ) : null}
     </>
   );
 }
@@ -133,6 +147,162 @@ function CredentialsSummary({
         </div>
       ) : null}
     </section>
+  );
+}
+
+function CustomValuesSummary({
+  application,
+  formConfiguration,
+}: {
+  application: PhysicianApplication;
+  formConfiguration: FormConfigurationVersion;
+}) {
+  const { t } = useTranslation("physicianOnboarding");
+  const values = Array.isArray(application.custom_values)
+    ? application.custom_values
+    : [];
+  const valueMap = new Map(
+    values.map((item) => [item.stable_key, item]),
+  );
+  const sections = Array.isArray(formConfiguration.sections)
+    ? [...formConfiguration.sections].sort(
+        (a, b) => (a.position ?? 0) - (b.position ?? 0),
+      )
+    : [];
+  const versionName =
+    formConfiguration.name ?? t("review.lockedForm");
+  const versionNumber = formConfiguration.version;
+
+  return (
+    <section className="space-y-4 rounded-2xl border border-[#e1ebe6] bg-white p-5 text-sm shadow-sm sm:p-6">
+      <div>
+        <h2 className="font-semibold">{t("review.customFieldsTitle")}</h2>
+        <p className="text-xs text-[#52736a]">
+          {t("review.lockedFormMetadata", {
+            name: versionName,
+            version: versionNumber,
+          })}
+        </p>
+      </div>
+      {sections.length === 0 ? (
+        <p className="text-[#52736a]">{t("review.noCustomValues")}</p>
+      ) : (
+        sections.map((section) => {
+          const fields = Array.isArray(section.fields)
+            ? [...section.fields]
+                .filter(
+                  (field) =>
+                    field.source === "custom" && !field.admin_only,
+                )
+                .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+            : [];
+          if (fields.length === 0) return null;
+          return (
+            <div key={section.stable_key} className="border-t border-[#e1ebe6] pt-3">
+              <h3 className="mb-2 font-semibold">{section.label}</h3>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {fields.map((field) => (
+                  <CustomValueField
+                    key={field.id}
+                    field={field}
+                    item={valueMap.get(field.stable_key)}
+                    application={application}
+                  />
+                ))}
+              </dl>
+            </div>
+          );
+        })
+      )}
+    </section>
+  );
+}
+
+function CustomValueField({
+  field,
+  item,
+  application,
+}: {
+  field: FormConfigurationField;
+  item: CustomValue | undefined;
+  application: PhysicianApplication;
+}) {
+  const { t } = useTranslation("physicianOnboarding");
+  if (!item || item.value === null || item.value === "") {
+    return (
+      <SummaryField
+        label={field.label ?? field.stable_key}
+        value={t("review.noCustomValue")}
+      />
+    );
+  }
+
+  if (Array.isArray(item.value)) {
+    const uploadRenderer =
+      field.renderer === "image" ||
+      field.renderer === "media_upload" ||
+      field.renderer === "file" ||
+      field.renderer === "file_upload" ||
+      field.renderer === "video";
+    if (uploadRenderer) {
+      return (
+        <div>
+          <dt className="text-xs text-[#52736a]">
+            {field.label ?? field.stable_key}
+          </dt>
+          <dd className="space-y-1">
+            {item.value.length === 0 ? (
+              <span>{t("review.noCustomValue")}</span>
+            ) : (
+              item.value.map((documentId) => {
+                const document = application.documents.find(
+                  (entry) => entry.id === documentId,
+                );
+                return (
+                  <div key={documentId}>
+                    {document ? (
+                      <a
+                        href={documentContentUrl(document.id, true)}
+                        className="text-sm font-medium text-[#1f6a58] underline"
+                      >
+                        {document.name}
+                      </a>
+                    ) : (
+                      <span>{documentId}</span>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </dd>
+        </div>
+      );
+    }
+    return (
+      <SummaryField
+        label={field.label ?? field.stable_key}
+        value={
+          item.value
+            .map((candidate) => {
+              const option = (field.options ?? []).find(
+                (entry) => entry.value === String(candidate),
+              );
+              return option?.label ?? String(candidate);
+            })
+            .join(", ") || t("review.noCustomValue")
+        }
+      />
+    );
+  }
+
+  const option = (field.options ?? []).find(
+    (candidate) => candidate.value === String(item.value),
+  );
+  return (
+    <SummaryField
+      label={field.label ?? field.stable_key}
+      value={option?.label ?? String(item.value)}
+    />
   );
 }
 

@@ -9,6 +9,7 @@ import {
 } from "@/lib/super-admin-server-client";
 import { resolveMarketplaceUrl } from "@/lib/marketplace-url";
 import { buildPlatformCommerceMutationRequest, buildPlatformCommerceProxyRequest, buildPlatformCommerceUploadRequest, isPlatformCommerceMutationPathForMethod, isPlatformCommerceReadPath, isPlatformCommerceUploadPath, isPlatformInvoiceLogoPath, isPlatformSettlementExportPath } from "@/lib/platform-commerce-proxy";
+import { isValidWiseMutationBody, isValidWiseQuery, isWiseFinancePath } from "@/lib/platform-wise-proxy";
 import {
   buildPlatformInvoiceDownloadHeaders,
   buildPlatformPaymentAgreementDownloadHeaders,
@@ -27,7 +28,10 @@ function getChatApiV1Base(): string {
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const { path } = await context.params;
   if (!isPlatformCommerceReadPath(path)) {
-    return NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 });
+    return withWiseNoStore(NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 }), path);
+  }
+  if (!isValidWiseQuery(path, request.url)) {
+    return wiseErrorResponse(400, "INVALID_WISE_QUERY", "The Wise query parameters are invalid.");
   }
   if (isPlatformInvoiceLogoPath(path) && new URL(request.url).search) {
     return NextResponse.json({ detail: "Invoice logo requests do not accept query parameters." }, { status: 400 });
@@ -39,8 +43,9 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       const result = await requestSuperAdminUpstreamResponse(proxyRequest.upstreamUrl, proxyRequest.init);
       const response = new NextResponse(result.response.body, {
         status: result.response.status,
-        headers: buildCommerceExportHeaders(result.response.headers, result.response.ok),
+        headers: buildCommerceExportHeaders(result.response.headers, result.response.ok, isWiseSweepCsvRequest(request)),
       });
+      if (isWisePath(path)) response.headers.set("Cache-Control", "private, no-store");
       setRotatedRefreshCookie(response, result.rotatedRefreshToken, result.rememberMe);
       return response;
     }
@@ -95,10 +100,19 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       return response;
     }
     const result = await requestSuperAdminUpstreamJson(proxyRequest.upstreamUrl, proxyRequest.init);
-    return superAdminJsonResponse(result);
+    const response = superAdminJsonResponse(result);
+    if (isFinancePolicyOrCommissionPath(path) || isWisePath(path)) response.headers.set("Cache-Control", "private, no-store");
+    return response;
   } catch (error) {
-    return superAdminErrorResponse(error);
+    const response = superAdminErrorResponse(error);
+    if (isFinancePolicyOrCommissionPath(path) || isWisePath(path)) response.headers.set("Cache-Control", "private, no-store");
+    return response;
   }
+}
+
+function isFinancePolicyOrCommissionPath(path: readonly string[]): boolean {
+  return (path[0] === "finance" && path[1] === "service-fee-policy")
+    || (path[0] === "finance" && (path[1] === "products" || path[1] === "services") && path.at(-1) === "commission");
 }
 
 /** Proxies allowlisted Super Admin Commerce mutations through the server-side auth bridge. */
@@ -106,17 +120,28 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   const { path } = await context.params;
   if (isPlatformCommerceUploadPath(path)) return proxyInvoiceLogoUpload(request);
   if (!isPlatformCommerceMutationPathForMethod(path, "POST")) {
-    return NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 });
+    return withWiseNoStore(NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 }), path);
   }
   try {
     const body = await request.text();
-    const proxyRequest = buildPlatformCommerceMutationRequest(path, request.url, getChatApiV1Base(), "POST");
+    if (!isValidWiseMutationBody(path, "POST", body)) {
+      return wiseErrorResponse(422, "INVALID_WISE_REQUEST", "The Wise request contains invalid or unsupported fields.");
+    }
+    const idempotencyKey = request.headers.get("Idempotency-Key") ?? undefined;
+    if (isWiseSweepSubmission(path) && !idempotencyKey) {
+      return wiseErrorResponse(422, "IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key is required for a Wise sweep.");
+    }
+    if (isWiseSweepSubmission(path) && idempotencyKey && idempotencyKey.length > 60) {
+      return wiseErrorResponse(422, "INVALID_WISE_REQUEST", "The Idempotency-Key must be 60 characters or fewer.");
+    }
+    const proxyRequest = buildPlatformCommerceMutationRequest(path, request.url, getChatApiV1Base(), "POST", idempotencyKey);
     const result = await requestSuperAdminUpstreamJson(proxyRequest.upstreamUrl, { method: "POST", headers: proxyRequest.init.headers, body });
     const response = superAdminJsonResponse(result);
+    if (isWisePath(path)) response.headers.set("Cache-Control", "private, no-store");
     setRotatedRefreshCookie(response, result.rotatedRefreshToken, result.rememberMe);
     return response;
   } catch (error) {
-    return superAdminErrorResponse(error);
+    return withWiseNoStore(superAdminErrorResponse(error), path);
   }
 }
 
@@ -165,17 +190,23 @@ async function proxyInvoiceLogoUpload(request: Request): Promise<Response> {
 export async function PUT(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const { path } = await context.params;
   if (!isPlatformCommerceMutationPathForMethod(path, "PUT")) {
-    return NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 });
+    return withWiseNoStore(NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 }), path);
   }
   try {
     const body = await request.text();
+    if (!isValidWiseMutationBody(path, "PUT", body)) {
+      return wiseErrorResponse(422, "INVALID_WISE_SETTINGS", "The Wise settings contain invalid or unsupported fields.");
+    }
     const proxyRequest = buildPlatformCommerceMutationRequest(path, request.url, getChatApiV1Base(), "PUT");
     const result = await requestSuperAdminUpstreamJson(proxyRequest.upstreamUrl, { method: "PUT", headers: proxyRequest.init.headers, body });
     const response = superAdminJsonResponse(result);
+    if (isFinancePolicyOrCommissionPath(path) || isWisePath(path)) response.headers.set("Cache-Control", "private, no-store");
     setRotatedRefreshCookie(response, result.rotatedRefreshToken, result.rememberMe);
     return response;
   } catch (error) {
-    return superAdminErrorResponse(error);
+    const response = withWiseNoStore(superAdminErrorResponse(error), path);
+    if (isFinancePolicyOrCommissionPath(path)) response.headers.set("Cache-Control", "private, no-store");
+    return response;
   }
 }
 
@@ -183,7 +214,7 @@ export async function PUT(request: Request, context: { params: Promise<{ path: s
 export async function PATCH(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const { path } = await context.params;
   if (!isPlatformCommerceMutationPathForMethod(path, "PATCH")) {
-    return NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 });
+    return withWiseNoStore(NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 }), path);
   }
   try {
     const body = await request.text();
@@ -201,7 +232,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ path:
 export async function DELETE(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const { path } = await context.params;
   if (!isPlatformCommerceMutationPathForMethod(path, "DELETE")) {
-    return NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 });
+    return withWiseNoStore(NextResponse.json({ detail: "Commerce resource not found." }, { status: 404 }), path);
   }
   try {
     const proxyRequest = buildPlatformCommerceMutationRequest(path, request.url, getChatApiV1Base(), "DELETE");
@@ -218,9 +249,9 @@ function isCsvCommerceRequest(request: Request): boolean {
   return new URL(request.url).searchParams.get("format") === "csv";
 }
 
-function buildCommerceExportHeaders(upstreamHeaders: Headers, isSuccessful: boolean): Headers {
+function buildCommerceExportHeaders(upstreamHeaders: Headers, isSuccessful: boolean, isWiseCsv = false): Headers {
   const headers = new Headers({
-    "Cache-Control": "no-store",
+    "Cache-Control": isWiseCsv ? "private, no-store" : "no-store",
     "X-Content-Type-Options": "nosniff",
   });
   for (const name of ["content-type", "content-disposition", "content-language", "retry-after", "x-request-id"] as const) {
@@ -230,7 +261,30 @@ function buildCommerceExportHeaders(upstreamHeaders: Headers, isSuccessful: bool
   if (isSuccessful && !headers.has("content-type")) {
     headers.set("Content-Type", "text/csv; charset=utf-8");
   }
+  if (isSuccessful && isWiseCsv) headers.set("Content-Type", "text/csv; charset=utf-8");
   return headers;
+}
+
+function isWisePath(path: readonly string[]): boolean {
+  return isWiseFinancePath(path);
+}
+
+function isWiseSweepSubmission(path: readonly string[]): boolean {
+  return path.length === 3 && isWisePath(path) && path[2] === "sweeps";
+}
+
+function isWiseSweepCsvRequest(request: Request): boolean {
+  return new URL(request.url).pathname.includes("/finance/wise/sweeps")
+    && new URL(request.url).searchParams.get("format") === "csv";
+}
+
+function wiseErrorResponse(status: number, code: string, message: string): NextResponse {
+  return NextResponse.json({ code, message }, { status, headers: { "Cache-Control": "private, no-store" } });
+}
+
+function withWiseNoStore(response: NextResponse, path: readonly string[]): NextResponse {
+  if (isWisePath(path)) response.headers.set("Cache-Control", "private, no-store");
+  return response;
 }
 
 function setRotatedRefreshCookie(response: NextResponse, rotatedRefreshToken?: string, rememberMe?: boolean): void {

@@ -13,6 +13,7 @@ import type {
   CredentialCheckInput,
   DocumentAccessLogEntry,
   DocumentKind,
+  FormConfigurationVersion,
   DocumentLinkResponse,
   DocumentMeta,
   FieldError,
@@ -59,6 +60,7 @@ export class PhysicianServiceError extends Error {
   readonly status: number;
   readonly code: string;
   readonly errors?: FieldError[];
+  readonly expectedVersionId?: string | null;
 
   constructor(status: number, payload: PhysicianApiError) {
     super(payload.message || payload.code || "Request failed");
@@ -66,6 +68,7 @@ export class PhysicianServiceError extends Error {
     this.status = status;
     this.code = payload.code || "UNKNOWN_ERROR";
     this.errors = payload.errors;
+    this.expectedVersionId = payload.expected_version_id ?? null;
   }
 }
 
@@ -76,6 +79,15 @@ export function sanitizeDraftPayload(
     ...payload,
     country: payload.country ? payload.country.toUpperCase() : undefined,
   };
+  if (Array.isArray(cleaned.custom_values)) {
+    cleaned.custom_values = cleaned.custom_values.filter(
+      (item) =>
+        typeof item.stable_key === "string" &&
+        item.stable_key.trim() !== "",
+    );
+  } else {
+    delete cleaned.custom_values;
+  }
   const legacyPublicDocumentFields = cleaned as PhysicianApplicationDraftInput & {
     license_document_url?: string;
     identity_document_url?: string;
@@ -326,6 +338,39 @@ export function createPhysicianOnboardingService(
     getMyApplication() {
       return request<PhysicianApplication>("/applications/me");
     },
+    getActiveFormConfiguration(params: {
+      profession?: string;
+      country?: string;
+      specialty?: string;
+      domain?: string;
+      pillar?: string;
+    }, options: { signal?: AbortSignal } = {}) {
+      const search = new URLSearchParams();
+      for (const key of [
+        "profession",
+        "country",
+        "specialty",
+        "domain",
+        "pillar",
+      ] as const) {
+        const value = params[key]?.trim();
+        if (value) search.set(key, value);
+      }
+      const query = search.toString();
+      return request<FormConfigurationVersion>(
+        `/form-configuration/active${query ? `?${query}` : ""}`,
+        { signal: options.signal },
+      );
+    },
+    getApplicationFormConfiguration(
+      applicationId: string,
+      options: { signal?: AbortSignal } = {},
+    ) {
+      return request<FormConfigurationVersion>(
+        `/applications/${encodeURIComponent(applicationId)}/form-configuration`,
+        { signal: options.signal },
+      );
+    },
     saveMyDraft(payload: PhysicianApplicationDraftInput) {
       return request<PhysicianApplication>("/applications/me", {
         method: "PUT",
@@ -337,10 +382,24 @@ export function createPhysicianOnboardingService(
         method: "POST",
       });
     },
-    uploadDocument(file: File, kind: DocumentKind) {
+    uploadDocument(
+      file: File,
+      kind: DocumentKind,
+      custom?: {
+        formConfigurationVersionId: string;
+        fieldId: string;
+      },
+    ) {
       const form = new FormData();
       form.append("file", file);
       form.append("kind", kind);
+      if (kind === "custom" && custom) {
+        form.append(
+          "form_configuration_version_id",
+          custom.formConfigurationVersionId,
+        );
+        form.append("field_id", custom.fieldId);
+      }
       return request<DocumentMeta>("/documents", {
         method: "POST",
         body: form,

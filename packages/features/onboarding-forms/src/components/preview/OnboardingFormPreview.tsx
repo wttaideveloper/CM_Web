@@ -10,14 +10,12 @@ import type { OnboardingFormDto, OnboardingFormField, OnboardingFormSection } fr
 type PreviewStep = { key: string; label: string; kind: "section" | "review"; section?: OnboardingFormSection };
 
 function statusBadgeClass(status: string) {
-  if (status === "draft") return "bg-[#f1f4f3] text-[#6b7f79]";
-  if (status === "inactive") return "bg-[#fff3e6] text-[#a15c00]";
+  if (status === "draft" || status === "in_review") return "bg-[#f1f4f3] text-[#6b7f79]";
   return "bg-[#e8f6ee] text-[#16825b]";
 }
 
 function statusLabel(status: string) {
   if (status === "draft") return "Draft";
-  if (status === "inactive") return "Inactive";
   if (status === "published") return "Published";
   return status;
 }
@@ -28,19 +26,59 @@ function fieldTypeLabel(fieldType: string) {
 
 function FieldPreview({ field }: { field: OnboardingFormField }) {
   const commonInputClass = "h-12 w-full rounded-xl border border-[#d7e5df] bg-white px-3.5 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e]";
-  const options = field.options.length > 0 ? field.options : ["Option 1", "Option 2"];
-  return <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4"><div className="mb-3"><p className="text-sm font-bold text-[#06201c]">{field.label}{field.required ? <span className="ml-1 text-[#b42318]">*</span> : null}</p></div>{field.field_type === "textarea" ? <textarea disabled placeholder={field.placeholder || "Textarea preview"} className="min-h-[96px] w-full rounded-xl border border-[#d7e5df] bg-white px-3.5 py-3 text-sm text-[#06201c] outline-none placeholder:text-[#8ca69e]" /> : field.field_type === "dropdown" ? <select disabled className={commonInputClass}><option>{field.placeholder || "Select an option"}</option>{options.map((option) => <option key={option}>{option}</option>)}</select> : field.field_type === "radio" ? <div className="space-y-3">{options.map((option, index) => <label key={`${field.id ?? field.field_key}-${option}`} className="flex items-center gap-3 text-sm text-[#52736a]"><span className="flex h-4 w-4 items-center justify-center rounded-full border border-[#c6ddd3] bg-white"><span className={`h-2 w-2 rounded-full ${index === 0 ? "bg-[#1f6a58]" : "bg-transparent"}`} /></span><span>{option}</span></label>)}</div> : field.field_type === "checkbox" ? <div className="space-y-3">{options.map((option) => <label key={`${field.id ?? field.field_key}-${option}`} className="flex items-center gap-3 text-sm text-[#52736a]"><span className="flex h-4 w-4 items-center justify-center rounded border border-[#c6ddd3] bg-white"><span className="h-2 w-2 rounded-sm bg-[#1f6a58]" /></span><span>{option}</span></label>)}</div> : field.field_type === "file" || field.field_type === "image" ? <div className="rounded-xl border border-dashed border-[#c6ddd3] bg-white px-3.5 py-4 text-sm text-[#52736a]"><input disabled type="file" className="w-full text-sm text-[#52736a] file:mr-4 file:rounded-full file:border-0 file:bg-[#e8f6ee] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-[#16825b]" /><p className="mt-3 text-xs text-[#7f9d94]">File upload preview only.</p></div> : <input disabled type={field.field_type} placeholder={field.placeholder || `${field.label} preview`} className={commonInputClass} />}{field.help_text ? <p className="mt-3 text-xs text-[#7f9d94]">{field.help_text}</p> : null}</div>;
+  const renderer = field.renderer ?? field.field_type ?? "text";
+  const availableOptions = field.options ?? [];
+  const options = availableOptions.length > 0
+    ? availableOptions.map((option) => typeof option === "string"
+      ? { value: option, label: option }
+      : { value: option.value, label: option.label ?? option.value })
+    : [{ value: "Option 1", label: "Option 1" }, { value: "Option 2", label: "Option 2" }];
+  return (
+    <div className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4">
+      <div className="mb-3">
+        <p className="text-sm font-bold text-[#06201c]">
+          {field.label ?? field.core_key ?? field.stable_key ?? "Field"}
+          {field.required ? <span className="ml-1 text-[#b42318]">*</span> : null}
+        </p>
+      </div>
+      {renderer === "textarea" || renderer === "rich_text" ? (
+        <textarea disabled placeholder={field.placeholder || "Text preview"} className="min-h-[96px] w-full rounded-xl border border-[#d7e5df] bg-white px-3.5 py-3 text-sm text-[#06201c]" />
+      ) : renderer === "dropdown" || renderer === "select" ? (
+        <select disabled className={commonInputClass}>
+          <option value="">{field.placeholder || "Select an option"}</option>
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      ) : renderer === "radio" || renderer === "checkbox" || renderer === "multiselect" ? (
+        <div className="space-y-3">
+          {options.map((option, index) => (
+            <label key={`${field.id ?? field.stable_key ?? field.core_key ?? "field"}-${option.value}`} className="flex items-center gap-3 text-sm text-[#52736a]">
+              <input disabled type={renderer === "radio" ? "radio" : "checkbox"} value={option.value} checked={renderer === "radio" && index === 0} readOnly />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+      ) : ["file", "image", "video", "file_upload", "media_upload"].includes(renderer) ? (
+        <div className="rounded-xl border border-dashed border-[#c6ddd3] bg-white px-3.5 py-4 text-sm text-[#52736a]">
+          <input disabled type="file" className="w-full text-sm" />
+        </div>
+      ) : (
+        <input disabled type={renderer === "number" || renderer === "date" || renderer === "time" || renderer === "url" ? renderer : "text"}
+          placeholder={field.placeholder || `${field.label ?? "Field"} preview`} className={commonInputClass} />
+      )}
+      {field.help_text ? <p className="mt-3 text-xs text-[#7f9d94]">{field.help_text}</p> : null}
+    </div>
+  );
 }
 
 function ReviewSummary({ sections }: { sections: OnboardingFormSection[] }) {
-  return <div className="space-y-4">{sections.map((section) => { const fields = sortFields(section.fields).filter(isVisibleField); return <div key={section.id ?? section.title} className="rounded-2xl border border-[#edf3f0] bg-white p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="text-lg font-bold text-[#06201c]">{section.title}</h3><p className="mt-1 text-sm text-[#52736a]">Final preview of the review step for this section.</p></div><span className="rounded-full bg-[#f1f4f3] px-2.5 py-1 text-[11px] font-bold text-[#6b7f79]">{fields.length} visible</span></div><div className="mt-4 space-y-3">{fields.length === 0 ? <div className="rounded-2xl border border-dashed border-[#d7e5df] bg-[#f9fcfa] px-4 py-10 text-center"><p className="text-sm font-semibold text-[#06201c]">No visible fields in this section.</p></div> : fields.map((field) => <div key={field.id ?? field.field_key} className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4"><div className="flex flex-wrap items-center gap-2"><h4 className="text-sm font-bold text-[#06201c]">{field.label}</h4><span className="rounded-full bg-[#e8f6ee] px-2.5 py-1 text-[11px] font-bold text-[#16825b]">{fieldTypeLabel(field.field_type)}</span><span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${field.required ? "bg-[#eef4ff] text-[#4c6ef5]" : "bg-[#f1f4f3] text-[#6b7f79]"}`}>{field.required ? "Required" : "Optional"}</span></div><p className="mt-2 text-xs text-[#7f9d94]"><span className="font-mono">{field.field_key}</span></p></div>)}</div></div>; })}</div>;
+  return <div className="space-y-4">{sections.map((section) => { const fields = sortFields(section.fields).filter(isVisibleField); const title = section.label ?? section.title ?? "Section"; return <div key={section.id ?? section.stable_key ?? title} className="rounded-2xl border border-[#edf3f0] bg-white p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="text-lg font-bold text-[#06201c]">{title}</h3><p className="mt-1 text-sm text-[#52736a]">Final preview of the review step for this section.</p></div><span className="rounded-full bg-[#f1f4f3] px-2.5 py-1 text-[11px] font-bold text-[#6b7f79]">{fields.length} visible</span></div><div className="mt-4 space-y-3">{fields.length === 0 ? <div className="rounded-2xl border border-dashed border-[#d7e5df] bg-[#f9fcfa] px-4 py-10 text-center"><p className="text-sm font-semibold text-[#06201c]">No visible fields in this section.</p></div> : fields.map((field) => <div key={field.id ?? field.stable_key ?? field.core_key ?? field.field_key ?? field.label ?? "field"} className="rounded-2xl border border-[#edf3f0] bg-[#f9fcfa] p-4"><div className="flex flex-wrap items-center gap-2"><h4 className="text-sm font-bold text-[#06201c]">{field.label ?? field.core_key ?? field.stable_key}</h4><span className="rounded-full bg-[#e8f6ee] px-2.5 py-1 text-[11px] font-bold text-[#16825b]">{fieldTypeLabel(field.renderer ?? field.field_type ?? "text")}</span><span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${field.required ? "bg-[#eef4ff] text-[#4c6ef5]" : "bg-[#f1f4f3] text-[#6b7f79]"}`}>{field.required ? "Required" : "Optional"}</span></div><p className="mt-2 text-xs text-[#7f9d94]"><span className="font-mono">{field.stable_key ?? field.core_key ?? field.field_key}</span></p></div>)}</div></div>; })}</div>;
 }
 
 export default function OnboardingFormPreview({ form }: { form: OnboardingFormDto }) {
   const router = useRouter();
   const [activeStep, setActiveStep] = useState(0);
   const sections = useMemo(() => form.sections, [form]);
-  const steps = useMemo<PreviewStep[]>(() => [...sections.map((section) => ({ key: section.id ?? `${section.order}-${section.title}`, label: section.title, kind: "section" as const, section })), { key: "review", label: "Review", kind: "review" as const }], [sections]);
+  const steps = useMemo<PreviewStep[]>(() => [...sections.map((section, index) => ({ key: section.id ?? section.stable_key ?? `${section.position ?? section.order ?? index}-${section.label ?? section.title ?? "Section"}`, label: section.label ?? section.title ?? `Section ${index + 1}`, kind: "section" as const, section })), { key: "review", label: "Review", kind: "review" as const }], [sections]);
   const currentStep = steps[activeStep] ?? steps[0];
   const isReviewStep = currentStep?.kind === "review";
   const currentSection = currentStep?.kind === "section" ? currentStep.section : undefined;

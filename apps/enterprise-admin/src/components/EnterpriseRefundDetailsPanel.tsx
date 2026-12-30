@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ConfirmationDialog, DateCell, ShortId } from "@ihp/ui";
 
-import { assertEnterpriseRefundTenant, enterpriseFinanceAmount, enterpriseRefundStatusLabel, enterpriseRefundsInvoicesQueryKeys } from "@/lib/enterprise-refunds-invoices";
+import { assertEnterpriseRefundTenant, enterpriseFinanceAmount, enterpriseRefundStatusLabel, enterpriseRefundsInvoicesQueryKeys } from "../lib/enterprise-refunds-invoices";
 import EnterpriseCustomerDisplay from "./EnterpriseCustomerDisplay";
 import { FinanceRecordError } from "./EnterpriseFinanceRecordStates";
 
@@ -103,7 +103,7 @@ function EnterpriseRefundActionBar({ refund, accountId, tenantId, enterpriseId }
 
 function RefundFields({ refund }: { refund: RefundResponse }) {
   const { t } = useTranslation("enterpriseFinanceRecords");
-  const fields: readonly [string, string][] = [
+  const fields: readonly (readonly [string, string])[] = [
     ["Customer", ""],
     [t("status"), enterpriseRefundStatusLabel(refund)],
     [t("paymentId"), refund.payment_id],
@@ -112,6 +112,9 @@ function RefundFields({ refund }: { refund: RefundResponse }) {
     [t("reason"), refund.reason ?? t("noValue")],
     [t("destination"), refund.destination],
     [t("taxRefunded"), enterpriseFinanceAmount(refund.tax_refunded, refund.currency)],
+    ...(isNonZeroDecimalString(refund.refunded_service_fee_amount)
+      ? [[t("refundedServiceFee"), enterpriseFinanceAmount(refund.refunded_service_fee_amount, refund.currency)] as const]
+      : []),
     [t("decisionReason"), refund.decision_reason ?? t("noValue")],
     [t("created"), refund.created_at],
     [t("decidedAt"), refund.decided_at ?? t("noValue")],
@@ -121,4 +124,8 @@ function RefundFields({ refund }: { refund: RefundResponse }) {
     [t("failureReason"), refund.failure_reason ?? t("noValue")],
   ];
   return <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-2">{fields.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs font-semibold text-[#52736a]">{label}</dt><dd className="mt-1 break-words text-sm font-medium text-[#06201c]">{label === "Customer" ? <EnterpriseCustomerDisplay record={refund} fallback={t("noValue")} /> : label === t("paymentId") ? <ShortId value={value} /> : [t("created"), t("decidedAt"), t("approvedAt"), t("completedAt")].includes(label) ? value === t("noValue") ? value : <DateCell value={value} /> : value}</dd></div>)}</dl>;
+}
+
+function isNonZeroDecimalString(value: string | null | undefined): value is string {
+  return value !== undefined && value !== null && /^-?\d+(?:\.\d+)?$/.test(value) && value.replace(/[-.]/g, "").split("").some((digit) => digit !== "0");
 }

@@ -87,6 +87,39 @@ describe("Platform Super Admin physician BFF", () => {
     );
   });
 
+  it("allows UUIDv7 historical form reads and rejects malformed IDs locally", async () => {
+    const validId = "01944c5e-7a2b-7c3d-8e4f-123456789abc";
+    const valid = await GET(
+      new NextRequest(
+        `http://platform.test/api/platform-super-admin/physicians/applications/${validId}/form-configuration`,
+      ),
+      {
+        params: Promise.resolve({
+          path: ["applications", validId, "form-configuration"],
+        }),
+      },
+    );
+    expect(valid.status).toBe(200);
+    expect(upstream.resolveMarketplaceUrl).toHaveBeenCalledWith(
+      `/api/v1/physicians/applications/${validId}/form-configuration`,
+      "",
+    );
+
+    upstream.resolveMarketplaceUrl.mockClear();
+    const invalid = await GET(
+      new NextRequest(
+        "http://platform.test/api/platform-super-admin/physicians/applications/not-a-uuid/form-configuration",
+      ),
+      {
+        params: Promise.resolve({
+          path: ["applications", "not-a-uuid", "form-configuration"],
+        }),
+      },
+    );
+    expect(invalid.status).toBe(403);
+    expect(upstream.resolveMarketplaceUrl).not.toHaveBeenCalled();
+  });
+
   it("continues to reject unlisted application endpoints", async () => {
     const response = await GET(
       new NextRequest(
@@ -117,7 +150,7 @@ describe("Platform Super Admin physician BFF", () => {
     );
 
     expect(response.status).toBe(503);
-    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual({
       code: "SERVICE_NOT_CONFIGURED",
       message: "Backend API is not configured",
@@ -217,7 +250,7 @@ describe("Platform Super Admin physician BFF", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/pdf");
     expect(response.headers.get("content-disposition")).toContain("inline");
-    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual([
       37, 80, 68, 70,
     ]);
@@ -279,5 +312,25 @@ describe("Platform Super Admin physician BFF", () => {
     expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual([
       37, 80, 68, 70,
     ]);
+  });
+
+  it("rejects query parameters on historical form routes before upstream fetch", async () => {
+    const response = await GET(
+      new NextRequest(
+        "http://platform.test/api/platform-super-admin/physicians/applications/01944c5e-7a2b-7c3d-8e4f-123456789abc/form-configuration?unexpected=true",
+      ),
+      {
+        params: Promise.resolve({
+          path: [
+            "applications",
+            "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+            "form-configuration",
+          ],
+        }),
+      },
+    );
+    expect(response.status).toBe(400);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(upstream.resolveMarketplaceUrl).not.toHaveBeenCalled();
   });
 });

@@ -4,6 +4,9 @@ import {
   createDraftProfessionChangePatch,
   createDraftInputFromApplication,
   getProviderApplicationIssues,
+  evaluateFormFieldVisibility,
+  validateDynamicCustomFields,
+  preserveCompatibleCustomValues,
   isValidPersonalIdNumber,
   normalizePersonalIdNumberInput,
   needsGenericIdentityDocument,
@@ -14,6 +17,7 @@ import type {
   CountryRule,
   PhysicianApplication,
   ProfessionConfig,
+  FormConfigurationVersion,
 } from "../types";
 
 const testCountry: CountryRule = {
@@ -35,6 +39,216 @@ const testLicensedProfession: ProfessionConfig = {
   requires_credentials: true,
   active: true,
 };
+
+describe("dynamic custom-field helpers", () => {
+  const configuration: FormConfigurationVersion = {
+    version_id: "01944c5e-7a2b-7c3d-8e4f-123456789abc",
+    version: 2,
+    sections: [
+      {
+        stable_key: "clinical",
+        label: "Clinical",
+        fields: [
+          {
+            id: "clinic-field",
+            stable_key: "has_clinic",
+            source: "custom",
+            renderer: "radio",
+            required: true,
+            options: [
+              { value: "yes", label: "Yes" },
+              { value: "no", label: "No" },
+            ],
+          },
+          {
+            id: "photos-field",
+            stable_key: "clinic_photos",
+            source: "custom",
+            renderer: "image",
+            required: true,
+            validation: { min: 1, max: 5 },
+            composite_config: {
+              frontend_settings: {
+                visibility: {
+                  field_key: "has_clinic",
+                  operator: "equals",
+                  value: "yes",
+                },
+                upload: {
+                  allowed_mime_types: ["image/jpeg", "image/png"],
+                  max_file_size_mb: 5,
+                },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  it("evaluates visibility and skips hidden required fields", () => {
+    const photos = configuration.sections[0]?.fields[1];
+    expect(photos).toBeDefined();
+    expect(
+      evaluateFormFieldVisibility(photos!, { has_clinic: "no" }),
+    ).toBe(false);
+    expect(validateDynamicCustomFields(configuration, {})).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: "custom.has_clinic" }),
+      ]),
+    );
+  });
+
+  it("validates visible upload and text requirements", () => {
+    expect(
+      validateDynamicCustomFields(configuration, {
+        has_clinic: "yes",
+        clinic_photos: [],
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "custom.clinic_photos",
+          reason: "required",
+        }),
+      ]),
+    );
+  });
+
+  it("preserves only matching stable keys and compatible value shapes", () => {
+    const previousFields = [
+      {
+        id: "old-text",
+        stable_key: "bio_custom",
+        source: "custom" as const,
+        renderer: "text" as const,
+      },
+      {
+        id: "old-number",
+        stable_key: "experience_custom",
+        source: "custom" as const,
+        renderer: "number" as const,
+      },
+      {
+        id: "old-photo",
+        stable_key: "photos",
+        source: "custom" as const,
+        renderer: "image" as const,
+      },
+    ];
+    const target: FormConfigurationVersion = {
+      version: 3,
+      sections: [
+        {
+          stable_key: "main",
+          label: "Main",
+          fields: [
+            {
+              id: "text-field",
+              stable_key: "bio_custom",
+              source: "custom",
+              renderer: "text",
+            },
+            {
+              id: "number-field",
+              stable_key: "experience_custom",
+              source: "custom",
+              renderer: "number",
+            },
+            {
+              id: "photo-field",
+              stable_key: "photos",
+              source: "custom",
+              renderer: "image",
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      preserveCompatibleCustomValues(
+        [
+          { stable_key: "bio_custom", value: "Same text" },
+          { stable_key: "experience_custom", value: "not-a-number" },
+          { stable_key: "photos", value: ["document-1"] },
+          { stable_key: "removed", value: "discard" },
+        ],
+        previousFields,
+        target.sections.flatMap((section) => section.fields),
+      ),
+    ).toEqual([
+      { field_id: "text-field", stable_key: "bio_custom", value: "Same text" },
+      { field_id: "photo-field", stable_key: "photos", value: ["document-1"] },
+    ]);
+  });
+
+  it("preserves matching image upload categories but drops image-to-video changes", () => {
+    const previousFields = [
+      {
+        id: "old-image",
+        stable_key: "assets",
+        source: "custom" as const,
+        renderer: "image" as const,
+      },
+    ];
+    const nextFields = [
+      {
+        id: "new-image",
+        stable_key: "assets",
+        source: "custom" as const,
+        renderer: "media_upload" as const,
+      },
+    ];
+    const values = [{ stable_key: "assets", value: ["document-1"] }];
+
+    expect(
+      preserveCompatibleCustomValues(values, previousFields, nextFields),
+    ).toEqual([
+      {
+        field_id: "new-image",
+        stable_key: "assets",
+        value: ["document-1"],
+      },
+    ]);
+    expect(
+      preserveCompatibleCustomValues(values, previousFields, [
+        { ...nextFields[0]!, renderer: "video" },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("validates tags by per-tag minimum and maximum length", () => {
+    const tagConfiguration: FormConfigurationVersion = {
+      version: 1,
+      sections: [
+        {
+          stable_key: "tags",
+          label: "Tags",
+          fields: [
+            {
+              id: "tag-field",
+              stable_key: "skills",
+              source: "custom",
+              renderer: "tags",
+              validation: { min_length: 3, max_length: 5 },
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(
+      validateDynamicCustomFields(tagConfiguration, {
+        skills: ["ok", "this-tag-is-too-long"],
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: "custom.skills", reason: "tagMinLength" }),
+        expect.objectContaining({ field: "custom.skills", reason: "tagMaxLength" }),
+      ]),
+    );
+  });
+});
 
 describe("provider document preflight", () => {
   it("accepts PDF, JPEG, and PNG files within the 10 MB limit", () => {

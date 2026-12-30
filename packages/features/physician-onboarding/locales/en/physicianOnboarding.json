@@ -304,6 +304,11 @@
     }
   },
   "review": {
+    "lockedForm": "Locked onboarding form",
+    "lockedFormMetadata": "{{name}} · Version {{version}}",
+    "customFieldsTitle": "Submitted custom fields",
+    "noCustomValues": "No custom values were submitted.",
+    "noCustomValue": "No answer",
     "backToQueue": "Back to applications",
     "linkedinProfile": "LinkedIn profile",
     "invalidLinkedinProfile": "The provided LinkedIn URL is invalid and is not opened.",
@@ -407,6 +412,14 @@
   },
   "applicant": {
     "title": "Individual Provider Onboarding",
+    "formVersionOutdated": "This application was started with an older form version.",
+    "formVersionMismatch": "The form version does not match the active form.",
+    "reloadLatestForm": "Reload latest form",
+    "dynamicUploadHint": "Maximum {{max}} MB",
+    "dynamicDocumentTooLarge": "The selected file exceeds the {{max}} MB upload limit.",
+    "dynamicDocumentTypeInvalid": "The selected file type is not allowed for this field.",
+    "dynamicDocumentExtensionInvalid": "The selected file extension is not allowed for this field.",
+    "dynamicDocumentTooMany": "You can upload no more than {{max}} files for this field.",
     "subtitle": "Complete your professional profile and credential information.",
     "profileTitle": "Professional profile",
     "fullName": "Full name",
@@ -511,7 +524,9 @@
     "required": "{{field}} is required.",
     "invalid": "Enter a valid {{field}}.",
     "expired": "{{field}} has expired.",
-    "dateOrder": "Expiry date must be later than issue date."
+    "dateOrder": "Expiry date must be later than issue date.",
+    "tagMinLength": "Each tag must meet the configured minimum length.",
+    "tagMaxLength": "Each tag must meet the configured maximum length."
   },
   "consents": {
     "title": "Verification Consents",

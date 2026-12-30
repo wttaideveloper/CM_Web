@@ -23,6 +23,7 @@ export interface RefundResponse {
   destination: string;
   bank_reference?: string | null;
   tax_refunded: string;
+  refunded_service_fee_amount?: string;
   decision_reason?: string | null;
   decided_at?: string | null;
   approved_at?: string | null;

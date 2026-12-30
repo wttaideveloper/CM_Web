@@ -9,6 +9,9 @@ import {
 } from "@/lib/super-admin-server-client";
 import { resolveMarketplaceUrl } from "@/lib/marketplace-url";
 
+const RFC9562_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const ALLOWED_ROUTES: Array<{
   method: string;
   pattern: RegExp;
@@ -24,6 +27,11 @@ const ALLOWED_ROUTES: Array<{
   { method: "GET", pattern: /^verification-fee$/ },
   { method: "PUT", pattern: /^verification-fee$/ },
   { method: "GET", pattern: /^applications$/ },
+  {
+    method: "GET",
+    pattern:
+      /^applications\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/form-configuration$/i,
+  },
   { method: "GET", pattern: /^applications\/(?!me$)[^/]+$/ },
   { method: "GET", pattern: /^applications\/(?!me$)[^/]+\/verification$/ },
   { method: "GET", pattern: /^applications\/(?!me\/)[^/]+\/audit$/ },
@@ -62,10 +70,25 @@ async function proxy(
   )) {
     return NextResponse.json(
       { code: "FORBIDDEN_PATH", message: "Invalid path segment" },
-      { status: 403, headers: { "Cache-Control": "no-store" } },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
   }
   const subPath = path.join("/");
+  const historicalMatch = /^applications\/([^/]+)\/form-configuration$/.exec(
+    subPath,
+  );
+  if (historicalMatch && !RFC9562_UUID_PATTERN.test(historicalMatch[1])) {
+    return NextResponse.json(
+      { code: "INVALID_APPLICATION_ID", message: "Invalid application ID" },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+  if (historicalMatch && request.nextUrl.searchParams.size > 0) {
+    return NextResponse.json(
+      { code: "INVALID_QUERY", message: "Query parameters are not allowed" },
+      { status: 400, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   const route = ALLOWED_ROUTES.find(
     (candidate) =>
       candidate.method === request.method &&
@@ -74,7 +97,7 @@ async function proxy(
   if (!route) {
     return NextResponse.json(
       { code: "FORBIDDEN_PATH", message: "Endpoint not allowed" },
-      { status: 403, headers: { "Cache-Control": "no-store" } },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
   }
 
@@ -85,7 +108,7 @@ async function proxy(
   if (!upstreamUrl) {
     return NextResponse.json(
       { code: "SERVICE_NOT_CONFIGURED", message: "Backend API is not configured" },
-      { status: 503, headers: { "Cache-Control": "no-store" } },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } },
     );
   }
 
@@ -95,7 +118,7 @@ async function proxy(
       if (!documentId) {
         return NextResponse.json(
           { detail: "Document ID is required." },
-          { status: 400, headers: { "Cache-Control": "no-store" } },
+          { status: 400, headers: { "Cache-Control": "private, no-store" } },
         );
       }
       const download = request.nextUrl.searchParams.get("download") === "true";
@@ -107,7 +130,7 @@ async function proxy(
       if (!linkUrl) {
         return NextResponse.json(
           { detail: "Document service is not configured." },
-          { status: 503, headers: { "Cache-Control": "no-store" } },
+          { status: 503, headers: { "Cache-Control": "private, no-store" } },
         );
       }
 
@@ -129,7 +152,7 @@ async function proxy(
       if (!rawSignedUrl) {
         const response = NextResponse.json(
           { detail: "Document link response is invalid." },
-          { status: 502, headers: { "Cache-Control": "no-store" } },
+          { status: 502, headers: { "Cache-Control": "private, no-store" } },
         );
         return applyRotatedSuperAdminSession(
           response,
@@ -144,7 +167,7 @@ async function proxy(
       ) {
         const response = NextResponse.json(
           { detail: "Document link response is invalid." },
-          { status: 502, headers: { "Cache-Control": "no-store" } },
+          { status: 502, headers: { "Cache-Control": "private, no-store" } },
         );
         return applyRotatedSuperAdminSession(
           response,
@@ -167,7 +190,7 @@ async function proxy(
         const value = response.headers.get(headerName);
         if (value) headers.set(headerName, value);
       }
-      headers.set("cache-control", "no-store");
+      headers.set("cache-control", "private, no-store");
       headers.set("x-content-type-options", "nosniff");
       const nextResponse = new NextResponse(response.body, {
         status: response.status,
@@ -193,9 +216,13 @@ async function proxy(
           }
         : {}),
     });
-    return superAdminJsonResponse(result);
+    const response = superAdminJsonResponse(result);
+    response.headers.set("cache-control", "private, no-store");
+    return response;
   } catch (error) {
-    return superAdminErrorResponse(error);
+    const response = superAdminErrorResponse(error);
+    response.headers.set("cache-control", "private, no-store");
+    return response;
   }
 }
 

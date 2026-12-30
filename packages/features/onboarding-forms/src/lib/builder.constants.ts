@@ -1,19 +1,26 @@
 import type { BuilderFieldType } from "../types/builder.types";
+import type { FieldType } from "../types/onboarding-form.types";
 
-export const fieldTypes: readonly BuilderFieldType[] = [
+export const fieldTypes: readonly FieldType[] = [
   "text",
+  "rich_text",
   "textarea",
-  "email",
-  "phone",
-  "number",
-  "url",
-  "date",
   "dropdown",
-  "checkbox",
   "radio",
-  "file",
+  "checkbox",
+  "multiselect",
+  "number",
+  "date",
+  "time",
+  "url",
   "image",
+  "file",
+  "video",
+  "tags",
 ];
+
+export const fieldTypeAliases: readonly FieldType[] = ["select", "media_upload", "file_upload"];
+export const backendFieldTypes: readonly FieldType[] = [...fieldTypes, ...fieldTypeAliases];
 
 export const enterpriseTypeOptions = [
   "Healthcare",
@@ -29,16 +36,22 @@ export const registrationTypeOptions = [
   "Individual (Professional)",
 ] as const;
 
-export const quickAddFieldTypes: Array<{ label: string; type: BuilderFieldType }> = [
+export const quickAddFieldTypes: Array<{ label: string; type: FieldType }> = [
   { label: "Text Field", type: "text" },
-  { label: "Email", type: "email" },
-  { label: "Phone", type: "phone" },
+  { label: "Rich Text", type: "rich_text" },
+  { label: "Textarea", type: "textarea" },
   { label: "Dropdown", type: "dropdown" },
-  { label: "File Upload", type: "file" },
-  { label: "Web Link", type: "url" },
-  { label: "Long Text", type: "textarea" },
-  { label: "Date Picker", type: "date" },
+  { label: "Radio", type: "radio" },
   { label: "Checkbox", type: "checkbox" },
+  { label: "Multi-select", type: "multiselect" },
+  { label: "Number", type: "number" },
+  { label: "Date", type: "date" },
+  { label: "Time", type: "time" },
+  { label: "URL", type: "url" },
+  { label: "Image Upload", type: "image" },
+  { label: "File Upload", type: "file" },
+  { label: "Video Upload", type: "video" },
+  { label: "Tags", type: "tags" },
 ];
 
 export const createDraftStorageKey = "ihp:onboarding-forms:create:draft";

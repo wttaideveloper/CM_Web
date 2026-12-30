@@ -4,7 +4,7 @@ import { OnboardingFormViewScreen } from "@ihp/onboarding-forms";
 export default function PlatformOnboardingFormViewPage() {
   return (
     <PlatformAdminShell>
-      <OnboardingFormViewScreen />
+      <OnboardingFormViewScreen apiBaseUrl="/api/platform-super-admin/onboarding-forms" />
     </PlatformAdminShell>
   );
 }

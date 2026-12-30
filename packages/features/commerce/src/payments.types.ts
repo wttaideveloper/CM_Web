@@ -66,6 +66,11 @@ export interface PaymentResponse {
   charge_subtotal: string;
   charge_tax: string;
   charge_total: string;
+  service_fee_amount?: string | null;
+  charge_service_fee?: string | null;
+  charge_service_fee_tax?: string | null;
+  service_fee_refundable?: boolean;
+  service_fee_breakdown?: ServiceFeeBreakdown | null;
   exchange_rate: string;
   base_currency: string;
   base_total: string;
@@ -163,7 +168,8 @@ export interface PaymentRequest {
   capture_method?: "automatic" | "manual";
 }
 
-export interface QuoteTaxSummary {
+/** Backend tax totals for checkout; monetary values are decimal strings. */
+export interface TaxSummary {
   tax_source: "third_party" | "manual_fallback" | "manual";
   provider: "stripe_tax" | "manual";
   calculation_id?: string | null;
@@ -172,9 +178,22 @@ export interface QuoteTaxSummary {
   subtotal: string;
   discount: string;
   grand_total: string;
+  service_fee?: string;
   currency: string;
   tax_exempt: boolean;
   reverse_charge: boolean;
+}
+
+/** Backwards-compatible type name for tax data nested in a payment quote. */
+export type QuoteTaxSummary = TaxSummary;
+
+/** Buyer-facing fee metadata returned with payment quotes and payment details. */
+export interface ServiceFeeBreakdown {
+  label: string;
+  rate_percent: string;
+  fixed_amount: string;
+  taxable: boolean;
+  source: string;
 }
 
 /** Exact quote fields used before a customer confirms a payment. */
@@ -190,6 +209,11 @@ export interface QuoteResponse {
   charge_subtotal: string;
   charge_tax: string;
   charge_total: string;
+  service_fee_amount?: string | null;
+  charge_service_fee?: string | null;
+  charge_service_fee_tax?: string | null;
+  service_fee_refundable?: boolean;
+  service_fee_breakdown?: ServiceFeeBreakdown | null;
   tax?: QuoteTaxSummary | null;
   tax_breakdown: readonly TaxBreakdownRow[];
   warnings: readonly string[];

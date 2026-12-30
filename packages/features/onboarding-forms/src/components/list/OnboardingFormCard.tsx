@@ -2,39 +2,26 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
+  activateOnboardingForm,
   deleteOnboardingForm,
+  deactivateOnboardingForm,
   duplicateOnboardingForm,
   publishOnboardingForm,
-  unpublishOnboardingForm,
+  restoreOnboardingForm,
+  retireOnboardingForm,
 } from "../../services/onboarding-form.service";
 import type { FormStatus, OnboardingFormListItem } from "../../types/onboarding-form.types";
 
 function statusBadgeClass(status: FormStatus) {
-  if (status === "draft") return "bg-[#f1f4f3] text-[#6b7f79]";
-  if (status === "inactive") return "bg-[#fff3e6] text-[#a15c00]";
+  if (status === "draft" || status === "in_review") return "bg-[#f1f4f3] text-[#6b7f79]";
   return "bg-[#e8f6ee] text-[#16825b]";
-}
-
-function statusLabel(status: FormStatus) {
-  if (status === "draft") return "Draft";
-  if (status === "inactive") return "Inactive";
-  return "Published";
-}
-
-function getRegistrationTypeLabel(value?: string | null) {
-  if (value === "enterprise") return "Enterprise";
-  if (value === "individual") return "Individual";
-  return "No registration type";
 }
 
 function hasEnterpriseType(value?: string | null) {
   return Boolean(value && value.trim());
-}
-
-function getEnterpriseTypeLabel(value?: string | null) {
-  return hasEnterpriseType(value) ? value!.trim() : "No enterprise type";
 }
 
 function formatDate(value?: string) {
@@ -53,13 +40,17 @@ function formatDate(value?: string) {
 
 export default function OnboardingFormCard({
   form,
+  apiBaseUrl,
   onRefresh,
   onBusyChange,
 }: {
   form: OnboardingFormListItem;
+  apiBaseUrl?: string;
   onRefresh: () => Promise<void>;
   onBusyChange: (busy: boolean) => void;
 }) {
+  const { t } = useTranslation("onboardingForms");
+  const requestOptions = { apiBaseUrl };
   const [actionError, setActionError] = useState<string | null>(null);
   const [isWorking, setIsWorking] = useState(false);
 
@@ -71,8 +62,8 @@ export default function OnboardingFormCard({
     try {
       const shouldRefresh = await action();
       if (shouldRefresh !== false) await onRefresh();
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Action failed.");
+    } catch {
+      setActionError(t("card.actionFailed"));
     } finally {
       setIsWorking(false);
       onBusyChange(false);
@@ -89,28 +80,33 @@ export default function OnboardingFormCard({
           <p className="mt-2 min-h-[48px] text-[14px] leading-[1.45] text-[#41675e] line-clamp-2">{form.description || "—"}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <span className={`rounded-full px-3 py-1 text-xs font-semibold ${hasEnterpriseType(form.enterprise_type) ? "bg-[#eef6f2] text-[#1f6a58]" : "bg-[#f1f4f3] text-[#6b7f79]"}`}>
-              {getEnterpriseTypeLabel(form.enterprise_type)}
+              {hasEnterpriseType(form.enterprise_type) ? form.enterprise_type?.trim() : t("card.noEnterpriseType")}
             </span>
             <span className={`rounded-full px-3 py-1 text-xs font-semibold ${form.registration_type === "enterprise" || form.registration_type === "individual" ? "bg-[#eef6f2] text-[#1f6a58]" : "bg-[#f1f4f3] text-[#6b7f79]"}`}>
-              {getRegistrationTypeLabel(form.registration_type)}
+              {form.registration_type ? t(`list.${form.registration_type}`) : t("card.noRegistrationType")}
             </span>
+            {form.scope ? <span className="rounded-full bg-[#eef4ff] px-3 py-1 text-xs font-semibold text-[#4c6ef5]">{form.scope}</span> : null}
           </div>
         </div>
-        <span className={`inline-flex shrink-0 rounded-full px-3 py-1 text-xs font-bold ${statusBadgeClass(form.status)}`}>{statusLabel(form.status)}</span>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${statusBadgeClass(form.status)}`}>{t(`card.actions.${form.status}`)}</span>
+          {form.lifecycle ? <span className="text-[11px] font-semibold text-[#52736a]">{t("card.actions.lifecycleLabel", { value: form.lifecycle })}</span> : null}
+          <span className="text-[11px] font-semibold text-[#52736a]">{t("card.actions.activeLabel", { value: form.is_active ? t("card.yes") : t("card.no") })}</span>
+        </div>
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
         {[
-          { label: "Sections", value: form.sections_count },
-          { label: "Fields", value: form.fields_count },
-          { label: "Assigned", value: form.assigned_count },
-          { label: "Created", value: formatDate(form.created_at) },
+          { label: t("card.sections"), value: form.sections_count },
+          { label: t("card.fields"), value: form.fields_count },
+          { label: t("card.assigned"), value: form.assigned_count },
+          { label: t("card.created"), value: formatDate(form.created_at) },
         ].map((item) => (
           <div key={item.label} className="rounded-xl bg-[#f9fcfa] px-3 py-3">
             <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7f9d94]">{item.label}</p>
             <p
               className={`mt-1 text-[#06201c] ${
-                item.label === "Created" ? "text-xs font-semibold" : "font-bold"
+                item.label === t("card.created") ? "text-xs font-semibold" : "font-bold"
               }`}
             >
               {item.value}
@@ -119,16 +115,19 @@ export default function OnboardingFormCard({
         ))}
       </div>
 
-      <div className="mt-3 rounded-xl bg-[#f9fcfa] px-3 py-3 text-xs text-[#52736a]"><span className="font-bold text-[#06201c]">Updated: </span>{formatDate(form.updated_at)}</div>
+      <div className="mt-3 rounded-xl bg-[#f9fcfa] px-3 py-3 text-xs text-[#52736a]"><span className="font-bold text-[#06201c]">{t("card.updated")}: </span>{formatDate(form.updated_at)}</div>
       {actionError ? <p className="mt-4 rounded-xl border border-[#f8d7da] bg-[#fff5f5] px-3 py-2 text-sm text-[#b42318]">{actionError}</p> : null}
 
       <div className="mt-5 flex flex-wrap gap-2">
-        <Link href={`/onboarding-forms/${form.id}`} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7]">Preview</Link>
-        <Link href={`/onboarding-forms/${form.id}/edit`} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7]">Edit</Link>
-        {form.status === "draft" ? <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await publishOnboardingForm(form.id); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">Publish</button> : null}
-        {form.status === "published" ? <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await unpublishOnboardingForm(form.id); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">Unpublish</button> : null}
-        <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await duplicateOnboardingForm(form.id, `Copy of ${form.name}`); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">Duplicate</button>
-        <button type="button" disabled={isWorking} onClick={() => runAction(async () => { const confirmed = window.confirm(`Delete "${form.name}"?`); if (!confirmed) return false; await deleteOnboardingForm(form.id); return true; })} className="rounded-full border border-[#efd4d1] px-3 py-2 text-xs font-semibold text-[#b42318] hover:bg-[#fff5f5] disabled:cursor-not-allowed disabled:opacity-60">Delete</button>
+        <Link href={`/onboarding-forms/${form.id}`} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7]">{t("card.preview")}</Link>
+        <Link href={`/onboarding-forms/${form.id}/edit`} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7]">{t("card.edit")}</Link>
+        {(form.status === "draft" || form.status === "in_review") ? <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await publishOnboardingForm(form.id, requestOptions); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">{t("card.actions.publish")}</button> : null}
+        {form.is_active ? <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await deactivateOnboardingForm(form.id, requestOptions); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">{t("card.actions.deactivate")}</button> : null}
+        {form.lifecycle === "inactive" ? <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await activateOnboardingForm(form.id, requestOptions); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">{t("card.actions.activate")}</button> : null}
+        {form.lifecycle === "retired" ? <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await restoreOnboardingForm(form.id, requestOptions); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">{t("card.actions.restore")}</button> : null}
+        {(form.lifecycle === "active" || form.lifecycle === "inactive") ? <button type="button" disabled={isWorking} onClick={() => runAction(async () => { if (!window.confirm(t("card.confirmRetire", { name: form.name }))) return false; await retireOnboardingForm(form.id, requestOptions); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">{t("card.actions.retire")}</button> : null}
+        <button type="button" disabled={isWorking} onClick={() => runAction(async () => { await duplicateOnboardingForm(form.id, t("card.copyName", { name: form.name }), requestOptions); })} className="rounded-full border border-[#d7e5df] px-3 py-2 text-xs font-semibold text-[#1f6a58] hover:bg-[#f4faf7] disabled:cursor-not-allowed disabled:opacity-60">{t("card.actions.duplicate")}</button>
+        <button type="button" disabled={isWorking} onClick={() => runAction(async () => { const confirmed = window.confirm(t("card.confirmDelete", { name: form.name })); if (!confirmed) return false; await deleteOnboardingForm(form.id, requestOptions); return true; })} className="rounded-full border border-[#efd4d1] px-3 py-2 text-xs font-semibold text-[#b42318] hover:bg-[#fff5f5] disabled:cursor-not-allowed disabled:opacity-60">{t("card.actions.delete")}</button>
       </div>
     </article>
   );

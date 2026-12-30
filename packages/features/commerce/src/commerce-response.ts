@@ -6,6 +6,10 @@ export interface CommerceErrorDetail {
   readonly message?: string;
   readonly missing?: readonly string[];
   readonly currency?: string;
+  readonly reason?: string;
+  readonly sweep_id?: string;
+  readonly sweep_status?: string;
+  readonly available_amount?: string;
   readonly unpaid_payments?: number;
   readonly open_settlements?: number;
 }
@@ -42,25 +46,40 @@ function isStringArray(value: CommerceJsonValue | undefined): value is readonly 
 
 function readStructuredErrorDetail(body: CommerceJsonValue | null): CommerceErrorDetail | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  const detail = (body as { readonly [key: string]: CommerceJsonValue }).detail;
+  const bodyRecord = body as { readonly [key: string]: CommerceJsonValue };
+  const detail = bodyRecord.detail && typeof bodyRecord.detail === "object" && !Array.isArray(bodyRecord.detail)
+    ? bodyRecord.detail
+    : typeof bodyRecord.code === "string" || typeof bodyRecord.message === "string"
+      ? body
+      : null;
   if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
   const record = detail as { readonly [key: string]: CommerceJsonValue };
   const code = readString(record.code);
   const message = readString(record.message);
   const missing = isStringArray(record.missing) ? record.missing : undefined;
   const currency = readString(record.currency);
+  const reason = readString(record.reason);
+  const sweepId = readString(record.sweep_id);
+  const sweepStatus = readString(record.sweep_status);
+  const availableAmount = readString(record.available_amount);
   const unpaidPayments = typeof record.unpaid_payments === "number" && Number.isInteger(record.unpaid_payments)
     ? record.unpaid_payments
     : undefined;
   const openSettlements = typeof record.open_settlements === "number" && Number.isInteger(record.open_settlements)
     ? record.open_settlements
     : undefined;
-  if (code === null && message === null && missing === undefined && currency === null && unpaidPayments === undefined && openSettlements === undefined) return null;
+  if (code === null && message === null && missing === undefined && currency === null && reason === null
+    && sweepId === null && sweepStatus === null && availableAmount === null
+    && unpaidPayments === undefined && openSettlements === undefined) return null;
   return {
     ...(code === null ? {} : { code }),
     ...(message === null ? {} : { message }),
     ...(missing === undefined ? {} : { missing }),
     ...(currency === null ? {} : { currency }),
+    ...(reason === null ? {} : { reason }),
+    ...(sweepId === null ? {} : { sweep_id: sweepId }),
+    ...(sweepStatus === null ? {} : { sweep_status: sweepStatus }),
+    ...(availableAmount === null ? {} : { available_amount: availableAmount }),
     ...(unpaidPayments === undefined ? {} : { unpaid_payments: unpaidPayments }),
     ...(openSettlements === undefined ? {} : { open_settlements: openSettlements }),
   };

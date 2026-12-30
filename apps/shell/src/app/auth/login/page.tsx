@@ -139,7 +139,7 @@ function LoginPageContent() {
         const callbackPath = buildAuthCallbackPath(shellReturnPath);
         startLogin({
           ...(callbackPath === "/auth/validate" ? {} : { callbackPath }),
-          rememberMe,
+          rememberMe: false,
         });
         return;
       }
@@ -153,9 +153,6 @@ function LoginPageContent() {
         if (enterpriseAdminReturnUrl) {
           enterpriseLoginUrl.searchParams.set("return_to", enterpriseAdminReturnUrl);
         }
-        if (rememberMe) {
-          enterpriseLoginUrl.searchParams.set("rememberMe", "true");
-        }
         window.location.assign(enterpriseLoginUrl.toString());
         return;
       }
@@ -165,7 +162,7 @@ function LoginPageContent() {
       const callbackPath = buildAuthCallbackPath(searchParams.get("return_to"));
       startLogin({
         ...(callbackPath === "/auth/validate" ? {} : { callbackPath }),
-        rememberMe,
+        rememberMe: false,
       });
     } catch (error) {
       setLoginError(
@@ -304,6 +301,7 @@ function LoginPageContent() {
                   type="button"
                   onClick={() => {
                     setLoginType("admin");
+                    setRememberMe(false);
                     setLoginError(null);
                   }}
                   className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition ${
@@ -370,15 +368,17 @@ function LoginPageContent() {
                   Continue to the secure Invigorate Health sign-in page.
                 </p>
               )}
-              <label className="flex items-center gap-2 text-[13px] text-[#35544b]">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(event) => setRememberMe(event.target.checked)}
-                  className="h-6 w-6 rounded border-[#9fb5ad] accent-[#1f6a58]"
-                />
-                Remember me
-              </label>
+              {isSuperAdmin ? (
+                <label className="flex items-center gap-2 text-[13px] text-[#35544b]">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                    className="h-6 w-6 rounded border-[#9fb5ad] accent-[#1f6a58]"
+                  />
+                  Remember me
+                </label>
+              ) : null}
               <button
                 type="submit"
                 disabled={!canSubmit}

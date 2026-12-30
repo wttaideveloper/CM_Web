@@ -4,6 +4,11 @@ import type {
   PhysicianApplication,
   PhysicianApplicationDraftInput,
   ProfessionConfig,
+  CustomValue,
+  FormConfigurationField,
+  FormConfigurationSection,
+  FormConfigurationVersion,
+  FormFieldRenderer,
 } from "./types";
 import { isPortablePersonalIdPattern } from "./id-pattern";
 
@@ -11,7 +16,9 @@ export type ProviderApplicationIssueReason =
   | "required"
   | "invalid"
   | "expired"
-  | "dateOrder";
+  | "dateOrder"
+  | "tagMinLength"
+  | "tagMaxLength";
 
 export interface ProviderApplicationIssue {
   field: string;
@@ -396,6 +403,8 @@ export function createDraftInputFromApplication(
     email: application.email ?? "",
     phone: application.phone ?? "",
     specialty: application.specialty ?? "",
+    domain: application.domain ?? "",
+    pillar: application.pillar ?? "",
     qualification: application.qualification ?? "",
     years_experience: application.years_experience ?? undefined,
     bio: application.bio ?? "",
@@ -416,5 +425,339 @@ export function createDraftInputFromApplication(
     personal_id_document_id:
       application.personal_id_document_id ?? undefined,
     certificate_document_id: application.certificate_document_id ?? undefined,
+    form_configuration_version_id:
+      application.form_configuration_version_id ?? undefined,
+    custom_values: Array.isArray(application.custom_values)
+      ? application.custom_values
+      : [],
   };
+}
+
+export function getCustomValueMap(
+  values: CustomValue[] | null | undefined,
+): Record<string, CustomValue["value"]> {
+  if (!Array.isArray(values)) return {};
+  return Object.fromEntries(
+    values
+      .filter((item) => typeof item?.stable_key === "string")
+      .map((item) => [item.stable_key, item.value]),
+  );
+}
+
+export function serializeCustomValues(
+  values: Record<string, CustomValue["value"]>,
+): CustomValue[] {
+  return Object.entries(values)
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([stableKey, value]) => ({
+      stable_key: stableKey,
+      value,
+    }));
+}
+
+export function hydrateCustomValues(
+  values: CustomValue[] | null | undefined,
+): Record<string, CustomValue["value"]> {
+  return getCustomValueMap(values);
+}
+
+export function isCustomValueCompatibleWithField(
+  value: CustomValue["value"] | undefined,
+  previousRenderer: FormConfigurationField["renderer"],
+  nextRenderer: FormConfigurationField["renderer"],
+): boolean {
+  if (value === undefined || value === null) return false;
+  const rendererCategory = (
+    renderer: FormFieldRenderer,
+    currentValue: CustomValue["value"],
+  ): string | null => {
+    if (renderer === "image" || renderer === "media_upload") return "image";
+    if (renderer === "file" || renderer === "file_upload") return "file";
+    if (renderer === "video") return "video";
+    if (renderer === "tags") return "tags";
+    if (renderer === "multiselect" || renderer === "checkbox") {
+      return Array.isArray(currentValue)
+        ? "string-array"
+        : renderer === "checkbox" && typeof currentValue === "boolean"
+          ? "boolean"
+          : null;
+    }
+    if (renderer === "number") return "number";
+    if (renderer === "date") return "date";
+    if (renderer === "time") return "time";
+    if (renderer === "url") return "url";
+    if (
+      renderer === "text" ||
+      renderer === "rich_text" ||
+      renderer === "textarea" ||
+      renderer === "dropdown" ||
+      renderer === "select" ||
+      renderer === "radio"
+    ) {
+      return "text";
+    }
+    return null;
+  };
+  const previousCategory = rendererCategory(previousRenderer, value);
+  if (
+    previousCategory === null ||
+    previousCategory !== rendererCategory(nextRenderer, value)
+  ) {
+    return false;
+  }
+  if (previousCategory === "number") return typeof value === "number";
+  if (previousCategory === "boolean") return typeof value === "boolean";
+  if (
+    previousCategory === "string-array" ||
+    previousCategory === "tags" ||
+    previousCategory === "image" ||
+    previousCategory === "file" ||
+    previousCategory === "video"
+  ) {
+    return Array.isArray(value) && value.every((item) => typeof item === "string");
+  }
+  return typeof value === "string";
+}
+
+export function preserveCompatibleCustomValues(
+  values: CustomValue[] | null | undefined,
+  previousFields: FormConfigurationField[],
+  nextFields: FormConfigurationField[],
+): CustomValue[] {
+  if (!Array.isArray(values)) return [];
+  const previousFieldByKey = new Map(
+    previousFields
+      .filter((field) => field.source === "custom")
+      .map((field) => [field.stable_key, field]),
+  );
+  const nextFieldByKey = new Map(
+    nextFields
+      .filter((field) => field.source === "custom")
+      .map((field) => [field.stable_key, field]),
+  );
+  return values.flatMap((item) => {
+    if (!item || typeof item.stable_key !== "string") return [];
+    const previousField = previousFieldByKey.get(item.stable_key);
+    const nextField = nextFieldByKey.get(item.stable_key);
+    if (
+      !previousField ||
+      !nextField ||
+      !isCustomValueCompatibleWithField(
+        item.value,
+        previousField.renderer,
+        nextField.renderer,
+      )
+    ) {
+      return [];
+    }
+    return [
+      {
+        ...(nextField.id ? { field_id: nextField.id } : {}),
+        stable_key: nextField.stable_key,
+        value: item.value,
+      },
+    ];
+  });
+}
+
+export function evaluateFormFieldVisibility(
+  field: FormConfigurationField,
+  values: Record<string, CustomValue["value"]>,
+): boolean {
+  const settings = field.composite_config?.frontend_settings;
+  if (field.admin_only || field.disabled) return false;
+  if (!settings?.visibility) return true;
+  const rule = settings.visibility;
+  const actual = values[rule.field_key];
+  switch (rule.operator) {
+    case "not_equals":
+      return actual !== rule.value;
+    case "in":
+      return Array.isArray(rule.value) && rule.value.includes(String(actual));
+    case "not_in":
+      return Array.isArray(rule.value) && !rule.value.includes(String(actual));
+    case "equals":
+    default:
+      return Array.isArray(rule.value)
+        ? rule.value.includes(String(actual))
+        : actual === rule.value ||
+          (typeof actual === "string" && actual === String(rule.value));
+  }
+}
+
+export interface DynamicCustomFieldIssue {
+  field: string;
+  stableKey: string;
+  fieldId: string;
+  reason:
+    | "required"
+    | "invalid"
+    | "tagMinLength"
+    | "tagMaxLength";
+  message: string;
+}
+
+function isCustomValueBlank(value: CustomValue["value"] | undefined): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
+}
+
+export function validateDynamicCustomFields(
+  configuration: FormConfigurationVersion | null,
+  values: Record<string, CustomValue["value"]>,
+): DynamicCustomFieldIssue[] {
+  if (!configuration) return [];
+  const issues: DynamicCustomFieldIssue[] = [];
+  const fields = (configuration.sections ?? []).flatMap((section: FormConfigurationSection) =>
+    (section.fields ?? []).filter((field) => field.source === "custom"),
+  );
+  for (const field of fields) {
+    if (!evaluateFormFieldVisibility(field, values)) continue;
+    const value = values[field.stable_key];
+    const validation = field.validation ?? {};
+    const required = Boolean(field.required || validation.required);
+    if (required && isCustomValueBlank(value)) {
+      issues.push({
+        field: `custom.${field.stable_key}`,
+        stableKey: field.stable_key,
+        fieldId: field.id,
+        reason: "required",
+        message: "This field is required.",
+      });
+      continue;
+    }
+    if (isCustomValueBlank(value)) continue;
+
+    if (typeof value === "string") {
+      if (
+        validation.min_length != null &&
+        value.length < validation.min_length
+      ) {
+        issues.push({
+          field: `custom.${field.stable_key}`,
+          stableKey: field.stable_key,
+          fieldId: field.id,
+          reason: "invalid",
+          message: `Minimum length is ${validation.min_length}.`,
+        });
+      }
+      if (
+        validation.max_length != null &&
+        value.length > validation.max_length
+      ) {
+        issues.push({
+          field: `custom.${field.stable_key}`,
+          stableKey: field.stable_key,
+          fieldId: field.id,
+          reason: "invalid",
+          message: `Maximum length is ${validation.max_length}.`,
+        });
+      }
+      if (validation.pattern) {
+        try {
+          if (!new RegExp(validation.pattern).test(value)) {
+            issues.push({
+              field: `custom.${field.stable_key}`,
+              stableKey: field.stable_key,
+              fieldId: field.id,
+              reason: "invalid",
+              message: "The value does not match the required format.",
+            });
+          }
+        } catch {
+          // Ignore an invalid backend regular expression; the backend remains authoritative.
+        }
+      }
+      if (
+        field.renderer === "url" &&
+        (() => {
+          try {
+            return new URL(value).protocol !== "https:" &&
+              new URL(value).protocol !== "http:";
+          } catch {
+            return true;
+          }
+        })()
+      ) {
+        issues.push({
+          field: `custom.${field.stable_key}`,
+          stableKey: field.stable_key,
+          fieldId: field.id,
+          reason: "invalid",
+          message: "Enter a valid URL.",
+        });
+      }
+    }
+
+    if (typeof value === "number") {
+      if (validation.min != null && value < validation.min) {
+        issues.push({
+          field: `custom.${field.stable_key}`,
+          stableKey: field.stable_key,
+          fieldId: field.id,
+          reason: "invalid",
+          message: `Minimum value is ${validation.min}.`,
+        });
+      }
+      if (validation.max != null && value > validation.max) {
+        issues.push({
+          field: `custom.${field.stable_key}`,
+          stableKey: field.stable_key,
+          fieldId: field.id,
+          reason: "invalid",
+          message: `Maximum value is ${validation.max}.`,
+        });
+      }
+    }
+
+    if (
+      Array.isArray(value) &&
+      ["checkbox", "multiselect", "tags", "image", "media_upload", "file", "file_upload", "video"].includes(field.renderer)
+    ) {
+      if (validation.min != null && value.length < validation.min) {
+        issues.push({
+          field: `custom.${field.stable_key}`,
+          stableKey: field.stable_key,
+          fieldId: field.id,
+          reason: "invalid",
+          message: `Select at least ${validation.min} item(s).`,
+        });
+      }
+      if (validation.max != null && value.length > validation.max) {
+        issues.push({
+          field: `custom.${field.stable_key}`,
+          stableKey: field.stable_key,
+          fieldId: field.id,
+          reason: "invalid",
+          message: `Select no more than ${validation.max} item(s).`,
+        });
+      }
+      if (field.renderer === "tags") {
+        for (const tag of value) {
+          if (typeof tag !== "string") continue;
+          if (validation.min_length != null && tag.length < validation.min_length) {
+            issues.push({
+              field: `custom.${field.stable_key}`,
+              stableKey: field.stable_key,
+              fieldId: field.id,
+              reason: "tagMinLength",
+              message: `Each tag must contain at least ${validation.min_length} characters.`,
+            });
+          }
+          if (validation.max_length != null && tag.length > validation.max_length) {
+            issues.push({
+              field: `custom.${field.stable_key}`,
+              stableKey: field.stable_key,
+              fieldId: field.id,
+              reason: "tagMaxLength",
+              message: `Each tag must contain no more than ${validation.max_length} characters.`,
+            });
+          }
+        }
+      }
+    }
+  }
+  return issues;
 }

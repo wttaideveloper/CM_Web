@@ -127,6 +127,43 @@ test("allows only the three documented GET Payments paths and UUID IDs", () => {
   assert.equal(isEnterprisePaymentReadPath(["refunds"]), false);
 });
 
+test("Enterprise BFF allows commission GETs, strips tenant selectors, and blocks PUT overrides", async () => {
+  const itemId = "46fcd847-ee32-4f75-bbc8-a3cbb9d6a174";
+  const listPath = ["finance", "products", "commission"];
+  const itemPath = ["finance", "services", itemId, "commission"];
+  assert.equal(isEnterpriseCommerceReadPath(listPath), true);
+  assert.equal(isEnterpriseCommerceReadPath(itemPath), true);
+  assert.equal(isEnterpriseCommerceReadPath(["finance", "services", "invalid", "commission"]), false);
+  assert.equal(isEnterpriseCommercePutPath(itemPath), false);
+
+  const listUrl = buildEnterpriseCommerceUpstreamUrl(
+    listPath,
+    "https://enterprise.test/api/enterprise-commerce/finance/products/commission?tenant_id=ignored&offset=0&limit=25",
+    "https://chat.example",
+  );
+  assert.equal(listUrl, "https://chat.example/api/v1/finance/products/commission?offset=0&limit=25");
+  assert.equal(buildEnterpriseCommerceUpstreamUrl(
+    itemPath,
+    `https://enterprise.test/api/enterprise-commerce/finance/services/${itemId}/commission`,
+    "https://chat.example",
+  ), `https://chat.example/api/v1/finance/services/${itemId}/commission`);
+
+  const rejected = await forwardEnterpriseCommercePut({
+    path: itemPath,
+    requestUrl: `https://enterprise.test/api/enterprise-commerce/finance/services/${itemId}/commission`,
+    body: JSON.stringify({ commission_percent: "0" }),
+    accessToken: "session-token",
+    apiBaseUrl: "https://chat.example",
+    fetcher: async () => { throw new Error("Enterprise commission writes must not reach upstream."); },
+  });
+  assert.equal(rejected.response.status, 403);
+  assert.deepEqual(await rejected.response.json(), {
+    detail: "Enterprise administrators cannot change commission overrides.",
+    code: "COMMISSION_OVERRIDE_FORBIDDEN",
+  });
+  assert.equal(rejected.response.headers.get("Cache-Control"), "private, no-store");
+});
+
 test("builds the configured API v1 destination and preserves list query parameters", () => {
   assert.equal(
     buildEnterprisePaymentUpstreamUrl(["payments"], "https://enterprise.test/api/enterprise-commerce/payments?page=2&page_size=25&status=processing", "https://chat.example/api/v1/"),
